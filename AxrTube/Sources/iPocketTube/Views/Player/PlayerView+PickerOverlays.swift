@@ -169,7 +169,7 @@ extension PlayerView {
                                 showSpeedPicker = false
                             } label: {
                                 HStack {
-                                    Text(speed == 1.0 ? "Normal (1\u{d7})" : "\(speed, specifier: "%.2g")\u{d7}")
+                                    Text(speed == 1.0 ? "Normal (1\u{d7})" : "\(speed, specifier: "%.2f")\u{d7}")
                                         .foregroundStyle(.primary)
                                     Spacer()
                                     if abs(store.settings.playbackSpeed - speed) < 0.01 {

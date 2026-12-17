@@ -410,6 +410,16 @@ public actor InnerTubeAPI {
         sapisid = value
     }
 
+    /// Capture the bearer on the API actor, not in a caller that could race
+    /// sign-out or an account change between enqueueing and sending.
+    func watchLaterBearer(expectedAuthGeneration: UInt64) throws -> String {
+        try Task.checkCancellation()
+        guard authSnapshotGeneration == expectedAuthGeneration, let authToken else {
+            throw APIError.notAuthenticated
+        }
+        return authToken
+    }
+
     func authSnapshotForTesting() -> AuthSessionSnapshot {
         AuthSessionSnapshot(
             generation: authSnapshotGeneration ?? 0,

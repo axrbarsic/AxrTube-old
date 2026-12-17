@@ -44,6 +44,8 @@ struct YTSettingsView: View {
                 }
                 Toggle("Фоновое воспроизведение", isOn: $store.settings.backgroundPlaybackEnabled)
                 Toggle("Картинка в картинке", isOn: $store.settings.pipEnabled)
+                Toggle("Осциллограф в сохранённом", isOn: $store.settings.oscilloscopeEnabled)
+                    .accessibilityIdentifier("settings.oscilloscope")
             }
 
             Section {

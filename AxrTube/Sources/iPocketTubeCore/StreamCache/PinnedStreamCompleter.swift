@@ -1,204 +1,226 @@
 import Foundation
 import os
 
-/// Finishes saved videos in the background once the player has moved on.
-/// While a saved video is playing, the proxy downloads it; afterwards this
-/// downloads the missing segments of the same renditions into permanent
-/// storage, refreshing expired YouTube URLs through `resolver`.
+/// Finishes saved videos after the player moves on, including every required
+/// rendition and init/key file. Uses the saved variant when refreshing its
+/// expiring YouTube URLs.
 public actor PinnedStreamCompleter {
     public static let shared = PinnedStreamCompleter(cache: .shared, proxy: .shared)
 
-    /// Fresh stream source for a video (new signed master URL).
     public typealias Resolver = @Sendable (String) async -> StreamSource?
-    /// Videos still to finish, and progress reporting back to the library.
     public typealias Pending = @Sendable () async -> [String]
     public typealias Report = @Sendable (String, Double, Bool) async -> Void
+    public typealias GuardedReport = @Sendable (String, UUID, Double, Bool) async -> Void
+    public typealias AllowsMobileVideo = @Sendable () async -> Bool
+    public typealias NetworkState = @Sendable () -> (available: Bool, mobile: Bool)
 
     private let cache: StreamSegmentCache
     private let proxy: HLSCachingProxy
     private let http: URLSession
+    private let network: NetworkState
     private let log = Logger(subsystem: "com.void.ipockettube.app", category: "StreamCache")
     private var loop: Task<Void, Never>?
+    private var wakeGeneration: UInt = 0
     private var resolver: Resolver?
-    private var retryAfter: [String: Date] = [:]
+    private var retryAfter: [String: (generation: UUID, date: Date)] = [:]
 
-    public init(cache: StreamSegmentCache, proxy: HLSCachingProxy, configuration: URLSessionConfiguration = .default) {
+    public init(cache: StreamSegmentCache, proxy: HLSCachingProxy, configuration: URLSessionConfiguration = .default,
+                network: @escaping NetworkState = {
+                    (NetworkPathObserver.shared.isAvailable, NetworkPathObserver.shared.isMobile)
+                }) {
         self.cache = cache
         self.proxy = proxy
-        let config = configuration
-        config.requestCachePolicy = .reloadIgnoringLocalCacheData
-        config.urlCache = nil
-        config.timeoutIntervalForRequest = 30
-        http = URLSession(configuration: config)
+        self.network = network
+        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
+        configuration.urlCache = nil
+        configuration.timeoutIntervalForRequest = 30
+        http = URLSession(configuration: configuration)
     }
 
     public func setResolver(_ resolver: @escaping Resolver) { self.resolver = resolver }
 
-    /// Starts (or keeps) the background loop.
-    public func start(pending: @escaping Pending, report: @escaping Report) {
-        guard loop == nil else { return }
-        loop = Task { [weak self] in
-            await self?.run(pending: pending, report: report)
-            await self?.finished()
+    /// Pending must include ineligible saves as well: the loop can then resume
+    /// automatically when Wi-Fi returns, not only on a later app launch.
+    public func start(pending: @escaping Pending, allowsMobileVideo: @escaping AllowsMobileVideo = { true },
+                      report: @escaping Report) {
+        startVerified(pending: pending, allowsMobileVideo: allowsMobileVideo) { id, _, progress, complete in
+            await report(id, progress, complete)
         }
     }
 
-    private func finished() { loop = nil }
+    public func startVerified(pending: @escaping Pending, allowsMobileVideo: @escaping AllowsMobileVideo,
+                              report: @escaping GuardedReport) {
+        wakeGeneration &+= 1
+        guard loop == nil else { return }
+        loop = Task { [weak self] in
+            await self?.run(pending: pending, allowsMobileVideo: allowsMobileVideo, report: report)
+        }
+    }
 
-    private func run(pending: Pending, report: Report) async {
+    private enum Outcome { case complete, deferred, failed }
+
+    private func run(pending: Pending, allowsMobileVideo: @escaping AllowsMobileVideo, report: GuardedReport) async {
+        defer { loop = nil }
         while !Task.isCancelled {
+            let generation = wakeGeneration
             let ids = await pending()
-            if ids.isEmpty { return }
+            if ids.isEmpty {
+                if generation == wakeGeneration { return }
+                continue
+            }
+            let pendingIDs = Set(ids)
+            retryAfter = retryAfter.filter { pendingIDs.contains($0.key) }
             let active = await proxy.activeVideoID
             let now = Date()
-            guard NetworkPathObserver.shared.isAvailable,
-                  let next = ids.first(where: { $0 != active && (retryAfter[$0] ?? .distantPast) <= now }) else {
+            var nextJob: (String, UUID)?
+            if network().available {
+                for id in ids where id != active {
+                    guard let pin = await cache.pinGeneration(id) else { continue }
+                    if let retry = retryAfter[id], retry.generation == pin, retry.date > now { continue }
+                    nextJob = (id, pin)
+                    break
+                }
+            }
+            guard let (id, pin) = nextJob else {
                 try? await Task.sleep(for: .seconds(3))
                 continue
             }
-            if await complete(next, report: report) == false {
-                retryAfter[next] = Date().addingTimeInterval(60)
+            switch await complete(id, pin: pin, allowsMobileVideo: allowsMobileVideo, report: report) {
+            case .complete:
+                retryAfter[id] = nil
+            case .failed:
+                retryAfter[id] = (pin, Date().addingTimeInterval(60))
+            case .deferred:
+                // Don't starve later audio saves when the first video is on hold.
+                retryAfter[id] = (pin, Date().addingTimeInterval(2))
             }
         }
     }
 
-    private struct Rendition {
-        var key: String
-        var segments: [URL]
-    }
-
-    /// True when finished or handed back to the proxy; false to retry later.
-    private func complete(_ video: String, report: Report) async -> Bool {
-        if await storedRenditions(video).isEmpty, await !bootstrap(video) { return false }
-        guard let sourceData = await cache.named(video: video, name: StreamSource.fileName),
-              var source = try? JSONDecoder().decode(StreamSource.self, from: sourceData) else { return false }
-        var renditions = await storedRenditions(video)
-        guard !renditions.isEmpty else { return false }
-        var refreshed = false
-        while !Task.isCancelled {
-            if await proxy.activeVideoID == video { return true }
-            var failed = false
-            for rendition in renditions {
-                failed = await download(video, rendition, source: source, all: renditions, report: report) || failed
-            }
-            let (progress, complete) = await state(video, renditions)
-            await report(video, progress, complete)
-            if complete { log.notice("[pinned] \(video) complete"); return true }
-            guard failed, !refreshed, let resolver, let fresh = await resolver(video),
-                  let updated = await refresh(video, keys: renditions.map(\.key), source: fresh) else { return false }
-            source = fresh
-            renditions = updated
-            refreshed = true
-        }
-        return false
-    }
-
-    /// A video saved without being played: resolve its stream and store the
-    /// playlists (no segments yet) the same way a playback session would.
-    private func bootstrap(_ video: String) async -> Bool {
-        guard let resolver, let source = await resolver(video) else { return false }
+    private func complete(_ video: String, pin: UUID, allowsMobileVideo: @escaping AllowsMobileVideo, report: GuardedReport) async -> Outcome {
         let audioOnly = await cache.named(video: video, name: PinnedStreamLibrary.audioOnlyMarker)
             .flatMap { String(data: $0, encoding: .utf8) } == "1"
+        let allowsMobile = await allowsMobileVideo()
+        guard network().available, audioOnly || allowsMobile || !network().mobile else { return .deferred }
+
+        let metadataAllowed: @Sendable () async -> Bool = { [cache, proxy, network] in
+            guard !Task.isCancelled, await cache.pinGeneration(video) == pin, await proxy.activeVideoID != video else { return false }
+            let path = network()
+            let mobileAllowed = audioOnly ? true : await allowsMobileVideo()
+            return path.available && (!path.mobile || mobileAllowed)
+        }
+        let videoAllowed: @Sendable () async -> Bool = { [network] in
+            guard await metadataAllowed() else { return false }
+            if !network().mobile { return true }
+            return await allowsMobileVideo()
+        }
+        var manifest = await PinnedStreamManifest.read(video, cache: cache)
+        if manifest == nil {
+            guard await reloadManifest(video, pin: pin, audioOnly: audioOnly, allowsMobile: audioOnly || allowsMobile,
+                                       mayContinue: metadataAllowed) else { return await metadataAllowed() ? .failed : .deferred }
+            manifest = await PinnedStreamManifest.read(video, cache: cache)
+        }
+        let needsAnyVideo: @Sendable (PinnedStreamManifest) -> Bool = { $0.tracks.contains { !$0.isAudio } }
+        for attempt in 0..<2 {
+            guard let current = manifest else { return .failed }
+            if needsAnyVideo(current), !(await videoAllowed()) { return .deferred }
+            guard await metadataAllowed() else { return .deferred }
+            let (cachedProgress, alreadyComplete) = await current.state(video, cache: cache)
+            if alreadyComplete {
+                guard await cache.pinGeneration(video) == pin else { return .deferred }
+                await report(video, pin, cachedProgress, true)
+                return .complete
+            }
+            for track in current.tracks {
+                let check = track.isAudio ? metadataAllowed : videoAllowed
+                let canUseMobile = track.isAudio || allowsMobile
+                guard await check() else { return .deferred }
+                let finishedTrack = await download(video, pin: pin, track: track, manifest: current,
+                                                   allowsMobile: canUseMobile, mayContinue: check, report: report)
+                if !finishedTrack { break }
+            }
+            guard await metadataAllowed() else { return .deferred }
+            let (progress, complete) = await current.state(video, cache: cache)
+            guard await cache.pinGeneration(video) == pin else { return .deferred }
+            await report(video, pin, progress, complete)
+            if complete { log.notice("[pinned] \(video) complete"); return .complete }
+            guard attempt == 0 else { return .failed }
+            if needsAnyVideo(current), !(await videoAllowed()) { return .deferred }
+            guard await reloadManifest(video, pin: pin, audioOnly: audioOnly, allowsMobile: audioOnly || allowsMobile,
+                                       mayContinue: metadataAllowed) else { return .failed }
+            manifest = await PinnedStreamManifest.read(video, cache: cache)
+        }
+        return .failed
+    }
+
+    private func reloadManifest(_ video: String, pin: UUID, audioOnly: Bool, allowsMobile: Bool,
+                                mayContinue: @escaping @Sendable () async -> Bool) async -> Bool {
+        guard await mayContinue(), let resolver, let source = await resolver(video),
+              await mayContinue() else { return false }
+        let previous = await cache.named(video: video, name: "variant").flatMap { String(data: $0, encoding: .utf8) }
         await proxy.prefetchHead(videoID: video, masterURL: source.master, headers: source.headers,
-                                 preferredMaxHeight: nil, seconds: 0, audioOnly: audioOnly)
-        let ok = await !storedRenditions(video).isEmpty
-        log.notice("[pinned] \(video) bootstrap \(ok ? "ok" : "failed")")
-        return ok
+                                 preferredMaxHeight: nil, seconds: 0, audioOnly: audioOnly, preferredRendition: previous,
+                                 expectedPin: pin, allowsMobileNetwork: allowsMobile, mayContinue: mayContinue)
+        guard await mayContinue() else { return false }
+        return await PinnedStreamManifest.read(video, cache: cache) != nil
     }
 
-    /// Downloads missing segments with three connections. Returns true if
-    /// any segment failed.
-    private func download(_ video: String, _ r: Rendition, source: StreamSource, all: [Rendition], report: Report) async -> Bool {
-        let done = await cache.cachedIndices(video: video, rendition: r.key)
-        let missing = r.segments.indices.filter { !done.contains($0) }
-        var failed = false
-        var iterator = missing.makeIterator()
-        await withTaskGroup(of: Bool.self) { group in
-            func add() -> Bool {
-                guard let index = iterator.next() else { return false }
-                let url = r.segments[index]
+    private enum Piece: Sendable {
+        case resource(String, URL)
+        case segment(Int, URL)
+
+        var url: URL {
+            switch self { case .resource(_, let url), .segment(_, let url): url }
+        }
+    }
+
+    private func download(_ video: String, pin: UUID, track: PinnedStreamManifest.Track,
+                          manifest: PinnedStreamManifest, allowsMobile: Bool,
+                          mayContinue: @escaping @Sendable () async -> Bool, report: GuardedReport) async -> Bool {
+        let done = await cache.cachedIndices(video: video, rendition: track.key)
+        var pieces: [Piece] = []
+        for resource in track.resources {
+            let name = HLSPlaylistText.resourceName(resource, rendition: track.key)
+            if !(await cache.hasNamed(video: video, name: name)) { pieces.append(.resource(name, resource)) }
+        }
+        for index in track.segments.indices where !done.contains(index) { pieces.append(.segment(index, track.segments[index])) }
+
+        return await withTaskGroup(of: Bool.self, returning: Bool.self) { group in
+            var iterator = pieces.makeIterator()
+            func add() {
+                guard let piece = iterator.next() else { return }
                 group.addTask { [http, cache] in
-                    var request = URLRequest(url: url)
-                    source.headers.forEach { request.setValue($1, forHTTPHeaderField: $0) }
-                    request.assumesHTTP3Capable = true
-                    guard let (data, response) = try? await http.data(for: request),
-                          let code = (response as? HTTPURLResponse)?.statusCode, (200...299).contains(code) else { return false }
-                    return await cache.storeSegment(data, video: video, rendition: r.key, index: index)
+                    guard await mayContinue() else { return false }
+                    let request = HLSCachingProxy.originRequest(piece.url, headers: manifest.source.headers,
+                                                                 allowsMobileNetwork: allowsMobile)
+                    guard let (data, response) = try? await http.data(for: request), !data.isEmpty,
+                          let code = (response as? HTTPURLResponse)?.statusCode, (200...299).contains(code),
+                          await mayContinue() else { return false }
+                    switch piece {
+                    case .resource(let name, _):
+                        return await cache.storeNamed(data, video: video, name: name, expectedPin: pin)
+                    case .segment(let index, _):
+                        return await cache.storeSegment(data, video: video, rendition: track.key, index: index, expectedPin: pin)
+                    }
                 }
-                return true
             }
-            for _ in 0..<StreamCachePolicy.prefetchConnections { _ = add() }
-            var count = 0
+            for _ in 0..<StreamCachePolicy.prefetchConnections { add() }
+            var stored = 0
             for await ok in group {
-                if !ok { failed = true }
-                count += 1
-                if count % 4 == 0 {
-                    let (p, c) = await state(video, all)
-                    await report(video, p, c)
-                }
-                if await proxy.activeVideoID == video || !NetworkPathObserver.shared.isAvailable {
+                // Failures are retried with fresh URLs/backoff, not a tight
+                // loop issuing every remaining request on a full disk.
+                guard ok, await mayContinue() else {
                     group.cancelAll()
-                    failed = true
-                    continue
+                    return false
                 }
-                _ = add()
+                stored += 1
+                if stored % 12 == 0 {
+                    let (progress, _) = await manifest.state(video, cache: cache)
+                    if await mayContinue() { await report(video, pin, progress, false) }
+                }
+                add()
             }
+            return true
         }
-        return failed
-    }
-
-    private func state(_ video: String, _ renditions: [Rendition]) async -> (Double, Bool) {
-        var done = 0, total = 0
-        for r in renditions {
-            done += min(await cache.cachedIndices(video: video, rendition: r.key).count, r.segments.count)
-            total += r.segments.count
-        }
-        return (total == 0 ? 0 : Double(done) / Double(total), total > 0 && done >= total)
-    }
-
-    private func storedRenditions(_ video: String) async -> [Rendition] {
-        var result: [Rendition] = []
-        let audioOnly = await cache.named(video: video, name: PinnedStreamLibrary.audioOnlyMarker)
-            .flatMap { String(data: $0, encoding: .utf8) } == "1"
-        for kind in audioOnly ? ["rendition-audio"] : ["rendition-video", "rendition-audio"] {
-            guard let key = await cache.named(video: video, name: kind).flatMap({ String(data: $0, encoding: .utf8) }),
-                  let text = await cache.named(video: video, name: "pl-" + key).flatMap({ String(data: $0, encoding: .utf8) }),
-                  let base = await cache.named(video: video, name: "plurl-" + key).flatMap({ String(data: $0, encoding: .utf8) }).flatMap(URL.init(string:))
-            else { continue }
-            result.append(Rendition(key: key, segments: HLSPlaylistText.mediaPlaylist(text, base: base).segments))
-        }
-        return result
-    }
-
-    /// Re-reads the same renditions from a freshly signed master.
-    private func refresh(_ video: String, keys: [String], source: StreamSource) async -> [Rendition]? {
-        guard let master = await text(source.master, source.headers) else { return nil }
-        var urls = HLSPlaylistText.variants(in: master, base: source.master).map(\.uri)
-        for line in master.components(separatedBy: .newlines) where line.hasPrefix("#EXT-X-MEDIA:") {
-            if let uri = HLSPlaylistText.attributes(of: line)["URI"], let url = URL(string: uri, relativeTo: source.master) {
-                urls.append(url.absoluteURL)
-            }
-        }
-        var result: [Rendition] = []
-        for key in keys {
-            guard let url = urls.first(where: { HLSPlaylistText.renditionKey(for: $0) == key }),
-                  let text = await text(url, source.headers) else { return nil }
-            await cache.storeNamed(Data(text.utf8), video: video, name: "pl-" + key)
-            await cache.storeNamed(Data(url.absoluteString.utf8), video: video, name: "plurl-" + key)
-            result.append(Rendition(key: key, segments: HLSPlaylistText.mediaPlaylist(text, base: url).segments))
-        }
-        if let data = try? JSONEncoder().encode(source) {
-            await cache.storeNamed(data, video: video, name: StreamSource.fileName)
-        }
-        log.notice("[pinned] \(video) URLs refreshed")
-        return result
-    }
-
-    private func text(_ url: URL, _ headers: [String: String]) async -> String? {
-        var request = URLRequest(url: url)
-        headers.forEach { request.setValue($1, forHTTPHeaderField: $0) }
-        guard let (data, response) = try? await http.data(for: request),
-              let code = (response as? HTTPURLResponse)?.statusCode, (200...299).contains(code) else { return nil }
-        return String(data: data, encoding: .utf8)
     }
 }

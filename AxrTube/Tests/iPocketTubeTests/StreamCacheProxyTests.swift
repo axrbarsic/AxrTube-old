@@ -46,6 +46,20 @@ struct StreamCacheProxyTests {
         }.first
     }
 
+    @Test func staleTargetedCleanupKeepsNewerSession() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("axr-session-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let proxy = HLSCachingProxy(cache: StreamSegmentCache(root: root), estimateKey: "test.\(UUID().uuidString)")
+        let origin = try #require(URL(string: "https://fixture.invalid/master.m3u8"))
+        let a = try #require(await proxy.startSession(videoID: "old", masterURL: origin, headers: [:], preferredMaxHeight: nil))
+        let b = try #require(await proxy.startSession(videoID: "new", masterURL: origin, headers: [:], preferredMaxHeight: nil))
+        #expect(a != b)
+        await proxy.endSession(matching: a)
+        #expect(await proxy.activeVideoID == "new")
+        await proxy.endSession(matching: b)
+        #expect(await proxy.activeVideoID == nil)
+    }
+
     @Test func playsThroughProxyPrefetchesAndServesOffline() async throws {
         let v = "https://m.example/hls_playlist/itag/134/v.m3u8"
         let master = """

@@ -33,6 +33,11 @@ public final class SettingsStore {
     private static let key = "smarttube_app_settings"
     private static let appGroup = "group.com.alexlane.smarttube.local"
     private static let sharedAppearanceKey = "ipockettube_appearance"
+    private static let shareExtensionAppearanceKey = "axrtube_share_appearance"
+
+    @ObservationIgnored private let defaults: UserDefaults
+    @ObservationIgnored private let sharedDefaults: UserDefaults?
+    @ObservationIgnored private let setICloudSync: (Bool) -> Void
 
     static func migrateToCurrentSchema(_ stored: AppSettings) -> (settings: AppSettings, changed: Bool) {
         var migrated = stored
@@ -73,65 +78,76 @@ public final class SettingsStore {
         return (migrated, changed)
     }
 
-    public init() {
-        if let data = UserDefaults.standard.data(forKey: Self.key),
+    public convenience init() {
+        self.init(
+            defaults: .standard,
+            sharedDefaults: UserDefaults(suiteName: Self.appGroup),
+            arguments: ProcessInfo.processInfo.arguments,
+            setICloudSync: { iCloudSyncManager.shared.syncEnabled = $0 }
+        )
+    }
+
+    init(
+        defaults: UserDefaults,
+        sharedDefaults: UserDefaults? = nil,
+        arguments: [String] = [],
+        setICloudSync: @escaping (Bool) -> Void = { _ in }
+    ) {
+        self.defaults = defaults
+        self.sharedDefaults = sharedDefaults
+        self.setICloudSync = setICloudSync
+        if let data = defaults.data(forKey: Self.key),
            let decoded = try? JSONDecoder().decode(AppSettings.self, from: data) {
-            // Version 2 makes background playback part of the default iOS experience.
-            // Existing version-1 installs stored the old `false` default, so migrate
-            // them once; afterwards the user-facing toggle remains authoritative.
             let migration = Self.migrateToCurrentSchema(decoded)
-            if migration.changed {
-                if let migrated = try? JSONEncoder().encode(migration.settings) {
-                    UserDefaults.standard.set(migrated, forKey: Self.key)
-                }
+            self.settings = migration.settings
+            if migration.changed, let data = try? JSONEncoder().encode(migration.settings) {
+                defaults.set(data, forKey: Self.key)
             }
-            self.settings = Self.enforcingVideoPlaylistContract(migration.settings)
         } else {
-            self.settings = Self.enforcingVideoPlaylistContract(AppSettings())
+            self.settings = Self.freshDefaults()
         }
         // Reset settings to defaults when launched for UI testing so each test
         // suite starts from a clean, known state and prior runs cannot bleed in.
-        if ProcessInfo.processInfo.arguments.contains("--uitesting-reset-settings") {
+        if arguments.contains("--uitesting-reset-settings") {
             self.settings = AppSettings()
         }
-        if ProcessInfo.processInfo.arguments.contains("--uitesting-disable-sponsorblock") {
+        if arguments.contains("--uitesting-disable-sponsorblock") {
             self.settings.sponsorBlockEnabled = false
         }
-        if ProcessInfo.processInfo.arguments.contains("--uitesting-hide-shorts") {
+        if arguments.contains("--uitesting-hide-shorts") {
             self.settings.hideShorts = true
         }
-        if ProcessInfo.processInfo.arguments.contains("--uitesting-enable-tos-player-on-ios") {
+        if arguments.contains("--uitesting-enable-tos-player-on-ios") {
             self.useTOSPlayerOnIOS = true
         }
         // Kept for compatibility with existing AVPlayer-specific UI suites.
-        if ProcessInfo.processInfo.arguments.contains("--uitesting-disable-tos-player-on-ios") {
+        if arguments.contains("--uitesting-disable-tos-player-on-ios") {
             self.useTOSPlayerOnIOS = false
         }
-        Self.persistSharedAppearance(settings.themeName)
+        persistSharedAppearance()
     }
 
     private func save() {
         if let data = try? JSONEncoder().encode(settings) {
-            UserDefaults.standard.set(data, forKey: Self.key)
+            defaults.set(data, forKey: Self.key)
         }
-        Self.persistSharedAppearance(settings.themeName)
-        iCloudSyncManager.shared.syncEnabled = settings.iCloudSyncEnabled
+        persistSharedAppearance()
+        setICloudSync(settings.iCloudSyncEnabled)
     }
 
-    private static func persistSharedAppearance(_ appearance: AppSettings.ThemeName) {
-        UserDefaults(suiteName: appGroup)?.set(appearance.rawValue, forKey: sharedAppearanceKey)
+    private func persistSharedAppearance() {
+        sharedDefaults?.set(settings.themeName.rawValue, forKey: Self.sharedAppearanceKey)
+        sharedDefaults?.set(settings.appearance.rawValue, forKey: Self.shareExtensionAppearanceKey)
     }
 
     public func reset() {
-        settings = Self.enforcingVideoPlaylistContract(AppSettings())
+        settings = Self.freshDefaults()
     }
 
-    private static func enforcingVideoPlaylistContract(_ input: AppSettings) -> AppSettings {
-        var result = input
-        result.backgroundPlaybackEnabled = true
-        result.audioOnlyMode = false
-        result.autoplayEnabled = false
-        if result.offlineAutoSaveMode == .audio { result.offlineAutoSaveMode = .video }
-        return result
+    private static func freshDefaults() -> AppSettings {
+        var defaults = AppSettings()
+        // Preserve the iOS product default for new installs, never override a choice.
+        defaults.autoplayEnabled = false
+        return defaults
     }
 }

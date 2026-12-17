@@ -186,37 +186,39 @@ final class AudioAndLandscapePlayerUITests: XCTestCase {
 
     // MARK: - Tests (from LandscapeLockButtonUITests)
 
-    /// The landscape lock button should appear in the player top bar.
+    /// Test the real portrait watch controls, not an invisible dismissal target.
     func testLandscapeLockButtonExistsInPlayer() throws {
+        #if os(iOS)
         try waitForPlayer()
-        showControls()
-        let lockButton = app.buttons["player.landscapeLockButton"].firstMatch
-        XCTAssertTrue(lockButton.waitForExistence(timeout: 5),
-                      "Landscape lock button must appear in the player controls overlay")
-        XCTAssertTrue(lockButton.isHittable,
-                      "Landscape lock button must be tappable")
+        let lock = UITestHelpers.revealWatchControl("player.landscapeLockButton", in: app)
+        XCTAssertTrue(lock.exists && lock.isHittable)
+        XCTAssertEqual(lock.label, "Во весь экран")
+        #else
+        throw XCTSkip("iOS watch player test")
+        #endif
     }
 
-    /// Tapping the lock button must not crash or dismiss the player.
+    /// Portrait → fullscreen → back returns to portrait, without minimizing.
     func testLandscapeLockButtonToggles() throws {
+        #if os(iOS)
         try waitForPlayer()
-        showControls()
-        let lockButton = app.buttons["player.landscapeLockButton"].firstMatch
-        XCTAssertTrue(lockButton.waitForExistence(timeout: 5),
-                      "Landscape lock button must be present before tapping")
-        // Tap to lock.
-        lockButton.tap()
-        // Verify no crash — player.view identifier doesn't exist; use app.state.
-        XCTAssertEqual(app.state, .runningForeground,
-                       "App must remain running after tapping the landscape lock button")
-        // Wait for the landscape rotation animation to settle before re-probing controls.
-        Thread.sleep(forTimeInterval: 2)
-        // Tap again to unlock.
-        showControls()
-        XCTAssertTrue(lockButton.waitForExistence(timeout: 5),
-                      "Lock button must still exist after first tap")
-        lockButton.tap()
-        XCTAssertEqual(app.state, .runningForeground,
-                       "App must remain running after unlocking")
+        let lock = UITestHelpers.revealWatchControl("player.landscapeLockButton", in: app)
+        XCTAssertEqual(lock.label, "Во весь экран")
+        lock.tap()
+        let inLandscape = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "label == %@", "Выйти из полноэкранного режима"), object: lock
+        )
+        XCTAssertEqual(XCTWaiter.wait(for: [inLandscape], timeout: 5), .completed)
+        let back = UITestHelpers.revealWatchControl("player.backButton", in: app)
+        XCTAssertEqual(back.label, "Выйти из полноэкранного режима")
+        back.tap()
+        let inPortrait = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "label == %@", "Во весь экран"), object: lock
+        )
+        XCTAssertEqual(XCTWaiter.wait(for: [inPortrait], timeout: 5), .completed)
+        XCTAssertTrue(app.staticTexts["player.titleLabel"].firstMatch.exists)
+        #else
+        throw XCTSkip("iOS watch player test")
+        #endif
     }
 }

@@ -30,6 +30,16 @@ public struct CurrentQueuePlaylistLoader: QueuedPlaylistLoader {
     }
 }
 
+// MARK: - PlaylistSelectionPolicy
+
+public enum PlaylistSelectionPolicy {
+    /// Queue positions must refer to the displayed ordering after filtering.
+    /// The original index still distinguishes copies of the same video.
+    public static func visibleIndex(of selected: Video, in displayed: [Video]) -> Int? {
+        displayed.firstIndex { $0.id == selected.id && $0.playlistIndex == selected.playlistIndex }
+    }
+}
+
 // MARK: - PlaylistViewModel
 //
 // Fetches and paginates the videos inside a single playlist.
@@ -44,11 +54,14 @@ public final class PlaylistViewModel {
 
     private var playlistId: String = ""
     private var nextPageToken: String?
+    private var fetchGeneration: UInt64 = 0
+    private var nextPosition = 0
+    private var seenPageTokens = Set<String>()
     private var fetchTask: Task<Void, Never>?
     private var publicationTask: Task<Void, Never>?
     private let api: any InnerTubeAPIProtocol
     private let queueLoader: any QueuedPlaylistLoader
-    private var hideObserverTasks: [Task<Void, Never>] = []
+    @ObservationIgnored private var hideObserverTasks: [Task<Void, Never>] = []
 
     public init(
         api: any InnerTubeAPIProtocol = InnerTubeAPI(),
@@ -59,76 +72,93 @@ public final class PlaylistViewModel {
         observeFeedHideNotifications()
     }
 
-    /// Cancels owned tasks and feed-hide observers. Call when the owning view
-    /// is torn down.
-    public func cancel() {
-        fetchTask?.cancel()
-        publicationTask?.cancel()
+    deinit {
         hideObserverTasks.forEach { $0.cancel() }
     }
 
-    public func load(playlistId: String, refresh: Bool = false) {
-        // ── Queue short-circuit ────────────────────────────────────────────────
-        // Delegates to `queueLoader` so this ViewModel is not coupled to
-        // CurrentQueueStore's concrete type or magic playlist ID.
+    /// Cancels in-flight data work without disabling observers on a view that can reappear.
+    public func cancel() {
+        fetchGeneration &+= 1
         fetchTask?.cancel()
         publicationTask?.cancel()
+        isLoading = false
+    }
+
+    public func load(playlistId: String, refresh: Bool = false) {
+        let isQueue = playlistId == CurrentQueueStore.playlistID
+        if !refresh, !isQueue, self.playlistId == playlistId, !videos.isEmpty { return }
+        cancel()
+        self.playlistId = playlistId
+        self.error = nil
+        self.nextPageToken = nil
+        self.nextPosition = 0
+        self.seenPageTokens = []
+        if !isQueue { videos = [] }
+        isLoading = true
+        let generation = fetchGeneration
         fetchTask = Task {
-            if let queuedVideos = await self.queueLoader.loadQueuedVideos(for: playlistId) {
-                self.videos = queuedVideos
-                self.schedulePublicationEnrichment()
-                return
+            defer { if fetchGeneration == generation { isLoading = false } }
+            if let queuedVideos = await queueLoader.loadQueuedVideos(for: playlistId) {
+                guard !Task.isCancelled, fetchGeneration == generation else { return }
+                videos = queuedVideos
+                schedulePublicationEnrichment()
+            } else {
+                await fetch(playlistID: playlistId, token: nil, generation: generation)
             }
-            // ── Existing API path ──────────────────────────────────────────────────
-            // If the same playlist is already loaded and no refresh was requested,
-            // do nothing — this preserves scroll position when navigating back.
-            if !refresh && self.playlistId == playlistId && !self.videos.isEmpty {
-                return
-            }
-            if refresh || self.playlistId != playlistId {
-                self.playlistId = playlistId
-                self.videos = []
-                self.nextPageToken = nil
-            }
-            await self.fetch()
+        }
+    }
+
+    public func refresh(playlistId: String) async {
+        load(playlistId: playlistId, refresh: true)
+        await fetchTask?.value
+    }
+
+    public var canLoadMore: Bool { nextPageToken != nil && !isLoading }
+
+    public func loadMore() {
+        guard let token = nextPageToken, !isLoading else { return }
+        error = nil
+        isLoading = true
+        let generation = fetchGeneration
+        let id = playlistId
+        fetchTask = Task {
+            defer { if fetchGeneration == generation { isLoading = false } }
+            await fetch(playlistID: id, token: token, generation: generation)
         }
     }
 
     public func loadMoreIfNeeded(lastVideo: Video) {
-        guard let last = videos.last, last.id == lastVideo.id,
-              nextPageToken != nil, !isLoading else { return }
-        fetchTask = Task { await fetch() }
+        guard let last = videos.last, last.id == lastVideo.id, last.playlistIndex == lastVideo.playlistIndex else { return }
+        loadMore()
     }
 
-    private func fetch() async {
-        isLoading = true
-        defer { isLoading = false }
-        playlistLog.notice("fetchPlaylistVideos id=\(self.playlistId) page=\(self.nextPageToken ?? "first")")
+    private func fetch(playlistID: String, token: String?, generation: UInt64) async {
+        guard !Task.isCancelled, fetchGeneration == generation else { return }
+        playlistLog.notice("fetchPlaylistVideos id=\(playlistID) page=\(token == nil ? "first" : "continuation")")
         do {
             let group = try await retryWithBackoff(label: "PlaylistVM") {
-                try await api.fetchPlaylistVideos(playlistId: self.playlistId, continuationToken: self.nextPageToken)
+                try await api.fetchPlaylistVideos(playlistId: playlistID, continuationToken: token)
             }
-            if !Task.isCancelled {
-                // Tag each video with the playlistId and its position so the player
-                // can navigate next/prev in the correct order. The offset accounts for
-                // previously-loaded pages so indices are monotonically increasing.
-                let offset = videos.count
-                let tagged = group.videos.enumerated().map { (idx, v) -> Video in
-                    var copy = v
-                    copy.playlistId = playlistId
-                    copy.playlistIndex = offset + idx
-                    return copy
-                }
-                videos.append(contentsOf: tagged)
-                nextPageToken = group.nextPageToken
-                schedulePublicationEnrichment()
-                playlistLog.notice("fetchPlaylistVideos → \(tagged.count) videos (total \(self.videos.count))")
+            guard !Task.isCancelled, fetchGeneration == generation else { return }
+            // Retain duplicate videos intentionally, with independent identities.
+            // Hiding a row must not cause reuse of any earlier position.
+            let offset = nextPosition
+            let tagged = group.videos.enumerated().map { (idx, video) -> Video in
+                var copy = video
+                copy.playlistId = playlistID
+                copy.playlistIndex = offset + idx
+                return copy
             }
+            nextPosition += tagged.count
+            videos.append(contentsOf: tagged)
+            if let token { seenPageTokens.insert(token) }
+            nextPageToken = group.nextPageToken.flatMap { seenPageTokens.contains($0) ? nil : $0 }
+            schedulePublicationEnrichment()
+            playlistLog.notice("fetchPlaylistVideos → \(tagged.count) videos (total \(self.videos.count))")
         } catch {
-            if !Task.isCancelled {
-                playlistLog.error("fetchPlaylistVideos error: \(String(describing: error))")
-                self.error = error
-            }
+            guard !Task.isCancelled, fetchGeneration == generation else { return }
+            playlistLog.error("fetchPlaylistVideos error: \(String(describing: error))")
+            self.error = error
         }
     }
 
@@ -151,13 +181,15 @@ public final class PlaylistViewModel {
     private func observeFeedHideNotifications() {
         hideObserverTasks.append(Task { [weak self] in
             for await note in NotificationCenter.default.notifications(named: .hideVideoFromFeed) {
-                guard let self, let videoId = note.userInfo?["videoId"] as? String else { continue }
+                guard let self else { return }
+                guard let videoId = note.userInfo?["videoId"] as? String else { continue }
                 self.videos.removeAll { $0.id == videoId }
             }
         })
         hideObserverTasks.append(Task { [weak self] in
             for await note in NotificationCenter.default.notifications(named: .hideChannelFromFeed) {
-                guard let self, let channelId = note.userInfo?["channelId"] as? String else { continue }
+                guard let self else { return }
+                guard let channelId = note.userInfo?["channelId"] as? String else { continue }
                 self.videos.removeAll { $0.channelId == channelId }
             }
         })

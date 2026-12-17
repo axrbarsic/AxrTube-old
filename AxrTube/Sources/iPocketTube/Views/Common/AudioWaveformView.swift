@@ -17,7 +17,8 @@ final class WaveformFrameDriver {
     private var previousSamples: [Float] = []
     private var targetSamples: [Float] = []
     private var transitionStartedAt: CFTimeInterval = 0
-    private var lastTargetUpdateAt: CFTimeInterval = 0
+    private var lastSnapshotPollAt: CFTimeInterval = 0
+    private var constrainedMode: Bool?
     private var transitionDuration: CFTimeInterval = 1.0 / 30.0
     private var reduceMotion = false
     private var reportedFirstEnvelope = false
@@ -37,24 +38,31 @@ final class WaveformFrameDriver {
             previousSamples = []
             targetSamples = []
             lastSnapshotSequence = 0
+            lastSnapshotPollAt = 0
             reportedFirstEnvelope = false
         }
         displayedTime = PlaybackPositionPolicy.displayedPosition(observed: time, duration: duration)
         self.reduceMotion = reduceMotion
         guard running else { stop(); return }
-        updateScope(at: CACurrentMediaTime(), force: true)
-        if displayLink == nil {
+        let constrained = ProcessInfo.processInfo.isLowPowerModeEnabled
+            || ProcessInfo.processInfo.thermalState.rawValue >= ProcessInfo.ThermalState.serious.rawValue
+            || reduceMotion
+        if let displayLink {
+            if constrainedMode != constrained { configure(displayLink, constrained: constrained) }
+        } else {
             let link = CADisplayLink(target: self, selector: #selector(tick(_:)))
-            let constrained = ProcessInfo.processInfo.isLowPowerModeEnabled
-                || ProcessInfo.processInfo.thermalState.rawValue >= ProcessInfo.ThermalState.serious.rawValue
-                || reduceMotion
-            link.preferredFrameRateRange = constrained
-                ? CAFrameRateRange(minimum: 20, maximum: 60, preferred: 30)
-                : CAFrameRateRange(minimum: 30, maximum: 120, preferred: 120)
-            transitionDuration = constrained ? 1.0 / 20.0 : 1.0 / 30.0
+            configure(link, constrained: constrained)
             link.add(to: .main, forMode: .common)
             displayLink = link
         }
+    }
+
+    private func configure(_ link: CADisplayLink, constrained: Bool) {
+        constrainedMode = constrained
+        link.preferredFrameRateRange = constrained
+            ? CAFrameRateRange(minimum: 20, maximum: 30, preferred: 30)
+            : CAFrameRateRange(minimum: 30, maximum: 120, preferred: 120)
+        transitionDuration = constrained ? 1.0 / 20.0 : 1.0 / 30.0
     }
 
     func stop() {
@@ -65,13 +73,35 @@ final class WaveformFrameDriver {
     @objc private func tick(_ link: CADisplayLink) {
         // The clock only follows AVPlayer observations. Rendering the scope must
         // not invent elapsed playback while a player is waiting for data or audio.
-        updateScope(at: link.timestamp, force: false)
+        updateScope(at: link.timestamp)
     }
 
-    private func updateScope(at timestamp: CFTimeInterval, force: Bool) {
+    private func updateScope(at timestamp: CFTimeInterval) {
+        // Capture may decode/aggregate segment samples. Throttle before
+        // requesting a new envelope; fast render frames just interpolate.
+        if timestamp - lastSnapshotPollAt >= transitionDuration {
+            lastSnapshotPollAt = timestamp
+            updateTarget(at: timestamp)
+        }
+        guard !targetSamples.isEmpty else { return }
+        let progress = reduceMotion
+            ? 1
+            : min(1, max(0, (timestamp - transitionStartedAt) / transitionDuration))
+        if progress >= 1 {
+            if displayedSamples != targetSamples { displayedSamples = targetSamples }
+            return
+        }
+        let interpolated = AudioScopeCadencePolicy.interpolate(
+            from: previousSamples,
+            to: targetSamples,
+            progress: progress
+        )
+        if interpolated != displayedSamples { displayedSamples = interpolated }
+    }
+
+    private func updateTarget(at timestamp: CFTimeInterval) {
         if let snapshot = RealtimeAudioScopeRegistry.shared.snapshot(videoID: videoID),
-           snapshot.sequence != lastSnapshotSequence,
-           force || timestamp - lastTargetUpdateAt >= transitionDuration {
+           snapshot.sequence != lastSnapshotSequence {
             let identityChanged = scopeState.identity != snapshot.identity
             waveform = snapshot.waveform
             scopeState.accept(identity: snapshot.identity, samples: snapshot.samples)
@@ -84,7 +114,6 @@ final class WaveformFrameDriver {
             }
             targetSamples = incoming
             transitionStartedAt = timestamp
-            lastTargetUpdateAt = timestamp
             lastSnapshotSequence = snapshot.sequence
             if !reportedFirstEnvelope {
                 reportedFirstEnvelope = true
@@ -97,16 +126,6 @@ final class WaveformFrameDriver {
                 )
             }
         }
-        guard !targetSamples.isEmpty else { return }
-        let progress = reduceMotion
-            ? 1
-            : min(1, max(0, (timestamp - transitionStartedAt) / transitionDuration))
-        let interpolated = AudioScopeCadencePolicy.interpolate(
-            from: previousSamples,
-            to: targetSamples,
-            progress: progress
-        )
-        if interpolated != displayedSamples { displayedSamples = interpolated }
     }
 }
 
@@ -151,7 +170,7 @@ struct InlineAudioPulseView: View {
                 Image(systemName: "waveform")
                     .font(.caption.weight(.bold))
                     .foregroundStyle(iPocketTubeVisualTokens.mint)
-                    .symbolEffect(.variableColor.iterative, options: .repeating, isActive: isPlaying)
+                    .symbolEffect(.variableColor.iterative, options: .repeating, isActive: isPlaying && !reduceMotion)
             }
         }
         .frame(width: 54, height: 22)
@@ -160,10 +179,14 @@ struct InlineAudioPulseView: View {
         .background(.black.opacity(0.62), in: Capsule())
         .onAppear { synchronizeDriver() }
         .onDisappear { frameDriver.stop() }
+        .onChange(of: videoID) { _, _ in synchronizeDriver() }
+        .onChange(of: reduceMotion) { _, _ in synchronizeDriver() }
         .onChange(of: playbackTime) { _, _ in synchronizeDriver() }
         .onChange(of: duration) { _, _ in synchronizeDriver() }
         .onChange(of: isPlaying) { _, _ in synchronizeDriver() }
         .onChange(of: scenePhase) { _, _ in synchronizeDriver() }
+        .onReceive(NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange)) { _ in synchronizeDriver() }
+        .onReceive(NotificationCenter.default.publisher(for: ProcessInfo.thermalStateDidChangeNotification)) { _ in synchronizeDriver() }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Живой индикатор звука")
         .accessibilityValue(isPlaying ? "Работает" : "Пауза")
@@ -185,12 +208,13 @@ struct AudioWaveformView: View {
     let videoID: String
     let playbackTime: TimeInterval
     let duration: TimeInterval
-    let bufferedProgress: Double
+    let availableRanges: [ClosedRange<Double>]
     let isPlaying: Bool
     let isScrubbing: Bool
     let onScrubBegan: () -> Void
     let onScrubChanged: (TimeInterval) -> Void
     let onScrubEnded: () -> Void
+    let onScrubCancelled: () -> Void
 
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -206,14 +230,17 @@ struct AudioWaveformView: View {
             AudioSeekControl(
                 time: displayedTime,
                 duration: duration,
-                bufferedProgress: bufferedProgress,
+                availableRanges: availableRanges,
                 onScrubBegan: onScrubBegan,
                 onScrubChanged: onScrubChanged,
-                onScrubEnded: onScrubEnded
+                onScrubEnded: onScrubEnded,
+                onScrubCancelled: onScrubCancelled
             )
         }
         .onAppear { synchronizeDriver() }
         .onDisappear { frameDriver.stop() }
+        .onChange(of: videoID) { _, _ in synchronizeDriver() }
+        .onChange(of: reduceMotion) { _, _ in synchronizeDriver() }
         .onChange(of: playbackTime) { _, _ in synchronizeDriver() }
         .onChange(of: duration) { _, _ in synchronizeDriver() }
         .onChange(of: isPlaying) { _, _ in synchronizeDriver() }
@@ -309,21 +336,30 @@ private struct OscilloscopeCurve: View {
 private struct AudioSeekControl: View {
     let time: TimeInterval
     let duration: TimeInterval
-    let bufferedProgress: Double
+    let availableRanges: [ClosedRange<Double>]
     let onScrubBegan: () -> Void
     let onScrubChanged: (TimeInterval) -> Void
     let onScrubEnded: () -> Void
+    let onScrubCancelled: () -> Void
 
     @State private var gestureIntent: WaveformGestureIntent = .undecided
+    @GestureState private var isDragging = false
 
     var body: some View {
         VStack(spacing: 2) {
             GeometryReader { proxy in
                 ZStack(alignment: .leading) {
                     Capsule().fill(iPocketTubeVisualTokens.stroke.opacity(0.8)).frame(height: 4)
-                    Capsule()
-                        .fill(iPocketTubeVisualTokens.mintSoft.opacity(0.55))
-                        .frame(width: proxy.size.width * CGFloat(min(max(bufferedProgress, 0), 1)), height: 4)
+                    if duration.isFinite, duration > 0 {
+                        ForEach(Array(availableRanges.enumerated()), id: \.offset) { _, range in
+                            let start = min(max(range.lowerBound / duration, 0), 1)
+                            let end = min(max(range.upperBound / duration, start), 1)
+                            Capsule()
+                                .fill(iPocketTubeVisualTokens.mintSoft.opacity(0.55))
+                                .frame(width: proxy.size.width * CGFloat(end - start), height: 4)
+                                .offset(x: proxy.size.width * CGFloat(start))
+                        }
+                    }
                     Capsule()
                         .fill(iPocketTubeVisualTokens.mint)
                         .frame(width: proxy.size.width * CGFloat(progress), height: 4)
@@ -350,6 +386,13 @@ private struct AudioSeekControl: View {
             .font(.caption2.monospacedDigit())
             .foregroundStyle(iPocketTubeVisualTokens.secondaryText)
         }
+        .onChange(of: isDragging) { wasDragging, dragging in
+            guard wasDragging, !dragging else { return }
+            Task { @MainActor in
+                if !isDragging { resetGesture() }
+            }
+        }
+        .onDisappear { resetGesture() }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Позиция воспроизведения")
         .accessibilityValue("\(formatPlaybackTime(time)) из \(formatPlaybackTime(duration))")
@@ -366,7 +409,9 @@ private struct AudioSeekControl: View {
 
     private func seekDrag(width: CGFloat) -> some Gesture {
         DragGesture(minimumDistance: 7)
+            .updating($isDragging) { _, active, _ in active = true }
             .onChanged { value in
+                guard width > 0, duration.isFinite, duration > 0 else { return }
                 if gestureIntent == .undecided {
                     gestureIntent = WaveformGesturePolicy.intent(
                         horizontal: Double(value.translation.width),
@@ -381,6 +426,11 @@ private struct AudioSeekControl: View {
                 if gestureIntent == .seek { onScrubEnded() }
                 gestureIntent = .undecided
             }
+    }
+
+    private func resetGesture() {
+        if gestureIntent == .seek { onScrubCancelled() }
+        gestureIntent = .undecided
     }
 
     private func commitSeek(atX x: CGFloat, width: CGFloat) {

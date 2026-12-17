@@ -47,10 +47,18 @@ public actor CurrentQueueStore: UserDefaultsBackedStore {
 
     /// Appends `video` to the end of the queue. No-op if the queue is at capacity or already contains the video.
     public func append(_ video: Video) {
-        guard videos.count < Self.maxCount else { return }
-        guard !videos.contains(where: { $0.id == video.id }) else { return }
+        _ = ensureAppended(video)
+    }
+
+    /// Treat an existing entry as success. An external share request can
+    /// acknowledge this operation without a second, racing read.
+    @discardableResult
+    public func ensureAppended(_ video: Video) -> Bool {
+        if videos.contains(where: { $0.id == video.id }) { return true }
+        guard videos.count < Self.maxCount else { return false }
         videos.append(video)
         persist()
+        return true
     }
 
     /// Inserts `video` immediately after `afterIndex` so it plays next.
@@ -88,6 +96,12 @@ public actor CurrentQueueStore: UserDefaultsBackedStore {
     public func replaceAll(with newVideos: [Video]) {
         videos = Array(newVideos.prefix(Self.maxCount))
         persist()
+    }
+
+    /// Resolves the selection in the same actor turn as replacing the queue.
+    public func replaceAll(with newVideos: [Video], selecting index: Int) -> Video? {
+        replaceAll(with: newVideos)
+        return videoAt(index: index)
     }
 
     // MARK: - Playlist adapter

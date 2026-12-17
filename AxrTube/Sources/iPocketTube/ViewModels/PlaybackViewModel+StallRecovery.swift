@@ -12,11 +12,15 @@ extension PlaybackViewModel {
     /// the partly downloaded segment and the forward buffer are kept.
     /// Single-flight: a new stall on the same item reuses the running watcher.
     func beginStallRecovery(item: AVPlayerItem, source: String) {
+        guard player.currentItem === item, audioInterruptionState.allowsAutomaticPlayback,
+              !videoEnded else { return }
         if stallRecoveryTask != nil, stallRecoveryItem === item { return }
         stallRecoveryTask?.cancel()
         stallRecoveryItem = item
+        let id = UUID()
+        stallRecoveryID = id
         stallRecoveryTask = Task { @MainActor [weak self, weak item] in
-            defer { self?.finishStallRecovery(item: item) }
+            defer { self?.finishStallRecovery(id: id) }
             guard let item else { return }
             await self?.runStallRecovery(item: item, source: source)
         }
@@ -26,36 +30,41 @@ extension PlaybackViewModel {
         stallRecoveryTask?.cancel()
         stallRecoveryTask = nil
         stallRecoveryItem = nil
+        stallRecoveryID = nil
     }
 
-    private func finishStallRecovery(item: AVPlayerItem?) {
-        guard stallRecoveryItem === item else { return }
+    private func finishStallRecovery(id: UUID) {
+        guard stallRecoveryID == id else { return }
         stallRecoveryTask = nil
         stallRecoveryItem = nil
+        stallRecoveryID = nil
     }
 
     private func runStallRecovery(item: AVPlayerItem, source: String) async {
+        let generation = playbackGeneration
         let started = Date()
-        var lastEnd = Self.bufferedEnd(of: item)
+        var lastEnd = Self.bufferedEnd(of: item, at: currentTime)
         var lastGrowth = started
         var lastNudge = started
         var nudges = 0
+        var lastResumeAhead: TimeInterval = -1
         // Bounded: after 15 minutes the regular failure paths take over.
         while !Task.isCancelled, Date().timeIntervalSince(started) < 900 {
             try? await Task.sleep(for: .seconds(1))
-            guard !Task.isCancelled, player.currentItem === item, !isQualityChangePending,
-                  !isSwappingItem, !isHandlingAudioInterruption else { return }
+            guard canRecoverStall(item, generation: generation) else { return }
             if player.timeControlStatus == .playing { return }
+            if isScrubbing || pendingSeekTarget != nil { continue }
 
-            let end = Self.bufferedEnd(of: item)
+            let end = Self.bufferedEnd(of: item, at: currentTime)
             if end > lastEnd + 0.05 { lastEnd = end; lastGrowth = Date() }
             let ahead = end - currentTime
             // Enough data arrived (or the network came back): resume.
-            if player.rate == 0, ahead >= 3 || item.isPlaybackLikelyToKeepUp {
-                if requestPlaybackStart(expectedItem: item, reason: "\(source) buffered resume") {
-                    playerLog.notice("[stall] \(source): resumed with \(Int(ahead))s buffered")
-                }
-                continue
+            if player.rate == 0, (ahead >= 3 || item.isPlaybackLikelyToKeepUp),
+               lastResumeAhead < 0 || ahead > lastResumeAhead + 0.05 {
+                lastResumeAhead = ahead
+                requestPlaybackStart(expectedItem: item, reason: "\(source) buffered resume")
+                // If the graph does not start, continue evaluating the bounded
+                // reload policy. A keep-up hint alone is not evidence of progress.
             }
 
             let now = Date()
@@ -79,7 +88,7 @@ extension PlaybackViewModel {
                     toleranceBefore: .zero,
                     toleranceAfter: CMTime(seconds: 1, preferredTimescale: 600)
                 )
-                guard player.currentItem === item else { return }
+                guard canRecoverStall(item, generation: generation) else { return }
                 requestPlaybackStart(expectedItem: item, reason: "\(source) nudge")
             case .escalate:
                 guard exhaustiveRetryTask == nil, let video = currentVideo else { return }
@@ -88,17 +97,55 @@ extension PlaybackViewModel {
                     domain: "iPocketTube.PlaybackStall", code: 2,
                     userInfo: [NSLocalizedDescriptionKey: "Stall without data on a live network — stream reload"]
                 )
-                exhaustiveRetryTask = Task { await self.exhaustiveRetry(video: video, originalError: error) }
+                startExhaustiveRetry(video: video, error: error)
                 return
             }
         }
     }
 
-    /// End of the furthest loaded range, in seconds.
-    static func bufferedEnd(of item: AVPlayerItem) -> Double {
-        item.loadedTimeRanges
-            .map { CMTimeGetSeconds(CMTimeRangeGetEnd($0.timeRangeValue)) }
-            .filter(\.isFinite)
-            .max() ?? 0
+    private func canRecoverStall(_ item: AVPlayerItem, generation: UInt) -> Bool {
+        ownsPlayback(generation) && player.currentItem === item && !isQualityChangePending
+            && !isSwappingItem && !videoEnded && audioInterruptionState.allowsAutomaticPlayback
+            && (playbackSceneState != .background || settings.backgroundPlaybackEnabled)
     }
+
+    static func bufferedEnd(of item: AVPlayerItem, at time: TimeInterval) -> Double {
+        let ranges: [ClosedRange<Double>] = item.loadedTimeRanges.compactMap {
+            let range = $0.timeRangeValue
+            let lower = range.start.seconds, upper = CMTimeRangeGetEnd(range).seconds
+            guard lower.isFinite, upper.isFinite, upper >= lower else { return nil }
+            return lower...upper
+        }
+        return ContiguousPlaybackBuffer.end(at: time, ranges: ranges)
+    }
+
+    func cancelPendingStreamRecovery() {
+        cancelStallRecovery()
+        exhaustiveRetryTask?.cancel()
+        exhaustiveRetryTask = nil
+        exhaustiveRetryID = nil
+    }
+
+    func startExhaustiveRetry(video: Video, error: Error?) {
+        exhaustiveRetryTask?.cancel()
+        let generation = playbackGeneration
+        let id = UUID()
+        exhaustiveRetryID = id
+        exhaustiveRetryTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer {
+                if self.exhaustiveRetryID == id {
+                    self.exhaustiveRetryID = nil
+                    self.exhaustiveRetryTask = nil
+                }
+            }
+            guard self.ownsPlayback(generation, videoID: video.id) else { return }
+            if !self.isLoading, self.currentTime > 0 {
+                self.savedPositionToRestore = self.pendingSeekTarget ?? self.currentTime
+            }
+            self.isLoading = true
+            await self.exhaustiveRetry(video: video, originalError: error)
+        }
+    }
+
 }

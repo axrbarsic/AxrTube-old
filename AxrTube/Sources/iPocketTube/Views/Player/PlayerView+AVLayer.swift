@@ -21,25 +21,34 @@ import AppKit
 struct FullScreenPlayerLayerView: UIViewRepresentable {
     let hostView: PersistentPlayerHostView
     var videoGravity: AVLayerVideoGravity
+    let ownsLayer: Bool
 
     func makeUIView(context: Context) -> UIView {
         let container = UIView()
         container.backgroundColor = .black
         container.isAccessibilityElement = false
         container.accessibilityElementsHidden = true
-        hostView.videoGravity = videoGravity
-        hostView.translatesAutoresizingMaskIntoConstraints = false
-        container.addSubview(hostView)
-        NSLayoutConstraint.activate([
-            hostView.topAnchor.constraint(equalTo: container.topAnchor),
-            hostView.bottomAnchor.constraint(equalTo: container.bottomAnchor),
-            hostView.leadingAnchor.constraint(equalTo: container.leadingAnchor),
-            hostView.trailingAnchor.constraint(equalTo: container.trailingAnchor),
-        ])
+        attachIfActive(to: container)
         return container
     }
 
     func updateUIView(_ uiView: UIView, context: Context) {
+        attachIfActive(to: uiView)
+    }
+
+    private func attachIfActive(to container: UIView) {
+        guard ownsLayer else {
+            if hostView.superview === container { hostView.removeFromSuperview() }
+            return
+        }
+        // A mini-player container can survive while the full-screen UIKit
+        // cover is shown. Reattach when it regains ownership, not just in make.
+        if hostView.superview !== container {
+            hostView.translatesAutoresizingMaskIntoConstraints = true
+            hostView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            hostView.frame = container.bounds
+            container.addSubview(hostView)
+        }
         hostView.videoGravity = videoGravity
     }
 }

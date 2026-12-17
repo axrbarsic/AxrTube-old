@@ -24,6 +24,7 @@ private func geometryUpdateErrorHandler(_ error: Error) {
 public final class OrientationManager {
     public static let shared = OrientationManager()
     private init() {}
+    private var geometryTask: Task<Void, Never>?
 
     /// Set to `true` when the player is on screen AND `vm.isLandscape == true`
     /// (driven by `landscapeAlwaysPlay` or physical device orientation).
@@ -66,7 +67,8 @@ public final class OrientationManager {
     }
 
     private func requestGeometryUpdate(_ mask: UIInterfaceOrientationMask) {
-        Task { @MainActor [weak self] in
+        geometryTask?.cancel()
+        geometryTask = Task { @MainActor [weak self] in
             guard self != nil else { return }
             guard let scene = UIApplication.shared.connectedScenes
                 .compactMap({ $0 as? UIWindowScene }).first else {
@@ -75,7 +77,8 @@ public final class OrientationManager {
             }
             // Brief yield so UIKit processes setNeedsUpdateOfSupportedInterfaceOrientations
             // before requestGeometryUpdate consults the updated mask.
-            try? await Task.sleep(for: .milliseconds(50))
+            do { try await Task.sleep(for: .milliseconds(50)) } catch { return }
+            guard !Task.isCancelled else { return }
             let pref = UIWindowScene.GeometryPreferences.iOS(interfaceOrientations: mask)
             orientationLog.notice("[OrientationManager] requestGeometryUpdate — requesting mask=\(mask.rawValue) on scene")
             scene.requestGeometryUpdate(pref, errorHandler: geometryUpdateErrorHandler)

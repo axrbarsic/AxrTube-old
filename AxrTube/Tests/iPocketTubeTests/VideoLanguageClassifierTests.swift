@@ -79,4 +79,13 @@ struct VideoLanguageClassifierTests {
         #expect(values.allSatisfy { $0.defaultAudioLanguage == "ru" })
         #expect(await counter.count == 1)
     }
+    @Test("A failed transport lookup is not cached as unknown language")
+    func evidenceCanRecoverAfterTransportFailure() async {
+        let cache = VideoLanguageEvidenceCache()
+        let failed = await cache.evidence(for: "transport") { throw URLError(.notConnectedToInternet) }
+        #expect(VideoLanguageClassifier.verdict(for: failed) == .unknown)
+        let next = await cache.evidence(for: "transport") { VideoLanguageEvidence(defaultAudioLanguage: "ru") }
+        #expect(VideoLanguageClassifier.verdict(for: next) == .russian)
+    }
+
 }

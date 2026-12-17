@@ -176,6 +176,7 @@ extension PlaybackViewModel {
         }
 
         let token = audioInterruptionGeneration
+        let playback = playbackGeneration
         let position = max(0, currentTime)
         let replacement: AVPlayerItem
         if useFreshItem {
@@ -195,6 +196,7 @@ extension PlaybackViewModel {
         isSwappingItem = true
         player.replaceCurrentItem(with: nil)
         player.replaceCurrentItem(with: replacement)
+        observeItemLifecycle(replacement)
         AudioDiagnostics.shared.record(
             event: "recovery.graph.rebuilt",
             decision: reason,
@@ -202,9 +204,10 @@ extension PlaybackViewModel {
             recoveryGeneration: token
         )
 
-        let finish: @Sendable () -> Void = { [weak self] in
-            Task { @MainActor [weak self] in
-                guard let self else { return }
+        let finish: @Sendable () -> Void = { [weak self, weak replacement] in
+            Task { @MainActor [weak self, weak replacement] in
+                guard let self, let replacement, self.player.currentItem === replacement,
+                      self.ownsPlayback(playback) else { return }
                 self.isSwappingItem = false
                 guard self.audioInterruptionGeneration == token else {
                     AudioDiagnostics.shared.record(
@@ -427,6 +430,12 @@ extension PlaybackViewModel {
     /// route/interruption notifications. Pause the transport immediately, but
     /// defer classifying it as user intent for one short causal window. If a
     /// system interruption arrives, that event owns the pause instead.
+    func cancelRemotePauseClassification() {
+        remotePauseClassificationID = nil
+        remotePauseClassificationTask?.cancel()
+        remotePauseClassificationTask = nil
+    }
+
     func performRemotePause(reason: String) {
         if isHandlingAudioInterruption {
             performUserPause(reason: reason)
@@ -435,8 +444,11 @@ extension PlaybackViewModel {
         checkpointPlaybackPosition()
         audioRecoveryVerificationTask?.cancel()
         audioInterruptionResumeTask?.cancel()
-        remotePauseClassificationTask?.cancel()
+        cancelRemotePauseClassification()
         let generation = audioInterruptionGeneration
+        let pauseID = UUID()
+        remotePauseClassificationID = pauseID
+        cancelStallRecovery()
         player.pause()
         isPlaying = false
         updateNowPlayingPlayback()
@@ -449,8 +461,12 @@ extension PlaybackViewModel {
         )
         remotePauseClassificationTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .milliseconds(700))
-            guard let self, !Task.isCancelled,
-                  self.audioInterruptionGeneration == generation,
+            guard let self, self.remotePauseClassificationID == pauseID else { return }
+            defer {
+                self.remotePauseClassificationID = nil
+                self.remotePauseClassificationTask = nil
+            }
+            guard !Task.isCancelled, self.audioInterruptionGeneration == generation,
                   !self.isHandlingAudioInterruption else { return }
             self.audioInterruptionState.userPaused()
             AudioDiagnostics.shared.record(
@@ -464,10 +480,11 @@ extension PlaybackViewModel {
     }
 
     func performUserPause(reason: String) {
+        cancelStallRecovery()
         checkpointPlaybackPosition()
         audioRecoveryVerificationTask?.cancel()
         audioInterruptionResumeTask?.cancel()
-        remotePauseClassificationTask?.cancel()
+        cancelRemotePauseClassification()
         endInterruptionBackgroundTask()
         audioInterruptionState.userPaused()
         player.pause()
@@ -486,7 +503,7 @@ extension PlaybackViewModel {
         localDubbingManager.stopPlayback()
         #endif
         audioInterruptionResumeTask?.cancel()
-        remotePauseClassificationTask?.cancel()
+        cancelRemotePauseClassification()
         endInterruptionBackgroundTask()
         guard player.currentItem != nil,
               nowPlayingSourceState.itemKey != nil,
@@ -549,7 +566,7 @@ extension PlaybackViewModel {
             // paused state from a later duplicate.
             let previousState = audioInterruptionState.diagnosticSummary
             audioInterruptionResumeTask?.cancel()
-            remotePauseClassificationTask?.cancel()
+            cancelRemotePauseClassification()
             let action = audioInterruptionState.sourceBegan(
                 source,
                 wasPlaying: isPlaying || player.rate > 0
@@ -586,9 +603,6 @@ extension PlaybackViewModel {
             // setActive transition while the microphone/prompt owns the route.
             playerLog.notice("[interruption] began — player paused and route yielded; wasPlaying=\(self.wasPlayingBeforeInterruption)")
         case .ended:
-            endInterruptionBackgroundTask()
-            audioInterruptionResumeTask?.cancel()
-            routeDisconnectedInterruptionGeneration = nil
             let previousState = audioInterruptionState.diagnosticSummary
             let action = audioInterruptionState.sourceEnded(
                 source,
@@ -606,6 +620,9 @@ extension PlaybackViewModel {
                 playerLog.notice("[interruption] ended without active interruption — ignored")
                 return
             }
+            endInterruptionBackgroundTask()
+            audioInterruptionResumeTask?.cancel()
+            routeDisconnectedInterruptionGeneration = nil
             let shouldResume = action == .rebuildGraphAndResume
             playerLog.notice("[interruption] ended — shouldResume=\(shouldResume)")
 
@@ -630,7 +647,7 @@ extension PlaybackViewModel {
     }
 
     private func checkpointPlaybackPosition() {
-        guard let video = currentVideo else { return }
+        guard settings.historyState == .enabled, let video = currentVideo else { return }
         let position = player.currentTime().seconds
         let currentDuration = duration
         guard position.isFinite, currentDuration.isFinite, currentDuration > 0 else { return }
@@ -694,6 +711,7 @@ extension PlaybackViewModel {
         guard (reason == .oldDeviceUnavailable || reason == .noSuitableRouteForCategory),
               !isHandlingAudioInterruption else { return }
         let playbackWasActive = isPlaying || player.rate > 0
+        cancelStallRecovery()
         audioInterruptionResumeTask?.cancel()
         _ = audioInterruptionState.routeBecameUnavailable(
             wasPlaying: playbackWasActive
@@ -710,7 +728,7 @@ extension PlaybackViewModel {
     func handleMediaServicesLost() {
         checkpointPlaybackPosition()
         audioInterruptionResumeTask?.cancel()
-        remotePauseClassificationTask?.cancel()
+        cancelRemotePauseClassification()
         endInterruptionBackgroundTask()
         _ = audioInterruptionState.mediaServicesLost(
             wasPlaying: isPlaying || player.rate > 0
@@ -730,7 +748,7 @@ extension PlaybackViewModel {
 
     func handleMediaServicesReset() {
         audioInterruptionResumeTask?.cancel()
-        remotePauseClassificationTask?.cancel()
+        cancelRemotePauseClassification()
         endInterruptionBackgroundTask()
         let action = audioInterruptionState.mediaServicesReset()
         audioRecoveryVerificationTask?.cancel()
@@ -966,6 +984,7 @@ extension PlaybackViewModel {
     }
 
     func updateNowPlayingInfo() {
+        guard parkedVideoId == nil else { return }
         let video = playerInfo?.video ?? currentVideo
         guard let video else {
             clearNowPlayingInfo()
@@ -1051,6 +1070,7 @@ extension PlaybackViewModel {
     }
 
     func updateNowPlayingPlayback() {
+        guard parkedVideoId == nil else { return }
         guard !nowPlayingInfoCache.isEmpty else {
             // Never publish a title-less dictionary: iOS renders it as the ghost
             // Lock Screen card "No Audio". Rehydrate metadata when an item still

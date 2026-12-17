@@ -11,7 +11,7 @@ struct PinnedStreamTests {
     @Test func pinKeepsCachedSegmentsAndSurvivesEvictionAndClearing() async {
         let root = tempRoot()
         defer { try? FileManager.default.removeItem(at: root) }
-        let cache = StreamSegmentCache(root: root.appendingPathComponent("c"), pinnedRoot: root.appendingPathComponent("p"), limitBytes: 1)
+        let cache = StreamSegmentCache(root: root.appendingPathComponent("c"), pinnedRoot: root.appendingPathComponent("p"), limitBytes: 100)
         await cache.storeSegment(Data(count: 10), video: "v1", rendition: "r", index: 0)
         #expect(await cache.pin("v1"))
         #expect(await cache.isPinned("v1"))
@@ -41,6 +41,75 @@ struct PinnedStreamTests {
         await library.remove("v2")
         #expect(library.entries.isEmpty)
         #expect(!(await cache.isPinned("v2")))
+    }
+
+    @MainActor
+    @Test func sameVideoIsPinnedOnceAcrossConcurrentRequests() async {
+        let root = tempRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let cache = StreamSegmentCache(root: root.appendingPathComponent("c"), pinnedRoot: root.appendingPathComponent("p"))
+        let file = root.appendingPathComponent("lib.json")
+        let library = PinnedStreamLibrary(fileURL: file, cache: cache)
+        let video = Video(id: "same", title: "T", channelTitle: "C")
+        async let first = library.pin(video, progress: 1, isComplete: true)
+        async let second = library.pin(video, progress: 1, isComplete: true)
+        let (a, b) = await (first, second)
+        #expect(a != b)
+        #expect(PinnedStreamLibrary(fileURL: file, cache: cache).entries.count == 1)
+        #expect(library.entry(video.id)?.isComplete == false)
+        #expect((library.entry(video.id)?.progress ?? 1) < 1)
+    }
+
+    @Test func staleDownloadCannotStoreMediaAfterRepinning() async throws {
+        let root = tempRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let cache = StreamSegmentCache(root: root.appendingPathComponent("c"), pinnedRoot: root.appendingPathComponent("p"))
+        #expect(await cache.pin("p"))
+        let old = try #require(await cache.pinGeneration("p"))
+        await cache.unpin("p")
+        #expect(await cache.pin("p"))
+        let current = try #require(await cache.pinGeneration("p"))
+        #expect(old != current)
+        #expect(!(await cache.storeSegment(Data([1]), video: "p", rendition: "r", index: 0, expectedPin: old)))
+        #expect(await cache.cachedIndices(video: "p", rendition: "r").isEmpty)
+        #expect(await cache.storeSegment(Data([2]), video: "p", rendition: "r", index: 0, expectedPin: current))
+    }
+
+    @Test func missingAudioInitOrExactSegmentDoesNotCountAsComplete() async throws {
+        let root = tempRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let cache = StreamSegmentCache(root: root.appendingPathComponent("c"), pinnedRoot: root.appendingPathComponent("p"))
+        let id = "short"
+        let base = try #require(URL(string: "https://fixture.invalid/master.m3u8"))
+        let source = StreamSource(master: base, headers: [:])
+        let master = """
+        #EXTM3U
+        #EXT-X-MEDIA:TYPE=AUDIO,URI="itag/140/a.m3u8",GROUP-ID="A",DEFAULT=YES
+        #EXT-X-STREAM-INF:BANDWIDTH=900000,AUDIO="A"
+        itag/134/v.m3u8
+        """
+        let video = "#EXTM3U\n#EXT-X-MAP:URI=\"init.mp4\"\n#EXTINF:5,\nv.m4s\n#EXT-X-ENDLIST"
+        let audio = "#EXTM3U\n#EXTINF:5,\na.aac\n#EXT-X-ENDLIST"
+        await cache.pin(id)
+        await cache.storeNamed(try JSONEncoder().encode(source), video: id, name: StreamSource.fileName)
+        await cache.storeNamed(Data(master.utf8), video: id, name: "master")
+        await cache.storeNamed(Data("itag134".utf8), video: id, name: "variant")
+        await cache.storeNamed(Data(video.utf8), video: id, name: "pl-itag134")
+        await cache.storeNamed(Data("https://fixture.invalid/itag/134/v.m3u8".utf8), video: id, name: "plurl-itag134")
+        #expect(await PinnedStreamManifest.read(id, cache: cache) == nil)
+        await cache.storeNamed(Data(audio.utf8), video: id, name: "pl-itag140")
+        await cache.storeNamed(Data("https://fixture.invalid/itag/140/a.m3u8".utf8), video: id, name: "plurl-itag140")
+        let manifest = try #require(await PinnedStreamManifest.read(id, cache: cache))
+        let initURL = try #require(manifest.tracks.first?.resources.first)
+        await cache.storeSegment(Data([1]), video: id, rendition: "itag134", index: 0)
+        await cache.storeSegment(Data([1]), video: id, rendition: "itag140", index: 44)
+        #expect(await manifest.state(id, cache: cache).0 == 1.0 / 3)
+        await cache.storeSegment(Data([1]), video: id, rendition: "itag140", index: 0)
+        #expect(!(await manifest.state(id, cache: cache).1))
+        await cache.storeNamed(Data([1]), video: id, name: HLSPlaylistText.resourceName(initURL, rendition: "itag134"))
+        #expect(await manifest.state(id, cache: cache).1)
+        await cache.storeNamed(Data(audio.replacingOccurrences(of: "#EXT-X-ENDLIST", with: "").utf8), video: id, name: "pl-itag140")
+        #expect(await PinnedStreamManifest.read(id, cache: cache) == nil)
     }
 
     @Test func completerFinishesMissingSegmentsAndRefreshesExpiredURLs() async throws {
@@ -73,6 +142,9 @@ struct PinnedStreamTests {
         await cache.storeNamed(try JSONEncoder().encode(StreamSource(master: URL(string: "https://m.example/old-master.m3u8")!, headers: [:])),
                                video: video, name: StreamSource.fileName)
         await cache.storeNamed(Data("itag134".utf8), video: video, name: "rendition-video")
+        await cache.storeNamed(Data("itag134".utf8), video: video, name: "variant")
+        await cache.storeNamed(Data("#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=900000\n\(old)\n".utf8),
+                               video: video, name: "master")
         await cache.storeNamed(Data(oldText.utf8), video: video, name: "pl-itag134")
         await cache.storeNamed(Data(old.utf8), video: video, name: "plurl-itag134")
 

@@ -62,7 +62,7 @@ struct YTShortsPager: View {
         }
         .onDisappear {
             // Leaving Shorts ends inline playback, like switching tabs in YouTube.
-            if playerState.presentation == .inline { playerState.stop() }
+            if playerState.presentation == .inline && playerState.currentVideo?.id == activeID { playerState.stop() }
         }
         .sheet(item: $commentsFor) { video in
             YTCommentsSheet(videoID: video.id)
@@ -95,8 +95,9 @@ private struct YTShortPage: View {
         ZStack {
             ThumbnailFillView(primaryURL: video.thumbnailURL, fallbackURLs: video.thumbnailFallbackURLs)
                 .clipped()
-            if isActive {
-                FullScreenPlayerLayerView(hostView: playerState.playerHostView, videoGravity: .resizeAspect)
+            if isActive && playerState.presentation == .inline && playerState.currentVideo?.id == video.id {
+                FullScreenPlayerLayerView(hostView: playerState.playerHostView, videoGravity: .resizeAspect,
+                                          ownsLayer: true)
                     .opacity(vm.isLoading ? 0 : 1)
                     .accessibilityHidden(true)
                 if vm.isLoading { ProgressView().tint(.white).scaleEffect(1.3) }

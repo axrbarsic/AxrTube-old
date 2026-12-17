@@ -79,7 +79,7 @@ struct StreamCachePolicyTests {
         let gb: Int64 = 1024 * 1024 * 1024
         #expect(StreamCachePolicy.limitBytes(availableCapacity: 50 * gb, current: 0) == 2 * gb)
         #expect(StreamCachePolicy.limitBytes(availableCapacity: 4 * gb, current: 0) == gb)
-        #expect(StreamCachePolicy.limitBytes(availableCapacity: gb, current: 0) == 200 * 1024 * 1024)
+        #expect(StreamCachePolicy.limitBytes(availableCapacity: gb, current: 0) == 0)
     }
 
     @Test func byteRangeParsing() {

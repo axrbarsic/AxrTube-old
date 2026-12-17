@@ -92,6 +92,7 @@ final class PlaybackQualityManager {
     var hasAppliedH264Cap: Bool = false
     @ObservationIgnored var qualityTask: Task<Void, Never>? = nil
     @ObservationIgnored private var itemObserverTask: Task<Void, Never>? = nil
+    @ObservationIgnored private var transitionGeneration: UInt = 0
     #if canImport(WebKit)
     /// Keeps the YTHLSProxyLoader alive for the duration of WebView-HLS playback.
     @ObservationIgnored var webHLSProxyLoader: YTHLSProxyLoader? = nil
@@ -136,10 +137,7 @@ final class PlaybackQualityManager {
         hlsVariantURLs = [:]
         isMuxedFallback = false
         hasAppliedH264Cap = false
-        qualityTask?.cancel()
-        qualityTask = nil
-        itemObserverTask?.cancel()
-        itemObserverTask = nil
+        cancel()
         #if canImport(WebKit)
         wkHLSMasterURL = nil
         webHLSProxyLoader = nil
@@ -150,8 +148,58 @@ final class PlaybackQualityManager {
         qualityTask?.cancel()
         qualityTask = nil
         hasAppliedH264Cap = false
+        _ = beginTransition()
+        delegate?.isQualityChangePending = false
+    }
+
+    private func beginTransition() -> UInt {
+        transitionGeneration &+= 1
         itemObserverTask?.cancel()
         itemObserverTask = nil
+        return transitionGeneration
+    }
+
+    private func ownsTransition(_ generation: UInt) -> Bool {
+        !Task.isCancelled && transitionGeneration == generation
+    }
+
+    /// One terminal handler for all quality sources, including timeout. Keeps
+    /// the spinner/frozen timeline from surviving a discarded item.
+    private func install(_ item: AVPlayerItem, at time: TimeInterval,
+                         quality: AppSettings.VideoQuality, generation: UInt,
+                         recover: (() -> Void)? = nil) {
+        guard ownsTransition(generation) else { return }
+        let previousProxyURL = ((player as? AVPlayer)?.currentItem?.asset as? AVURLAsset)?.url
+        let nextURL = (item.asset as? AVURLAsset)?.url
+        delegate?.isQualityChangePending = true
+        delegate?.isSwappingItem = true
+        player.replaceCurrentItem(with: item)
+        delegate?.isSwappingItem = false
+        if let previousProxyURL, previousProxyURL.host == "127.0.0.1", previousProxyURL != nextURL {
+            Task { await HLSCachingProxy.shared.endSession(matching: previousProxyURL) }
+        }
+
+        itemObserverTask = Task { @MainActor [weak self, weak item] in
+            guard let item else { return }
+            let status = await PlaybackViewModel.waitForPlaybackItemStatus(item)
+            guard let self, self.ownsTransition(generation) else { return }
+            if let av = self.player as? AVPlayer, av.currentItem !== item { return }
+            if status == .readyToPlay {
+                self.delegate?.qualityItemDidBecomeReady(item, seekTo: time)
+            } else if let recover {
+                self.delegate?.isQualityChangePending = false
+                recover()
+            } else {
+                self.delegate?.isQualityChangePending = false
+                let error = item.error ?? NSError(
+                    domain: "iPocketTube.Quality", code: 1,
+                    userInfo: [NSLocalizedDescriptionKey: "Выбранное качество не загрузилось."]
+                )
+                await self.delegate?.qualityItemDidFail(
+                    error: error, quality: quality, hasAppliedH264Cap: self.hasAppliedH264Cap
+                )
+            }
+        }
     }
 
     /// Switch to a specific quality. Pass `.auto` to return to Auto (no resolution cap).
@@ -163,7 +211,8 @@ final class PlaybackQualityManager {
         pendingQualityLabel = format?.qualityLabel ?? ""
         delegate?.toastMessage = format.map { "\($0.height)p" } ?? "Auto"
         qualityTask?.cancel()
-        qualityTask = nil
+        _ = beginTransition()
+        let request = transitionGeneration
         guard let delegate else {
             playerLog.error("[quality] selectFormat: delegate is nil — quality reload skipped")
             return
@@ -182,7 +231,7 @@ final class PlaybackQualityManager {
             quality = .auto
         }
         qualityTask = Task { [weak self] in
-            guard let self else { return }
+            guard let self, self.ownsTransition(request) else { return }
             #if canImport(WebKit)
             // Guard: if current playback is a muxed fallback, all stored HLS variant URLs
             // are from an expired/failed session. Reusing them would immediately 403.
@@ -218,6 +267,7 @@ final class PlaybackQualityManager {
             return
         }
         guard !Task.isCancelled else { return }
+        let transition = beginTransition()
         // WEB_EMBEDDED_PLAYER manifests expect a browser context.
         // Origin + Referer match the embedUrl used in fetchPlayerInfoTVEmbedded,
         // which may unlock higher-quality HLS variants from YouTube's CDN.
@@ -233,7 +283,6 @@ final class PlaybackQualityManager {
         // video-only and have no EXT-X-MEDIA groups → silent audio when used directly.
         // Quality preference is applied as ABR hints (preferredMaximumResolution +
         // preferredPeakBitRate), which strongly guide AVPlayer without replacing the item.
-        itemObserverTask?.cancel()
         // Keep the weak-network stream cache across quality switches.
         let playURL = await StreamCacheRouting.playbackURL(
             info: delegate?.playerInfo, masterURL: hlsURL,
@@ -242,7 +291,12 @@ final class PlaybackQualityManager {
             audioOnly: delegate?.streamsAudioOnlyNow ?? false,
             externalPlayback: (player as? AVPlayer)?.isExternalPlaybackActive ?? false
         )
-        guard !Task.isCancelled else { return }
+        guard ownsTransition(transition) else {
+            if playURL != hlsURL, playURL.host == "127.0.0.1" {
+                await HLSCachingProxy.shared.endSession(matching: playURL)
+            }
+            return
+        }
         let asset = AVURLAsset(url: playURL, options: uaOpts)
         let item = AVPlayerItem(asset: asset)
         item.audioTimePitchAlgorithm = .spectral
@@ -264,33 +318,7 @@ final class PlaybackQualityManager {
             item.preferredPeakBitRate = 0
             playerLog.notice("Quality → Auto via HLS master (ABR unconstrained: .zero / 0)")
         }
-        itemObserverTask = Task { [weak self] in
-            for await status in item.statusStream {
-                guard let self, !Task.isCancelled else { return }
-                switch status {
-                case .readyToPlay:
-                    let size = item.presentationSize
-                    playerLog.notice("✅ Quality-switch readyToPlay — presentationSize=\(Int(size.width))x\(Int(size.height))")
-                    self.delegate?.qualityItemDidBecomeReady(item, seekTo: time)
-                case .failed:
-                    let err = item.error.map { "\($0)" } ?? "nil"
-                    playerLog.error("❌ Quality-switch AVPlayerItem failed: \(err)")
-                    await self.delegate?.qualityItemDidFail(
-                        error: item.error,
-                        quality: quality,
-                        hasAppliedH264Cap: self.hasAppliedH264Cap
-                    )
-                case .unknown:
-                    break
-                @unknown default:
-                    break
-                }
-            }
-        }
-        delegate?.isQualityChangePending = true
-        delegate?.isSwappingItem = true
-        player.replaceCurrentItem(with: item)
-        delegate?.isSwappingItem = false
+        install(item, at: time, quality: quality, generation: transition)
     }
 
     /// Switches quality for a DASH/MP4-only video (no HLS URL) by rebuilding the composition
@@ -526,6 +554,7 @@ final class PlaybackQualityManager {
     func reloadHLSItemH264Capped(seekTo time: TimeInterval) async {
         guard let hlsURL = delegate?.playerInfo?.hlsURL else { return }
         guard !Task.isCancelled else { return }
+        let transition = beginTransition()
         let uaOpts: [String: Any] = [
             "AVURLAssetHTTPHeaderFieldsKey": [
                 "User-Agent": InnerTubeClients.Web.userAgent,
@@ -538,99 +567,55 @@ final class PlaybackQualityManager {
         item.audioTimePitchAlgorithm = .spectral
         item.preferredMaximumResolution = CGSize(width: 1920, height: 1080)
         item.preferredPeakBitRate = peakBitRate(for: 1080)
-        itemObserverTask?.cancel()
-        itemObserverTask = Task { [weak self] in
-            for await status in item.statusStream {
-                guard let self, !Task.isCancelled else { return }
-                switch status {
-                case .readyToPlay:
-                    self.delegate?.qualityItemDidBecomeReady(item, seekTo: time)
-                    playerLog.notice("✅ H.264-capped AVPlayerItem readyToPlay")
-                case .failed:
-                    let err = item.error.map { "\($0)" } ?? "nil"
-                    playerLog.error("❌ H.264-capped AVPlayerItem also failed: \(err)")
-                    await self.delegate?.qualityItemDidFail(
-                        error: item.error,
-                        quality: .auto,
-                        hasAppliedH264Cap: self.hasAppliedH264Cap
-                    )
-                case .unknown:
-                    break
-                @unknown default:
-                    break
-                }
-            }
-        }
-        delegate?.isSwappingItem = true
-        player.replaceCurrentItem(with: item)
-        delegate?.isSwappingItem = false
+        install(item, at: time, quality: .auto, generation: transition)
     }
 
     #if canImport(WebKit)
-    /// Switches quality for a video playing via WKWebView HLS proxy.
-    ///
-    /// Picks the variant playlist URL for `height` from `hlsVariantURLs` (or the highest
-    /// available when `height` is nil for Auto), routes it through a fresh `YTHLSProxyLoader`
-    /// with the same nSolver as the current loader, and replaces the AVPlayer item.
-    /// On `readyToPlay`, delegates the seek + rate restore to `qualityItemDidBecomeReady`.
+    /// Keep the master and language/token context instead of switching to an
+    /// audio-less variant playlist. A failed switch restores the last working item.
     private func reloadWKHLSItem(seekTo time: TimeInterval, height: Int?) async {
-        guard !Task.isCancelled else { return }
-        let sortedHeights = hlsVariantURLs.keys.sorted(by: >)
-        let selectedHeight: Int?
-        if let h = height {
-            // Best variant at or below requested height, falling back to the lowest if none fit.
-            selectedHeight = sortedHeights.first(where: { $0 <= h }) ?? sortedHeights.last
-        } else {
-            // Auto = highest available variant.
-            selectedHeight = sortedHeights.first
-        }
-        guard let h = selectedHeight, let variantURL = hlsVariantURLs[h] else {
-            playerLog.error("[wkHLS quality] no variant URL for height=\(height.map { "\($0)" } ?? "Auto")")
+        guard !Task.isCancelled, let master = wkHLSMasterURL, let proxy = master.proxyURL else {
+            delegate?.isQualityChangePending = false
+            delegate?.toastMessage = "Качество недоступно"
             return
         }
-        guard let proxyURL = variantURL.proxyURL else {
-            playerLog.error("[wkHLS quality] failed to build proxy URL for \(h)p")
-            return
-        }
-        let ua = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Safari/605.1.15"
-        let nSolver = webHLSProxyLoader?.nSolver
-        let existingCookies = webHLSProxyLoader?.webViewCookies ?? []
-        let existingLang = webHLSProxyLoader?.selectedLanguageContentID
-        playerLog.notice("[wkHLS quality] switching to \(h)p via proxy (nSolver=\(nSolver != nil) cookies=\(existingCookies.count) lang=\(existingLang ?? "original"))")
-        let newLoader = YTHLSProxyLoader(ua: ua, nSolver: nSolver, webViewCookies: existingCookies,
-                                         selectedLanguageContentID: existingLang)
-        webHLSProxyLoader = newLoader
-        let asset = AVURLAsset(url: proxyURL)
-        asset.resourceLoader.setDelegate(newLoader, queue: DispatchQueue.global(qos: .userInitiated))
+        let transition = beginTransition()
+        let previous = (player as? AVPlayer)?.currentItem
+        let previousLoader = webHLSProxyLoader
+        let ua = InnerTubeClients.WebSafari.userAgent
+        let loader = YTHLSProxyLoader(
+            ua: ua, nSolver: previousLoader?.nSolver,
+            webViewCookies: previousLoader?.webViewCookies ?? [],
+            selectedLanguageContentID: previousLoader?.selectedLanguageContentID,
+            poToken: previousLoader?.poToken
+        )
+        webHLSProxyLoader = loader
+        let asset = AVURLAsset(url: proxy)
+        asset.resourceLoader.setDelegate(loader, queue: DispatchQueue.global(qos: .userInitiated))
         let item = AVPlayerItem(asset: asset)
         item.audioTimePitchAlgorithm = .spectral
-        item.preferredForwardBufferDuration = 2.0
-        Task { [weak item] in
-            try? await Task.sleep(for: .seconds(5))
-            item?.preferredForwardBufferDuration = PlaybackBufferPolicy.videoForwardBuffer
+        item.preferredForwardBufferDuration = PlaybackBufferPolicy.videoForwardBuffer
+        if let height {
+            item.preferredMaximumResolution = CGSize(width: 7680, height: CGFloat(height))
+            item.preferredPeakBitRate = peakBitRate(for: height)
         }
-        itemObserverTask?.cancel()
-        itemObserverTask = Task { [weak self] in
-            for await status in item.statusStream {
-                guard let self, !Task.isCancelled else { return }
-                switch status {
-                case .readyToPlay:
-                    let size = item.presentationSize
-                    playerLog.notice("✅ [wkHLS quality] readyToPlay — presentationSize=\(Int(size.width))x\(Int(size.height))")
-                    self.delegate?.qualityItemDidBecomeReady(item, seekTo: time)
-                case .failed:
-                    let err = item.error.map { "\($0)" } ?? "nil"
-                    playerLog.error("❌ [wkHLS quality] AVPlayerItem failed: \(err)")
-                    await MainActor.run { self.delegate?.toastMessage = "Quality unavailable" }
-                case .unknown: break
-                @unknown default: break
+        install(item, at: time, quality: .auto, generation: transition) { [weak self] in
+            guard let self else { return }
+            self.delegate?.toastMessage = "Качество недоступно"
+            self.selectedFormat = nil
+            if let previous, previous.status == .readyToPlay {
+                self.webHLSProxyLoader = previousLoader
+                self.player.replaceCurrentItem(with: previous)
+                self.delegate?.qualityItemDidBecomeReady(previous, seekTo: time)
+            } else {
+                self.itemObserverTask = Task { [weak self] in
+                    guard let self, self.ownsTransition(transition) else { return }
+                    await self.delegate?.qualityItemDidFail(
+                        error: item.error, quality: .auto, hasAppliedH264Cap: true
+                    )
                 }
             }
         }
-        delegate?.isQualityChangePending = true
-        delegate?.isSwappingItem = true
-        player.replaceCurrentItem(with: item)
-        delegate?.isSwappingItem = false
     }
     #endif
 }

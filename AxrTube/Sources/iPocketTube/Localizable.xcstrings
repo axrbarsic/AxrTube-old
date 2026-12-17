@@ -28356,6 +28356,171 @@
     },
     "Язык видео" : {
 
+    },
+    "Open AxrTube to play this video." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Откройте AxrTube, чтобы воспроизвести это видео."
+          }
+        }
+      }
+    },
+    "Queued for Watch Later" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "В очереди на сохранение"
+          }
+        }
+      }
+    },
+    "Open AxrTube to finish saving to Watch Later." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Откройте AxrTube, чтобы добавить видео в «Смотреть позже»."
+          }
+        }
+      }
+    },
+    "Available the next time you open AxrTube." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Будет доступно при следующем открытии AxrTube."
+          }
+        }
+      }
+    },
+    "Could not save to AxrTube. Try again." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не удалось сохранить в AxrTube. Попробуйте ещё раз."
+          }
+        }
+      }
+    },
+    "Share inbox unavailable" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не удалось открыть входящие ссылки"
+          }
+        }
+      }
+    },
+    "AxrTube could not read or update a shared item." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "AxrTube не смог прочитать или обновить отправленную ссылку."
+          }
+        }
+      }
+    },
+    "Playback queue is full" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Очередь воспроизведения заполнена"
+          }
+        }
+      }
+    },
+    "Make room in your queue, then retry the shared item." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Освободите место в очереди и повторите попытку."
+          }
+        }
+      }
+    },
+    "Sign in to finish saving" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Войдите, чтобы сохранить видео"
+          }
+        }
+      }
+    },
+    "The shared video will stay queued until you sign in to YouTube." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Видео останется в очереди, пока вы не войдёте в YouTube."
+          }
+        }
+      }
+    },
+    "Watch Later needs the original account" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Нужен исходный аккаунт YouTube"
+          }
+        }
+      }
+    },
+    "Switch back to the YouTube account used for this share." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Вернитесь к аккаунту YouTube, в который изначально добавляли это видео."
+          }
+        }
+      }
+    },
+    "Watch Later is still pending" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Видео ещё не добавлено в «Смотреть позже»"
+          }
+        }
+      }
+    },
+    "AxrTube will retry when you return. You can also retry now." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "AxrTube повторит попытку при следующем открытии. Можно повторить и сейчас."
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

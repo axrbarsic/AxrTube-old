@@ -14,6 +14,8 @@ final class AudioDiagnostics: @unchecked Sendable {
 
     private let ring = AudioDiagnosticRingBuffer(capacity: 512)
     private let persistenceLock = NSLock()
+    private let persistenceQueue = DispatchQueue(label: "com.axrtube.playback-diagnostics", qos: .utility)
+    private var persistenceScheduled = false
     private let fileURL: URL?
     private let playbackSessionID = UUID().uuidString
 
@@ -82,7 +84,7 @@ final class AudioDiagnostics: @unchecked Sendable {
             errorCode: effectiveError?.code,
             recoveryGeneration: recoveryGeneration
         ))
-        persist()
+        schedulePersistence()
     }
 
     func snapshot() -> [AudioDiagnosticEvent] {
@@ -94,10 +96,23 @@ final class AudioDiagnostics: @unchecked Sendable {
         return digest.prefix(8).map { String(format: "%02x", $0) }.joined()
     }
 
-    private func persist() {
+    private func schedulePersistence() {
         guard let fileURL else { return }
-        persistenceLock.lock()
-        defer { persistenceLock.unlock() }
+        let needsWrite = persistenceLock.withLock {
+            guard !persistenceScheduled else { return false }
+            persistenceScheduled = true
+            return true
+        }
+        guard needsWrite else { return }
+        // The ring is updated immediately. Snapshot and disk I/O run off the UI
+        // thread, and a burst of route/scene notifications writes just once.
+        persistenceQueue.asyncAfter(deadline: .now() + .milliseconds(200)) { [self] in
+            persistenceLock.withLock { persistenceScheduled = false }
+            persist(to: fileURL)
+        }
+    }
+
+    private func persist(to fileURL: URL) {
         do {
             try FileManager.default.createDirectory(
                 at: fileURL.deletingLastPathComponent(),

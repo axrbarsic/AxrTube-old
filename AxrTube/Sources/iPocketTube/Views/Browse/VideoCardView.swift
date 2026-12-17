@@ -839,7 +839,8 @@ public struct VideoCardView: View {
             if isInlinePlayback {
                 FullScreenPlayerLayerView(
                     hostView: playerState.playerHostView,
-                    videoGravity: .resizeAspectFill
+                    videoGravity: .resizeAspectFill,
+                    ownsLayer: isInlinePlayback
                 )
                 .background(Color.black)
                 .allowsHitTesting(false)

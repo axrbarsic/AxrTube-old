@@ -54,6 +54,7 @@ public final class BrowseViewModel {
 
     private let api: any InnerTubeAPIProtocol
     private var fetchTask: Task<Void, Never>?
+    private var fetchGeneration: UInt64 = 0
     private var enrichTask: Task<Void, Never>?
     private var publicationTask: Task<Void, Never>?
     /// When `false`, the History section returns empty content rather than fetching from YouTube.
@@ -70,10 +71,11 @@ public final class BrowseViewModel {
     /// Used to select between the authenticated YouTube endpoints and the local RSS feed path.
     private var hasAuthToken: Bool = false
     private var authSnapshotGeneration: UInt64?
-    private var hideObserverTasks: [Task<Void, Never>] = []
+    @ObservationIgnored private var hideObserverTasks: [Task<Void, Never>] = []
 
-    public init(api: any InnerTubeAPIProtocol = InnerTubeAPI(), initialSection: BrowseSection? = nil) {
+    public init(api: any InnerTubeAPIProtocol = InnerTubeAPI(), initialSection: BrowseSection? = nil, historyEnabled: Bool = true) {
         self.api = api
+        self.historyEnabled = historyEnabled
         if let initial = initialSection {
             // Ensure the initial section appears in the picker list.
             if !sections.contains(initial) {
@@ -84,18 +86,24 @@ public final class BrowseViewModel {
         observeFeedHideNotifications()
     }
 
+    deinit {
+        hideObserverTasks.forEach { $0.cancel() }
+    }
+
     // MARK: - Feed hide handling
 
     private func observeFeedHideNotifications() {
         hideObserverTasks.append(Task { [weak self] in
             for await note in NotificationCenter.default.notifications(named: .hideVideoFromFeed) {
-                guard let self, let videoId = note.userInfo?["videoId"] as? String else { continue }
+                guard let self else { return }
+                guard let videoId = note.userInfo?["videoId"] as? String else { continue }
                 self.removeVideo(id: videoId)
             }
         })
         hideObserverTasks.append(Task { [weak self] in
             for await note in NotificationCenter.default.notifications(named: .hideChannelFromFeed) {
-                guard let self, let channelId = note.userInfo?["channelId"] as? String else { continue }
+                guard let self else { return }
+                guard let channelId = note.userInfo?["channelId"] as? String else { continue }
                 self.removeChannel(id: channelId)
             }
         })
@@ -150,6 +158,14 @@ public final class BrowseViewModel {
 
     public func loadContent(for section: BrowseSection? = nil, refresh: Bool = false, source: String = "unknown") {
         let target = section ?? currentSection
+        if target.type == .history && !historyEnabled {
+            resetAuthBoundContent()
+            return
+        }
+        fetchTask?.cancel()
+        fetchTask = nil
+        fetchGeneration &+= 1
+        isLoadingMore = false
         error = nil
         let chCount = subscribedChannels.count
         let vCount = videoGroups.flatMap(\.videos).count
@@ -197,8 +213,31 @@ public final class BrowseViewModel {
                 return
             }
         }
-        fetchTask?.cancel()
-        fetchTask = Task { await fetchSection(target) }
+        isLoading = true
+        let generation = fetchGeneration
+        fetchTask = Task { await fetchSection(target, generation: generation) }
+    }
+
+    public func refreshContent(for section: BrowseSection? = nil, source: String = "refreshContent") async {
+        loadContent(for: section, refresh: true, source: source)
+        await fetchTask?.value
+    }
+
+    public var canLoadMore: Bool {
+        !isLoading && !isLoadingMore && videoGroups.last?.nextPageToken != nil
+            && (currentSection.type != .history || historyEnabled)
+    }
+
+    public func loadMore() {
+        guard canLoadMore else { return }
+        isLoadingMore = true
+        error = nil
+        let generation = fetchGeneration
+        let section = currentSection
+        fetchTask = Task {
+            defer { if self.fetchGeneration == generation { self.isLoadingMore = false } }
+            await fetchNextPage(for: section)
+        }
     }
 
     public func loadMoreIfNeeded(lastVideo: Video) {
@@ -208,8 +247,7 @@ public final class BrowseViewModel {
         // content as long as their last visible video appears anywhere in the last raw group.
         guard let lastGroup = videoGroups.last,
               lastGroup.videos.contains(where: { $0.id == lastVideo.id }),
-              lastGroup.nextPageToken != nil,
-              !isLoadingMore
+              canLoadMore
         else {
             let hasToken = videoGroups.last?.nextPageToken != nil
             let lastVideoInGroup = videoGroups.last?.videos.contains(where: { $0.id == lastVideo.id }) == true
@@ -217,8 +255,7 @@ public final class BrowseViewModel {
             return
         }
         browseLog.notice("loadMore triggered: section=\(currentSection.title) currentCount=\(videoGroups.first?.videos.count ?? 0)")
-        isLoadingMore = true  // synchronous guard — prevents duplicate pagination tasks before the Task body runs
-        fetchTask = Task { await fetchNextPage(for: currentSection) }
+        loadMore()
     }
 
     /// Refreshes the current section's feed if the last successful fetch was more than
@@ -271,6 +308,7 @@ public final class BrowseViewModel {
             resetAuthBoundContent()
         }
         await api.applyAuthSnapshot(snapshot)
+        guard !Task.isCancelled, authSnapshotGeneration == snapshot.generation else { return }
         if snapshot.accessToken != nil, !wasAuthenticated {
             loadContent(refresh: true, source: "applyAuthSnapshot.signIn")
         } else if snapshot.accessToken == nil, wasAuthenticated {
@@ -282,6 +320,8 @@ public final class BrowseViewModel {
     }
 
     private func resetAuthBoundContent() {
+        fetchGeneration &+= 1
+        error = nil
         fetchTask?.cancel()
         fetchTask = nil
         enrichTask?.cancel()
@@ -303,9 +343,9 @@ public final class BrowseViewModel {
         ProcessInfo.processInfo.arguments.contains("--uitesting-extended-fetch-timeout") ? 60 : 20
     }
 
-    private func fetchSection(_ section: BrowseSection) async {
-        isLoading = true
-        defer { isLoading = false }
+    private func fetchSection(_ section: BrowseSection, generation: UInt64) async {
+        guard !Task.isCancelled, fetchGeneration == generation else { return }
+        defer { if fetchGeneration == generation { isLoading = false } }
         browseLog.notice("Fetching section: \(section.title) (\(String(describing: section.type)))")
         do {
             try await withThrowingTaskGroup(of: Void.self) { group in
@@ -526,13 +566,12 @@ public final class BrowseViewModel {
     }
 
     private func fetchNextPage(for section: BrowseSection, autoChainDepth: Int = 0) async {
+        guard !Task.isCancelled, section.type != .history || historyEnabled else { return }
         guard let token = videoGroups.last?.nextPageToken else {
             browseLog.notice("fetchNextPage: no token for section=\(section.title) — skipping")
             return
         }
         browseLog.notice("fetchNextPage start: section=\(section.title) token=\(token.prefix(20))…")
-        isLoadingMore = true
-        defer { isLoadingMore = false }
         do {
             switch section.type {
             case .home:

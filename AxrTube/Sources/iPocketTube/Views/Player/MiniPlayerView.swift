@@ -175,7 +175,8 @@ struct MiniPlayerView: View {
                                             .padding(3)
                                     }
                             } else {
-                                FullScreenPlayerLayerView(hostView: playerState.playerHostView, videoGravity: .resizeAspect)
+                                FullScreenPlayerLayerView(hostView: playerState.playerHostView, videoGravity: .resizeAspect,
+                                                          ownsLayer: playerState.presentation == .miniPlayer)
                             }
                         }
                             .frame(width: 107, height: 60)
@@ -205,14 +206,14 @@ struct MiniPlayerView: View {
                     iPocketTubeHaptics.shared.perform(.playbackTransport)
                     vm.togglePlayPause()
                 } label: {
-                    Image(systemName: vm.isPlaying ? "pause.fill" : "play.fill")
+                    Image(systemName: vm.videoEnded ? "arrow.counterclockwise" : (vm.isPlaying ? "pause.fill" : "play.fill"))
                         .font(.system(size: 20))
                         .foregroundStyle(YTColor.primaryText)
                         .frame(width: 44, height: 44)
                 }
                 .buttonStyle(.plain)
                 .disabled(vm.player.currentItem == nil)
-                .accessibilityLabel(vm.isPlaying ? "Пауза" : "Воспроизвести")
+                .accessibilityLabel(vm.videoEnded ? "Повторить" : (vm.isPlaying ? "Пауза" : "Воспроизвести"))
                 .accessibilityIdentifier("nowPlayingAccessory.playPauseButton")
 
                 Button {

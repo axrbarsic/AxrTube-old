@@ -34,9 +34,6 @@ public struct RootView: View {
         // Without this, onChange(of: cardDownloadService.state) may not fire
         // when the state changes on an environment-injected @Observable object.
         let _ = cardDownloadService.state
-        #if os(iOS)
-        let _ = (YTTheme.isMatrix = store.settings.appearance == .matrix)
-        #endif
         Group {
             #if os(tvOS)
             MainTVTabView()
@@ -48,10 +45,10 @@ public struct RootView: View {
         }
         .iPocketTubeScreenSurface()
         #if os(iOS)
-        // Dynamic colours re-resolve only on trait changes; «Матрица» shares the
-        // dark trait, so rebuild the tree when the theme changes.
-        .id(store.settings.appearance == .matrix)
         .preferredColorScheme(store.settings.appearance.colorScheme)
+        .onChange(of: store.settings.appearance, initial: true) { _, appearance in
+            YTTheme.shared.setMatrixEnabled(appearance == .matrix)
+        }
         #else
         .preferredColorScheme(store.settings.themeName.colorScheme)
         #endif
@@ -74,8 +71,11 @@ public struct RootView: View {
         #endif
         #if os(iOS)
         .task {
-            SavedStreamService.shared.start(api: api, settings: { store.settings }, signedIn: { auth.isSignedIn })
+            SavedStreamService.shared.start(api: api, settings: { store.settings }, auth: { auth.authSnapshot })
             WebCommentAuth.shared.start()
+        }
+        .onChange(of: auth.authSnapshot) { _, _ in
+            SavedStreamService.shared.authenticationChanged()
         }
         .task(id: store.settings.offlineStorageLimitMB) {
             await HLSCachingProxy.shared.setCacheCeiling(megabytes: store.settings.offlineStorageLimitMB)
@@ -272,7 +272,7 @@ struct MainTabView: View {
         .translationTask(playerState.vm.russianTranscriptTranslation.configuration) { session in
             await playerState.vm.russianTranscriptTranslation.prepareTranslation(using: session)
         }
-        .landscapePlayerCover(item: fullScreenBinding, dismissStore: playerState) { video in
+        .landscapePlayerCover(item: fullScreenBinding, dismissStore: playerState, replacePresentedItem: false) { video in
             PlayerView(video: video, api: api)
         }
         // TOS player full-screen cover — presented when tosState.presentation == .fullScreen.

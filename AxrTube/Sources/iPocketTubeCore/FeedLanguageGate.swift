@@ -18,7 +18,7 @@ public final class FeedLanguageGate {
                 for id in batch {
                     group.addTask {
                         let evidence = await VideoLanguageEvidenceCache.shared.evidence(for: id) {
-                            (try? await api.fetchVideoLanguageEvidence(videoId: id)) ?? .init()
+                            try await api.fetchVideoLanguageEvidence(videoId: id)
                         }
                         return (id, VideoLanguageClassifier.verdict(for: evidence) == .russian)
                     }

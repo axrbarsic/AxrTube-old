@@ -57,8 +57,12 @@ extension PlaybackViewModel {
     public func playNext() {
         if let idx = currentVideo?.playlistIndex,
            currentVideo?.playlistId == CurrentQueueStore.playlistID {
-            Task {
-                if let next = await CurrentQueueStore.shared.videoAt(index: idx + 1) {
+            let generation = playbackGeneration
+            navigationTask?.cancel()
+            navigationTask = Task {
+                let next = await CurrentQueueStore.shared.videoAt(index: idx + 1)
+                guard ownsPlayback(generation) else { return }
+                if let next {
                     playerLog.notice("playNext (queue): index=\(idx + 1) id=\(next.id)")
                     prefetchQueueVideo(at: idx + 2)
                     CrashlyticsLogger.setIntendedVideo(id: next.id, title: next.title)
@@ -66,6 +70,7 @@ extension PlaybackViewModel {
                 } else {
                     playerLog.notice("playNext (queue): exhausted at index=\(idx), clearing")
                     await CurrentQueueStore.shared.clear()
+                    guard ownsPlayback(generation) else { return }
                     playNextFromSuggestions()
                 }
             }
@@ -90,7 +95,7 @@ extension PlaybackViewModel {
         hasPrevious = !history.isEmpty
         playerLog.notice("playPrevious: id=\(prev.id)")
         CrashlyticsLogger.setIntendedVideo(id: prev.id, title: prev.title)
-        load(video: prev)
+        selectVideo(prev, recordHistory: false)
     }
 
     /// Seek to the start of the next chapter.
@@ -117,11 +122,18 @@ extension PlaybackViewModel {
             requestPlaybackStart(reason: "loop")
             return
         }
+        guard !videoEnded else { return }
+        videoEnded = true
+        pausePlayback(reason: "end of playback")
         if let idx = currentVideo?.playlistIndex,
            currentVideo?.playlistId == CurrentQueueStore.playlistID {
-            Task {
+            let generation = playbackGeneration
+            let intent = audioInterruptionState.generation
+            navigationTask?.cancel()
+            navigationTask = Task {
                 if settings.queueShuffleEnabled {
                     let remaining = await CurrentQueueStore.shared.remainingVideos(after: idx)
+                    guard ownsPlayback(generation), audioInterruptionState.generation == intent else { return }
                     if let pick = remaining.randomElement() {
                         playerLog.notice("Autoplay (queue, shuffle): random id=\(pick.id)")
                         CrashlyticsLogger.setIntendedVideo(id: pick.id, title: pick.title)
@@ -129,10 +141,13 @@ extension PlaybackViewModel {
                     } else {
                         playerLog.notice("Autoplay (queue, shuffle): exhausted, falling back to recommendations")
                         await CurrentQueueStore.shared.clear()
+                        guard ownsPlayback(generation), audioInterruptionState.generation == intent else { return }
                         autoplayFromRecommendations()
                     }
                 } else {
-                    if let next = await CurrentQueueStore.shared.videoAt(index: idx + 1) {
+                    let next = await CurrentQueueStore.shared.videoAt(index: idx + 1)
+                    guard ownsPlayback(generation), audioInterruptionState.generation == intent else { return }
+                    if let next {
                         playerLog.notice("Autoplay (queue): index=\(idx + 1) id=\(next.id)")
                         prefetchQueueVideo(at: idx + 2)
                         CrashlyticsLogger.setIntendedVideo(id: next.id, title: next.title)
@@ -140,6 +155,7 @@ extension PlaybackViewModel {
                     } else {
                         playerLog.notice("Autoplay (queue): exhausted, falling back to recommendations")
                         await CurrentQueueStore.shared.clear()
+                        guard ownsPlayback(generation), audioInterruptionState.generation == intent else { return }
                         autoplayFromRecommendations()
                     }
                 }

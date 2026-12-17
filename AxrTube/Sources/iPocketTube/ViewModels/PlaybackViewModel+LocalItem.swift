@@ -13,66 +13,34 @@ extension PlaybackViewModel {
     /// or a saved stream served by the local cache proxy.
     func playLocalItem(_ item: AVPlayerItem, video: Video, label: String) {
         item.audioTimePitchAlgorithm = .spectral
-        // Wire up observers BEFORE replaceCurrentItem (task-80 rule).
+        let generation = playbackGeneration
         itemObserverTask?.cancel()
         itemObserverTask = Task { [weak self] in
-            for await status in item.statusStream {
-                guard let self, !Task.isCancelled,
-                      self.player.currentItem === item,
-                      self.currentVideo?.id == video.id else { return }
-                switch status {
-                case .readyToPlay:
-                    playerLog.notice("[benchmark] readyToPlay — local-file — videoId=\(video.id) title=\(video.title)")
-                    self.loadAudioTracks(from: item)
-                    self.isLoading = false
-                case .failed:
-                    playerLog.error("❌ local-file AVPlayerItem failed: \(String(describing: item.error))")
-                    self.error = item.error
-                case .unknown:
-                    break
-                @unknown default:
-                    break
-                }
+            let status = await Self.waitForPlaybackItemStatus(item) ?? .failed
+            guard let self, self.ownsPlayback(generation, videoID: video.id),
+                  self.player.currentItem === item else { return }
+            switch status {
+            case .readyToPlay:
+                playerLog.notice("[benchmark] readyToPlay — local-file — videoId=\(video.id) title=\(video.title)")
+                self.restoreWatchPositionIfNeeded()
+                self.loadAudioTracks(from: item)
+                self.isLoading = false
+            case .failed:
+                playerLog.error("❌ local-file AVPlayerItem failed: \(String(describing: item.error))")
+                self.isLoading = false
+                self.isPlaying = false
+                self.error = item.error ?? NSError(
+                    domain: "iPocketTube.LocalPlayback", code: 1,
+                    userInfo: [NSLocalizedDescriptionKey: "Не удалось открыть сохранённое видео."]
+                )
+            case .unknown:
+                break
+            @unknown default:
+                break
             }
         }
         player.replaceCurrentItem(with: item)
-        endObserverTask?.cancel()
-        endObserverTask = Task { [weak self] in
-            let notifications = NotificationCenter.default.notifications(
-                named: AVPlayerItem.didPlayToEndTimeNotification,
-                object: item
-            )
-            for await _ in notifications {
-                guard let self, !Task.isCancelled, self.player.currentItem === item else { return }
-                self.handlePlaybackEnd()
-            }
-        }
-        stallObserverTask?.cancel()
-        stallObserverTask = Task { @MainActor [weak self] in
-            let notifications = NotificationCenter.default.notifications(
-                named: AVPlayerItem.playbackStalledNotification,
-                object: item
-            )
-            for await _ in notifications {
-                guard let self, !Task.isCancelled else { return }
-                self.stallCount += 1
-                let t = Int(self.currentTime)
-                playerLog.notice("[stall] AVPlayerItemPlaybackStalled at t=\(t)s stall#\(self.stallCount) video=\(self.currentVideo?.id ?? "unknown")")
-                let stallError = NSError(
-                    domain: "iPocketTube.PlaybackStall",
-                    code: 0,
-                    userInfo: [NSLocalizedDescriptionKey: "AVPlayerItemPlaybackStalled at t=\(t)s (stall #\(self.stallCount))"]
-                )
-                playerLog.recordNonFatal(stallError, userInfo: [
-                    "video_id":       self.currentVideo?.id ?? "unknown",
-                    "stall_at_time":  String(t),
-                    "stall_count":    String(self.stallCount),
-                    "video_duration": String(Int(self.duration)),
-                    "stall_trigger":  "AVPlayerItemPlaybackStalled"
-                ])
-                self.beginStallRecovery(item: item, source: "local stalled")
-            }
-        }
+        observeItemLifecycle(item)
         #if canImport(UIKit)
         setupRemoteCommandCenter()
         #endif

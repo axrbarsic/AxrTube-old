@@ -53,7 +53,11 @@ public struct PlayerView: View {
     @State var pipController: AVPictureInPictureController?
     @State var pipDelegate: PiPDelegate?
     @State var isPiPActive: Bool = false
-    @State var isLandscapeLocked = false
+    @State var isPiPPossible = false
+    @State var pipPossibleObservation: NSKeyValueObservation?
+    enum WatchOrientationOverride { case portrait, landscape }
+    @State var watchOrientationOverride: WatchOrientationOverride?
+    @Environment(\.accessibilityReduceMotion) var reduceMotion
     @State var ownerModel = YTWatchOwnerModel()
     @State var showUpNext = false
     /// Interactive drag of the portrait watch page toward the mini player.
@@ -106,6 +110,15 @@ public struct PlayerView: View {
     @FocusState var sleepTimerPickerFocused: Bool
     @FocusState var skipToastButtonFocused: Bool
     #endif
+
+    /// Presentation captures the opening request, while the VM follows queue,
+    /// manual navigation and autoplay. Never apply an older video's metadata
+    /// to the currently playing item as a new load starts.
+    var displayedVideo: Video {
+        let selected = vm.currentVideo ?? video
+        if let info = vm.playerInfo?.video, info.id == selected.id { return info }
+        return selected
+    }
 
     /// Scales player control icon sizes up on iPad so they're easier to tap.
     var controlScale: CGFloat {

@@ -57,10 +57,12 @@ extension View {
     func landscapePlayerCover<Item: Identifiable & Hashable, Content: View>(
         item: Binding<Item?>,
         dismissStore: any FullScreenPlayerDismissible,
+        replacePresentedItem: Bool = true,
         @ViewBuilder content: @escaping (Item) -> Content
     ) -> some View {
         self.background(
-            LandscapePresenter(item: item, dismissStore: dismissStore, content: { AnyView(content($0)) })
+            LandscapePresenter(item: item, dismissStore: dismissStore,
+                               replacePresentedItem: replacePresentedItem, content: { AnyView(content($0)) })
                 .frame(width: 0, height: 0)
                 .allowsHitTesting(false)
         )
@@ -76,6 +78,7 @@ private struct LandscapePresenter<Item: Identifiable & Hashable>: UIViewControll
     /// minimize()/stop() can dismiss the hosted VC directly — see
     /// FullScreenPlayerDismissible's doc comment.
     let dismissStore: any FullScreenPlayerDismissible
+    let replacePresentedItem: Bool
     let content: (Item) -> AnyView
 
     // Capture the env objects that PlayerView (and anything it hosts) needs.
@@ -117,6 +120,8 @@ private struct LandscapePresenter<Item: Identifiable & Hashable>: UIViewControll
     func updateUIViewController(_ vc: UIViewController, context: Context) {
         let coordinator = context.coordinator
         coordinator.interfaceStyle = Self.interfaceStyle(store.settings.appearance)
+        coordinator.hostedVC?.overrideUserInterfaceStyle = coordinator.interfaceStyle
+        coordinator.replacePresentedItem = replacePresentedItem
         coordinator.latestItem = item
         coordinator.capturedPlayerState = playerState
         coordinator.capturedDismissStore = dismissStore
@@ -186,6 +191,7 @@ private struct LandscapePresenter<Item: Identifiable & Hashable>: UIViewControll
         var isTransitioning = false
         /// Incremented on dismiss; Tasks capture the value at creation and abort if it changed.
         var presentationGeneration = 0
+        var replacePresentedItem = true
         /// After a dismiss, block re-presentations until this date. Prevents the
         /// SwiftUI binding oscillation that occurs when playerIsActive toggles and
         /// UIKit re-queries orientations, causing updateUIViewController(nil) followed
@@ -200,7 +206,10 @@ private struct LandscapePresenter<Item: Identifiable & Hashable>: UIViewControll
             guard !isTransitioning else { return }
 
             if let currentItem = latestItem {
-                // Already presenting this exact item — nothing to do.
+                // AVPlayer sees item changes through the existing observable VM.
+                // Rehosting that player on every Next/Previous would reset state
+                // and move its persistent AVPlayerLayer out of the presented view.
+                if !replacePresentedItem, hostedVC?.presentingViewController != nil { return }
                 guard presentedID != AnyHashable(currentItem.id) else { return }
                 guard let contentBuilder else { return }
 

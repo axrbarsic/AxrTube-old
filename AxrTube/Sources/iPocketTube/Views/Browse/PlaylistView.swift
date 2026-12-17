@@ -35,14 +35,15 @@ public struct PlaylistView: View {
     }
 
     public var body: some View {
+        let displayed = displayVideos
         Group {
-            if vm.isLoading && vm.videos.isEmpty {
+            if vm.isLoading && displayed.isEmpty {
                 ProgressView("Загрузка…")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if vm.videos.isEmpty {
+            } else if displayed.isEmpty && !vm.canLoadMore && vm.error == nil {
                 emptyState
             } else {
-                content
+                content(displayed)
             }
         }
         .navigationTitle(playlistTitle)
@@ -73,7 +74,7 @@ public struct PlaylistView: View {
                 #endif
             }
         }
-        .onAppear {
+        .task(id: playlistId) {
             vm.load(playlistId: playlistId)
         }
         #if os(tvOS)
@@ -88,43 +89,30 @@ public struct PlaylistView: View {
             guard let channelId = note.userInfo?["channelId"] as? String, !channelId.isEmpty else { return }
             channelDestination = ChannelDestination(channelId: channelId)
         }
-        .alert("Error", isPresented: .constant(vm.error != nil), presenting: vm.error) { _ in
-            Button("Повторить") { vm.load(playlistId: playlistId) }
-            Button("Закрыть", role: .cancel) { vm.error = nil }
-        } message: { err in
-            Text(err.localizedDescription)
-        }
     }
 
-    private var content: some View {
+    private func content(_ displayed: [Video]) -> some View {
         ScrollView {
             if usesCompactCards {
 
                 LazyVStack(spacing: 0) {
-                    ForEach(displayVideos) { video in
+                    ForEach(displayed, id: \.playlistIndex) { video in
                         #if os(tvOS)
-                        VideoCardView(video: video, compact: true, currentPlaylistId: playlistId, onSelect: {
-                                Task { @MainActor in
-                                    let captured = displayVideos
-                                    await CurrentQueueStore.shared.replaceAll(with: captured)
-                                    let startIdx = video.playlistIndex ?? captured.firstIndex(where: { $0.id == video.id }) ?? 0
-                                    selectedVideo = await CurrentQueueStore.shared.videoAt(index: startIdx) ?? video
-                                }
-                            })
+                        VideoCardView(video: video, compact: true, currentPlaylistId: playlistId, onSelect: { selectVideo(video, from: displayed) })
                             .padding(.horizontal)
                             .padding(.vertical, 6)
                             .accessibilityIdentifier("video.card.\(video.id)")
                             .onAppear { vm.loadMoreIfNeeded(lastVideo: video) }
                         #elseif os(iOS)
                         YTVideoCard(video: video, style: .row, currentPlaylistId: playlistId,
-                                    onSelect: { selectVideo(video) })
+                                    onSelect: { selectVideo(video, from: displayed) })
                             .onAppear { vm.loadMoreIfNeeded(lastVideo: video) }
                         #else
                         VideoCardView(
                             video: video,
                             compact: true,
                             currentPlaylistId: playlistId,
-                            onSelect: { selectVideo(video) }
+                            onSelect: { selectVideo(video, from: displayed) }
                         )
                             .padding(.horizontal)
                             .padding(.vertical, 6)
@@ -141,18 +129,11 @@ public struct PlaylistView: View {
                 #if os(tvOS)
                 let columnCount = 4
                 LazyVStack(alignment: .leading, spacing: 12) {
-                    ForEach(Array(stride(from: 0, to: displayVideos.count, by: columnCount)), id: \.self) { startIdx in
-                        let rowVideos = Array(displayVideos[startIdx..<min(startIdx + columnCount, displayVideos.count)])
+                    ForEach(Array(stride(from: 0, to: displayed.count, by: columnCount)), id: \.self) { startIdx in
+                        let rowVideos = Array(displayed[startIdx..<min(startIdx + columnCount, displayed.count)])
                         HStack(alignment: .top, spacing: 12) {
-                            ForEach(rowVideos) { video in
-                                VideoCardView(video: video, compact: false, currentPlaylistId: playlistId, onSelect: {
-                                        Task { @MainActor in
-                                            let captured = displayVideos
-                                            await CurrentQueueStore.shared.replaceAll(with: captured)
-                                            let startIdx = video.playlistIndex ?? captured.firstIndex(where: { $0.id == video.id }) ?? 0
-                                            selectedVideo = await CurrentQueueStore.shared.videoAt(index: startIdx) ?? video
-                                        }
-                                    })
+                            ForEach(rowVideos, id: \.playlistIndex) { video in
+                                VideoCardView(video: video, compact: false, currentPlaylistId: playlistId, onSelect: { selectVideo(video, from: displayed) })
                                     .frame(maxWidth: .infinity)
                                     .accessibilityIdentifier("video.card.\(video.id)")
                             }
@@ -172,20 +153,20 @@ public struct PlaylistView: View {
                 .padding(.vertical, 8)
                 #elseif os(iOS)
                 LazyVStack(spacing: 0) {
-                    ForEach(displayVideos) { video in
+                    ForEach(displayed, id: \.playlistIndex) { video in
                         YTVideoCard(video: video, style: .row, currentPlaylistId: playlistId,
-                                    onSelect: { selectVideo(video) })
+                                    onSelect: { selectVideo(video, from: displayed) })
                             .onAppear { vm.loadMoreIfNeeded(lastVideo: video) }
                     }
                 }
                 #else
                 LazyVGrid(columns: videoGridColumns, spacing: videoGridRowSpacing) {
-                    ForEach(displayVideos) { video in
+                    ForEach(displayed, id: \.playlistIndex) { video in
                         VideoCardView(
                             video: video,
                             compact: false,
                             currentPlaylistId: playlistId,
-                            onSelect: { selectVideo(video) }
+                            onSelect: { selectVideo(video, from: displayed) }
                         )
                             .accessibilityIdentifier("video.card.\(video.id)")
                             .onAppear { vm.loadMoreIfNeeded(lastVideo: video) }
@@ -198,26 +179,56 @@ public struct PlaylistView: View {
                     ProgressView().frame(maxWidth: .infinity).padding()
                 }
             }
+            if vm.error != nil {
+                VStack(spacing: 8) {
+                    Text("Не удалось загрузить плейлист")
+                    Button("Повторить") {
+                        if vm.canLoadMore { vm.loadMore() } else { vm.load(playlistId: playlistId, refresh: true) }
+                    }
+                }
+                .padding()
+            } else if vm.canLoadMore {
+                Button("Загрузить ещё", action: vm.loadMore)
+                    .padding()
+                    .accessibilityIdentifier("playlistView.loadMore")
+            }
         }
         .accessibilityIdentifier("playlistView.feed")
-        .refreshable { vm.load(playlistId: playlistId, refresh: true) }
+        .refreshable { await vm.refresh(playlistId: playlistId) }
     }
 
     private var displayVideos: [Video] {
         vm.videos.filter { !store.settings.hideShorts || !$0.isShort }
     }
 
-    private func selectVideo(_ video: Video) {
+    private func selectVideo(_ video: Video, from displayed: [Video]) {
         iPocketTubeHaptics.shared.perform(.contentSelection)
-        #if os(iOS)
+        #if os(iOS) || os(tvOS)
         Task { @MainActor in
-            let captured = displayVideos
-            await CurrentQueueStore.shared.replaceAll(with: captured)
-            let startIndex = video.playlistIndex
-                ?? captured.firstIndex(where: { $0.id == video.id })
-                ?? 0
-            let item = await CurrentQueueStore.shared.videoAt(index: startIndex) ?? video
+            let item: Video
+            if playlistId == CurrentQueueStore.playlistID {
+                // The queue may contain Shorts that are hidden in this list.
+                // Play by the existing slot; never overwrite it with this subset.
+                if let index = video.playlistIndex,
+                   let queued = await CurrentQueueStore.shared.videoAt(index: index),
+                   queued.id == video.id {
+                    item = queued
+                } else {
+                    var detached = video
+                    detached.playlistId = nil
+                    detached.playlistIndex = nil
+                    item = detached
+                }
+            } else if let index = PlaylistSelectionPolicy.visibleIndex(of: video, in: displayed) {
+                item = await CurrentQueueStore.shared.replaceAll(with: displayed, selecting: index) ?? video
+            } else {
+                item = video
+            }
+            #if os(iOS)
             playerRouter.open(video: item, api: api)
+            #else
+            selectedVideo = item
+            #endif
         }
         #else
         selectedVideo = video

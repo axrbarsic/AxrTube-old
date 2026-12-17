@@ -28,29 +28,22 @@ private enum ShareTheme {
     }
 }
 
-// MARK: - ShareViewController
-//
-// Presents a compact sheet with an "Open in AxrTube" button. The button tap
-// is user-initiated, which is required for `extensionContext?.open(_:)` to
-// reliably launch the containing app from a Share Extension in modern iOS —
-// programmatic (non-user-initiated) calls are not honoured when the host is a
-// third-party app such as the YouTube app.
-//
-// The video ID is also written to the shared App Group UserDefaults as a
-// fallback so `AppEntry.consumePendingVideoID()` can pick it up.
-
+/// A share sheet inspection is read-only. Only an explicit action button
+/// writes an intent to the App Group inbox.
 final class ShareViewController: UIViewController {
+    private static let appearanceKey = "axrtube_share_appearance"
+    private static let legacyAppearanceKey = "ipockettube_appearance"
 
-    private static let appGroup             = "group.com.alexlane.smarttube.local"
-    private static let pendingKey           = "pendingVideoID"
-    private static let pendingWatchLaterKey = "pendingWatchLaterVideoID"
-    private static let pendingQueueKey      = "pendingQueueVideoID"
-    private static let pendingRSSFeedKey    = "pendingRSSFeedURL"
-    private static let appearanceKey        = "ipockettube_appearance"
+    private enum Content {
+        case video(String)
+        case feed(URL)
+    }
 
-    // Set after successful URL extraction; nil means extraction failed or pending.
-    private var deeplink: URL?
-    private var resolvedVideoID: String?
+    private var content: Content?
+    private var extractionTask: Task<Void, Never>?
+    private var started = false
+    private var finished = false
+    private var submitted = false
 
     // MARK: - UI
 
@@ -184,8 +177,6 @@ final class ShareViewController: UIViewController {
         return l
     }()
 
-    private var logLines: [String] = []
-
     // MARK: - Lifecycle
 
     override func viewDidLoad() {
@@ -258,6 +249,11 @@ final class ShareViewController: UIViewController {
         ])
 
         spinner.startAnimating()
+        openButton.accessibilityIdentifier = "share.open"
+        watchLaterButton.accessibilityIdentifier = "share.watchLater"
+        addToQueueButton.accessibilityIdentifier = "share.queue"
+        addToRSSButton.accessibilityIdentifier = "share.rss"
+        closeButton.accessibilityIdentifier = "share.close"
         openButton.addTarget(self, action: #selector(openButtonTapped), for: .touchUpInside)
         watchLaterButton.addTarget(self, action: #selector(watchLaterButtonTapped), for: .touchUpInside)
         addToQueueButton.addTarget(self, action: #selector(addToQueueButtonTapped), for: .touchUpInside)
@@ -266,12 +262,18 @@ final class ShareViewController: UIViewController {
     }
 
     private func applySavedAppearance() {
-        guard let rawValue = UserDefaults(suiteName: Self.appGroup)?.string(forKey: Self.appearanceKey),
-              let appearance = AppSettings.ThemeName.migrated(rawValue: rawValue)
-        else {
-            overrideUserInterfaceStyle = .unspecified
+        guard let defaults = UserDefaults(suiteName: ShareIntentInbox.appGroup) else { return }
+        if let rawValue = defaults.string(forKey: Self.appearanceKey) {
+            switch AppSettings.Appearance(rawValue: rawValue) {
+            case .dark, .matrix: overrideUserInterfaceStyle = .dark
+            case .light: overrideUserInterfaceStyle = .light
+            case .system, nil: overrideUserInterfaceStyle = .unspecified
+            }
             return
         }
+        guard let rawValue = defaults.string(forKey: Self.legacyAppearanceKey),
+              let appearance = AppSettings.ThemeName.migrated(rawValue: rawValue)
+        else { return }
         switch appearance {
         case .matrix, .colorWashDark, .spatialDeck, .livingPoster, .prismRooms:
             overrideUserInterfaceStyle = .dark
@@ -282,299 +284,177 @@ final class ShareViewController: UIViewController {
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
-        shareLog.notice("viewDidAppear — starting extraction")
-        logEntry("Looking for video\u{2026}")
-        Task { @MainActor in await extractAndPrepare() }
+        guard !started, !finished else { return }
+        started = true
+        extractionTask = Task { @MainActor [weak self] in
+            await self?.extractAndPrepare()
+        }
     }
 
-    // MARK: - Close
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        if isBeingDismissed || navigationController?.isBeingDismissed == true {
+            extractionTask?.cancel()
+        }
+    }
 
     @objc private func closeButtonTapped() {
         iPocketTubeHaptics.shared.perform(.primaryAction)
-        shareLog.notice("closeButtonTapped")
-        cancel()
+        finish()
     }
 
-    // MARK: - Log
-
-    private func logEntry(_ message: String) {
-        logLines.append(message)
-        if logLines.count > 6 { logLines.removeFirst() }
-        logLabel.text = logLines.joined(separator: "\n")
-    }
-
-    // MARK: - Watch Later
-
-    @objc private func watchLaterButtonTapped() {
-        guard let videoID = resolvedVideoID else {
-            iPocketTubeHaptics.shared.perform(.operationFailed)
-            logEntry("⚠️ no video ID — cannot queue")
-            return
-        }
-        if let defaults = UserDefaults(suiteName: Self.appGroup) {
-            defaults.set(videoID, forKey: Self.pendingWatchLaterKey)
-            defaults.synchronize()
-            logEntry("✅ Queued for Watch Later")
-            watchLaterButton.isEnabled = false
-            var cfg = watchLaterButton.configuration
-            cfg?.title = String(localized: "Added to Watch Later")
-            watchLaterButton.configuration = cfg
-            iPocketTubeHaptics.shared.perform(.operationSucceeded)
-        } else {
-            iPocketTubeHaptics.shared.perform(.operationFailed)
-            logEntry("❌ Could not write to shared storage")
-        }
-    }
-
-    // MARK: - Add to Queue
-
-    @objc private func addToQueueButtonTapped() {
-        guard let videoID = resolvedVideoID else {
-            iPocketTubeHaptics.shared.perform(.operationFailed)
-            logEntry("⚠️ no video ID — cannot add to queue")
-            return
-        }
-        if let defaults = UserDefaults(suiteName: Self.appGroup) {
-            defaults.set(videoID, forKey: Self.pendingQueueKey)
-            defaults.synchronize()
-            logEntry("✅ Added to Queue")
-            addToQueueButton.isEnabled = false
-            var cfg = addToQueueButton.configuration
-            cfg?.title = String(localized: "Added to Queue")
-            addToQueueButton.configuration = cfg
-            iPocketTubeHaptics.shared.perform(.operationSucceeded)
-        } else {
-            iPocketTubeHaptics.shared.perform(.operationFailed)
-            logEntry("❌ Could not write to shared storage")
-        }
-    }
-
-    // MARK: - User action
+    // MARK: - Explicit share actions
 
     @objc private func openButtonTapped() {
-        guard let deeplink else {
-            iPocketTubeHaptics.shared.perform(.operationFailed)
-            shareLog.error("openButtonTapped — deeplink is nil")
-            logEntry("⚠️ deeplink is nil — nothing to open")
-            return
-        }
+        guard case .video(let id) = content,
+              let intent = submit(.openVideo, value: id)
+        else { return }
+        openButton.isEnabled = false
         iPocketTubeHaptics.shared.perform(.safariOpen)
-        logEntry("Tap → \(deeplink.absoluteString)")
-        shareLog.notice("openButtonTapped — \(deeplink.absoluteString, privacy: .public)")
-
-        // Strategy 1: extensionContext?.open() — completion is called on main thread.
-        if let ctx = extensionContext {
-            logEntry("Trying extensionContext.open…")
-            ctx.open(deeplink) { [weak self] success in
-                if success {
-                    self?.logEntry("✅ extensionContext.open succeeded")
-                } else {
-                    self?.logEntry("❌ extensionContext.open returned false")
-                    guard let self else { return }
-                    self.openViaResponderChain(deeplink)
-                }
-            }
-            return
-        }
-
-        logEntry("No extensionContext — trying responder chain")
-        openViaResponderChain(deeplink)
-    }
-
-    private func openViaResponderChain(_ deeplink: URL) {
-        var responder: UIResponder? = self
-        var depth = 0
-        while let r = responder {
-            depth += 1
-            if let app = r as? UIApplication {
-                logEntry("UIApplication at depth \(depth), opening…")
-                shareLog.notice("dispatching via UIApplication responder chain")
-                // Completion is called on main thread per Apple docs.
-                app.open(deeplink, options: [:]) { [weak self] success in
-                    if success {
-                        self?.logEntry("✅ UIApplication.open succeeded")
-                    } else {
-                        self?.logEntry("❌ UIApplication.open returned false")
-                    }
-                    self?.extensionContext?.completeRequest(returningItems: nil)
-                }
-                return
-            }
-            responder = r.next
-        }
-
-        logEntry("❌ No UIApplication in chain (depth \(depth))")
-        logEntry("App Group written: open AxrTube manually")
-        shareLog.error("no UIApplication found after \(depth) hops — App Group fallback")
-        extensionContext?.completeRequest(returningItems: nil)
-    }
-
-    // MARK: - Extraction
-
-    @MainActor
-    private func extractAndPrepare() async {
-        guard let items = extensionContext?.inputItems as? [NSExtensionItem] else {
-            shareLog.error("No inputItems — cancelling")
-            cancel(); return
-        }
-
-        shareLog.notice("inputItems count: \(items.count, privacy: .public)")
-
-        guard let (videoID, _) = await resolveVideoID(from: items) else {
-            // Not a video URL — check if it's a YouTube RSS feed URL.
-            if let rssURL = await resolveRSSFeedURL(from: items) {
-                showRSSFeedUI(url: rssURL)
-                return
-            }
-            shareLog.error("No YouTube URL found")
-            spinner.stopAnimating()
-            spinner.isHidden = true
-            statusLabel.text = String(localized: "Cannot find a YouTube video URL.")
-            statusLabel.textColor = .secondaryLabel
-            try? await Task.sleep(for: .seconds(2))
-            cancel()
-            return
-        }
-
-        shareLog.notice("videoID: \(videoID, privacy: .public)")
-        resolvedVideoID = videoID
-
-        // Write to App Group (reliable data-transfer fallback)
-        if let defaults = UserDefaults(suiteName: Self.appGroup) {
-            defaults.set(videoID, forKey: Self.pendingKey)
-            defaults.synchronize()
-            shareLog.notice("wrote to App Group")
-        } else {
-            shareLog.error("FAILED to open App Group \(Self.appGroup, privacy: .public)")
-        }
-
-        guard let link = URL(string: "ipockettube://video/\(videoID)") else {
-            shareLog.error("failed to build deeplink — cancelling")
-            cancel(); return
-        }
-
-        deeplink = link
-
-        // Show both action buttons — user tap required for extensionContext.open
-        spinner.stopAnimating()
-        spinner.isHidden = true
-        statusLabel.isHidden = true
-        buttonStack.isHidden = false
-    }
-
-    // MARK: - RSS Feed detection
-
-    /// Returns the first YouTube RSS feed URL found in the extension items, or nil.
-    private func resolveRSSFeedURL(from items: [NSExtensionItem]) async -> URL? {
-        for item in items {
-            for provider in item.attachments ?? [] {
-                guard let url = await loadURL(from: provider, index: 0) else { continue }
-                if RSSFeedInfo.isYouTubeRSSFeed(url) { return url }
-                // Also accept channel page URLs: https://www.youtube.com/channel/CHANNEL_ID
-                if url.host == "www.youtube.com",
-                   url.pathComponents.count >= 3,
-                   url.pathComponents[1] == "channel",
-                   let channelId = url.pathComponents.dropFirst(2).first,
-                   !channelId.isEmpty,
-                   let rssURL = RSSFeedInfo.feedURL(for: channelId) {
-                    return rssURL
-                }
+        logLabel.text = String(localized: "Open AxrTube to play this video.")
+        // Pass the opaque intent ID, not the URL or video ID. If the host
+        // doesn't allow opening the app, its next activation drains the inbox.
+        guard let context = extensionContext,
+              let link = URL(string: "ipockettube://share/\(intent.id.uuidString)")
+        else { return }
+        context.open(link) { [weak self] didOpen in
+            if didOpen {
+                Task { @MainActor [weak self] in self?.finish() }
             }
         }
-        return nil
     }
 
-    @MainActor
-    private func showRSSFeedUI(url: URL) {
-        spinner.stopAnimating()
-        spinner.isHidden = true
-        statusLabel.isHidden = true
-        // Show only the RSS button; hide video-specific buttons.
-        openButton.isHidden = true
-        watchLaterButton.isHidden = true
-        addToQueueButton.isHidden = true
-        addToRSSButton.isHidden = false
-        // Store URL in deeplink for reuse in button handler.
-        deeplink = url
-        buttonStack.isHidden = false
-        logEntry("RSS feed detected — tap to subscribe")
-        shareLog.notice("RSS feed URL: \(url.absoluteString, privacy: .public)")
+    @objc private func watchLaterButtonTapped() {
+        guard case .video(let id) = content,
+              submit(.watchLater, value: id) != nil
+        else { return }
+        markQueued(watchLaterButton, title: String(localized: "Queued for Watch Later"))
+        logLabel.text = String(localized: "Open AxrTube to finish saving to Watch Later.")
     }
 
-    // MARK: - Add to RSS Feeds
+    @objc private func addToQueueButtonTapped() {
+        guard case .video(let id) = content,
+              submit(.enqueueVideo, value: id) != nil
+        else { return }
+        markQueued(addToQueueButton, title: String(localized: "Added to Queue"))
+        logLabel.text = String(localized: "Available the next time you open AxrTube.")
+    }
 
     @objc private func addToRSSButtonTapped() {
-        guard let feedURL = deeplink else {
+        guard case .feed(let url) = content,
+              submit(.subscribeRSS, value: url.absoluteString) != nil
+        else { return }
+        markQueued(addToRSSButton, title: String(localized: "Added to RSS Feeds"))
+        logLabel.text = String(localized: "Available the next time you open AxrTube.")
+    }
+
+    private func submit(_ kind: ShareIntentInbox.Kind, value: String) -> ShareIntentInbox.Intent? {
+        guard !finished else { return nil }
+        do {
+            let intent = try ShareIntentInbox.shared().submit(kind, value: value)
+            submitted = true
+            return intent
+        } catch {
+            shareLog.error("Could not persist share intent")
+            logLabel.text = String(localized: "Could not save to AxrTube. Try again.")
             iPocketTubeHaptics.shared.perform(.operationFailed)
-            logEntry("⚠️ no feed URL")
+            return nil
+        }
+    }
+
+    private func markQueued(_ button: UIButton, title: String) {
+        button.isEnabled = false
+        var configuration = button.configuration
+        configuration?.title = title
+        button.configuration = configuration
+        iPocketTubeHaptics.shared.perform(.operationSucceeded)
+    }
+
+    // MARK: - Input inspection
+
+    private func extractAndPrepare() async {
+        guard let items = extensionContext?.inputItems as? [NSExtensionItem] else {
+            if !Task.isCancelled { showInvalidInput() }
             return
         }
-        if let defaults = UserDefaults(suiteName: Self.appGroup) {
-            defaults.set(feedURL.absoluteString, forKey: Self.pendingRSSFeedKey)
-            defaults.synchronize()
-            logEntry("✅ Queued for RSS Feeds")
-            addToRSSButton.isEnabled = false
-            var cfg = addToRSSButton.configuration
-            cfg?.title = String(localized: "Added to RSS Feeds")
-            addToRSSButton.configuration = cfg
-            iPocketTubeHaptics.shared.perform(.operationSucceeded)
-        } else {
-            iPocketTubeHaptics.shared.perform(.operationFailed)
-            logEntry("❌ Could not write to shared storage")
-        }
-    }
 
-    // MARK: - URL resolution
-
-    /// Extracts all candidate URLs from the NSExtensionItem list, then runs each
-    /// through `URLVideoResolver` (direct parse → redirect chain → scrape).
-    /// Returns the first `(videoID, deeplink)` pair found, or `nil`.
-    private func resolveVideoID(from items: [NSExtensionItem]) async -> (String, URL)? {
-        let resolver = URLVideoResolver()
-        for (i, item) in items.enumerated() {
-            let attachments = item.attachments ?? []
-            shareLog.notice("item[\(i, privacy: .public)] attachments: \(attachments.count, privacy: .public)")
-            for (j, provider) in attachments.enumerated() {
-                shareLog.notice("  provider[\(j, privacy: .public)] types: \(provider.registeredTypeIdentifiers.joined(separator: ", "), privacy: .public)")
-                guard let url = await loadURL(from: provider, index: j) else { continue }
-                logEntry("Checking: \(url.host ?? url.absoluteString)\u{2026}")
-                let progress: @Sendable (String) -> Void = { [weak self] message in
-                    Task { @MainActor [weak self] in self?.logEntry(message) }
-                }
-                if let id = await resolver.resolve(url: url, onProgress: progress) {
-                    guard let link = URL(string: "ipockettube://video/\(id)") else { continue }
-                    return (id, link)
-                }
+        var urls: [URL] = []
+        for provider in items.flatMap({ $0.attachments ?? [] }) {
+            guard !Task.isCancelled, !finished else { return }
+            if let url = await loadURL(from: provider), !urls.contains(url) {
+                urls.append(url)
             }
         }
-        return nil
+        guard !Task.isCancelled, !finished else { return }
+
+        if let id = urls.lazy.compactMap({ url -> String? in
+            guard url.user == nil, url.password == nil, url.port == nil,
+                  let id = YouTubeLinkHandler.videoID(from: url),
+                  ShareIntentInbox.isValidVideoID(id)
+            else { return nil }
+            return id
+        }).first {
+            show(.video(id))
+            return
+        }
+        if let feed = urls.lazy.compactMap(ShareIntentInbox.canonicalRSSFeedURL).first {
+            show(.feed(feed))
+            return
+        }
+
+        let resolver = URLVideoResolver()
+        for url in urls.prefix(4) {
+            guard !Task.isCancelled, !finished else { return }
+            if let id = await resolver.resolve(url: url), !Task.isCancelled, !finished {
+                show(.video(id))
+                return
+            }
+        }
+        if !Task.isCancelled, !finished { showInvalidInput() }
     }
 
-    /// Tries `public.url` first, then `public.plain-text` as a fallback.
-    private func loadURL(from provider: NSItemProvider, index j: Int) async -> URL? {
+    private func show(_ content: Content) {
+        self.content = content
+        spinner.stopAnimating()
+        statusLabel.isHidden = true
+        if case .feed = content {
+            openButton.isHidden = true
+            watchLaterButton.isHidden = true
+            addToQueueButton.isHidden = true
+            addToRSSButton.isHidden = false
+        }
+        buttonStack.isHidden = false
+    }
+
+    private func showInvalidInput() {
+        spinner.stopAnimating()
+        statusLabel.text = String(localized: "Cannot find a YouTube video URL.")
+        // Leave the status visible; close and cancellation still never enqueue.
+    }
+
+    private func loadURL(from provider: NSItemProvider) async -> URL? {
         if provider.hasItemConformingToTypeIdentifier(UTType.url.identifier) {
             let loaded = try? await provider.loadItem(forTypeIdentifier: UTType.url.identifier)
-            shareLog.notice("  provider[\(j, privacy: .public)] url loaded: \(String(describing: loaded), privacy: .public)")
-            if let u = loaded as? URL { return u }
-            if let s = loaded as? String { return URL(string: s) }
+            if let url = loaded as? URL { return url }
+            if let text = loaded as? String, let url = URL(string: text) { return url }
         }
-        if provider.hasItemConformingToTypeIdentifier(UTType.plainText.identifier) {
-            let loaded = try? await provider.loadItem(forTypeIdentifier: UTType.plainText.identifier)
-            if let s = loaded as? String {
-                let trimmed = s.trimmingCharacters(in: .whitespacesAndNewlines)
-                shareLog.notice("  provider[\(j, privacy: .public)] text fallback: \(trimmed, privacy: .public)")
-                return URL(string: trimmed)
-            }
+        if provider.hasItemConformingToTypeIdentifier(UTType.plainText.identifier),
+           let text = (try? await provider.loadItem(forTypeIdentifier: UTType.plainText.identifier)) as? String {
+            return URL(string: text.trimmingCharacters(in: .whitespacesAndNewlines))
         }
         return nil
     }
 
-    // MARK: - Cancel
-
-    private func cancel() {
-        shareLog.notice("cancel() called")
-        extensionContext?.cancelRequest(
-            withError: NSError(domain: "com.void.ipockettube.share", code: 0, userInfo: nil)
-        )
+    private func finish() {
+        guard !finished else { return }
+        finished = true
+        extractionTask?.cancel()
+        if submitted {
+            extensionContext?.completeRequest(returningItems: nil)
+        } else {
+            extensionContext?.cancelRequest(
+                withError: NSError(domain: "com.void.ipockettube.share", code: NSUserCancelledError)
+            )
+        }
     }
 }

@@ -15,9 +15,13 @@ struct ThumbnailFillView: View {
     var fallbackURLs: [URL] = []
 
     var body: some View {
+        #if os(iOS)
+        let matrix = YTTheme.isMatrix
+        #endif
         GeometryReader { geo in
             CachedRemoteImage(urls: [primaryURL].compactMap { $0 } + fallbackURLs) { image in
-                if YTTheme.isMatrix {
+                #if os(iOS)
+                if matrix {
                     // «Матрица»: monochrome thumbnails tinted green, as originally.
                     Image(uiImage: image)
                         .resizable()
@@ -28,16 +32,22 @@ struct ThumbnailFillView: View {
                         .frame(width: geo.size.width, height: geo.size.height)
                         .clipped()
                 } else {
-                    Image(uiImage: image)
-                        .resizable()
-                        .scaledToFill()
-                        .frame(width: geo.size.width, height: geo.size.height)
-                        .clipped()
+                    thumbnail(image, size: geo.size)
                 }
+                #else
+                thumbnail(image, size: geo.size)
+                #endif
             } placeholder: {
                 Color.secondary.opacity(0.15)
             }
         }
+    }
+    private func thumbnail(_ image: UIImage, size: CGSize) -> some View {
+        Image(uiImage: image)
+            .resizable()
+            .scaledToFill()
+            .frame(width: size.width, height: size.height)
+            .clipped()
     }
 }
 

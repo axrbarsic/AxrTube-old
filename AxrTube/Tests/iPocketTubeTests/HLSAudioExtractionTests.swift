@@ -54,4 +54,11 @@ struct HLSAudioExtractionTests {
         #expect(HLSAudioExtraction.stripID3(Data(id3 + adts)) == Data(adts))
         #expect(HLSAudioExtraction.stripID3(Data(adts)) == Data(adts))
     }
+    @Test func directAudioRejectsNonADTSAndTruncatedFrames() {
+        let header: [UInt8] = [0xFF, 0xF1, 0x50, 0x80, 0x01, 0x1F, 0xFC]
+        #expect(HLSAudioExtraction.startsWithCompleteADTSFrame(Data(header + [0])))
+        #expect(!HLSAudioExtraction.startsWithCompleteADTSFrame(Data(header)))
+        #expect(!HLSAudioExtraction.startsWithCompleteADTSFrame(Data([0, 0, 0, 12, 102, 116, 121, 112])))
+    }
+
 }

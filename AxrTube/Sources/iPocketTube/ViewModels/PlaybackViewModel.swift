@@ -251,6 +251,10 @@ public final class PlaybackViewModel {
     var history: [Video] = []
     /// The video currently loaded (nil before first load).
     var currentVideo: Video? = nil
+    /// A→B→A must not let the first A publish into the last A's session.
+    @ObservationIgnored var playbackGeneration: UInt = 0
+    @ObservationIgnored var exhaustiveRetryID: UUID?
+    @ObservationIgnored var navigationTask: Task<Void, Never>?
 
     // MARK: - AVPlayer
 
@@ -318,6 +322,7 @@ public final class PlaybackViewModel {
     /// Single-flight weak-network stall watcher (see +StallRecovery).
     @ObservationIgnored var stallRecoveryTask: Task<Void, Never>?
     @ObservationIgnored weak var stallRecoveryItem: AVPlayerItem?
+    @ObservationIgnored var stallRecoveryID: UUID?
     /// Origin of the item currently played through the stream cache proxy.
     @ObservationIgnored var streamCacheDirectSource: (url: URL, headers: [String: String])?
     /// Parts of the current video saved on disk by the stream cache (seconds).
@@ -384,6 +389,7 @@ public final class PlaybackViewModel {
     /// cancel it through the interruption generation gate.
     @ObservationIgnored nonisolated(unsafe) var audioInterruptionResumeTask: Task<Void, Never>?
     @ObservationIgnored nonisolated(unsafe) var remotePauseClassificationTask: Task<Void, Never>?
+    @ObservationIgnored var remotePauseClassificationID: UUID?
     var audioInterruptionBackgroundTaskID: UIBackgroundTaskIdentifier = .invalid
     /// A route-disconnected interruption may omit `.ended`. Only a later concrete
     /// route-available event for this exact generation may close that cycle.
@@ -422,8 +428,7 @@ public final class PlaybackViewModel {
     public var sleepTimerMinutes: Int? { sleepTimer.sleepTimerMinutes }
     public func setSleepTimer(minutes: Int?) {
         sleepTimer.setSleepTimer(minutes: minutes) { [weak self] in
-            self?.player.pause()
-            self?.isPlaying = false
+            self?.pausePlayback(reason: "sleep timer")
         }
     }
     /// Available sleep timer durations in minutes.
@@ -453,13 +458,10 @@ public final class PlaybackViewModel {
         get { captionsManager.captionFetchTask }
         set { captionsManager.captionFetchTask = newValue }
     }
-    /// Timestamp of the last commitScrub(). Used to ignore the spurious
-    /// beginScrubbing() that SwiftUI's Slider fires immediately after commitScrub
-    /// causes a binding re-evaluation and the slider thumb re-positions itself.
-    var lastCommitScrubTime: Date = .distantPast
-    /// Debounce task for preview seeks while dragging the slider.
-    /// Fires a seek after the thumb has been held still for 300 ms.
-    var seekDebounceTask: Task<Void, Never>?
+    /// Pending transport target, independent of the last periodic AVPlayer sample.
+    @ObservationIgnored var pendingSeekTarget: TimeInterval?
+    @ObservationIgnored var seekSequence: UInt = 0
+    @ObservationIgnored var streamTransitionTask: Task<Void, Never>?
     /// Tracks the in-flight loadAsync so it can be cancelled if load() is called again.
     var loadTask: Task<Void, Never>?
     /// Phase 2 background work: nextInfo, endCards, trackingURLs, neighbour prefetch.
@@ -724,22 +726,18 @@ extension PlaybackViewModel: QualityEventHandler {
 
     func qualityItemDidBecomeReady(_ item: AVPlayerItem, seekTo time: TimeInterval) {
         guard player.currentItem === item else { return }
-        // Clear the quality-change freeze so the time observer resumes.
         isQualityChangePending = false
-        // currentTime was preserved during the transition (time observer suspended).
-        // If the user seeked while the new item was loading, currentTime reflects
-        // their intent (set in seek(to:) completion handler); otherwise it holds
-        // the position captured at quality-change start.
-        // Either way, currentTime is the authoritative target; `time` is the fallback
-        // when currentTime is 0 (e.g. video is at the very start).
-        let seekTarget = currentTime > 0 ? currentTime : time
-        playerLog.notice("[quality] readyToPlay — seekTarget=\(seekTarget)s (currentTime=\(currentTime)s savedTime=\(time)s)")
-        if seekTarget > 0 { seek(to: seekTarget) }
+        let seekTarget = pendingSeekTarget ?? (currentTime.isFinite ? currentTime : time)
+        observeItemLifecycle(item)
+        seek(to: seekTarget)
         requestPlaybackStart(expectedItem: item, reason: "quality ready")
         loadAudioTracks(from: item)
     }
 
     func qualityItemDidFail(error: Error?, quality: AppSettings.VideoQuality, hasAppliedH264Cap: Bool) async {
+        guard !Task.isCancelled else { return }
+        isQualityChangePending = false
+        let generation = playbackGeneration
         let nsErr = (error as? NSError) ?? NSError(domain: "", code: 0)
         let action = qualityRecoveryAction(
             for: nsErr,
@@ -751,6 +749,7 @@ extension PlaybackViewModel: QualityEventHandler {
             if let video = currentVideo {
                 playerLog.notice("Quality-switch 403 — invalidating cache and re-fetching player info")
                 await VideoPreloadCache.shared.invalidatePlayerInfo(for: video.id)
+                guard ownsPlayback(generation, videoID: video.id) else { return }
                 HLSManifestCache.shared.invalidate(for: video.id)
                 qualityManager.selectedFormat = nil
                 await retryWith403Recovery(video: video, originalError: error)
@@ -766,6 +765,9 @@ extension PlaybackViewModel: QualityEventHandler {
             toastMessage = "Adjusting quality for this device…"
             await qualityManager.reloadHLSItemH264Capped(seekTo: currentTime)
         case .fail(let e):
+            pendingSeekTarget = nil
+            isLoading = false
+            isPlaying = false
             self.error = e
         }
     }

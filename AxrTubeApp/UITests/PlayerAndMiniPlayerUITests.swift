@@ -48,7 +48,7 @@ final class PlayerAndMiniPlayerUITests: XCTestCase {
     private var app: XCUIApplication { Self.sharedApp }
 
     private var miniPlayerBar: XCUIElement {
-        app.otherElements["miniPlayer.bar"].firstMatch
+        app.descendants(matching: .any)["nowPlayingAccessory.bar"].firstMatch
     }
 
     private var miniPlayerPlayPause: XCUIElement {
@@ -56,7 +56,7 @@ final class PlayerAndMiniPlayerUITests: XCTestCase {
     }
 
     private var miniPlayerClose: XCUIElement {
-        app.buttons["miniPlayer.closeButton"].firstMatch
+        app.buttons["nowPlayingAccessory.closeButton"].firstMatch
     }
 
     private var miniPlayerTitle: XCUIElement {
@@ -83,13 +83,17 @@ final class PlayerAndMiniPlayerUITests: XCTestCase {
     private func returnToHome() {
         let a = app
         // Dismiss full-screen player if open.
+        #if os(iOS)
+        let back = UITestHelpers.revealWatchControl("player.backButton", in: a)
+        #else
         let back = a.buttons["player.backButton"].firstMatch
+        #endif
         if back.waitForExistence(timeout: 2), back.isHittable {
             back.tap()
             Thread.sleep(forTimeInterval: 1.0)
         }
         // Close mini-player if present.
-        let close = a.buttons["miniPlayer.closeButton"].firstMatch
+        let close = a.buttons["nowPlayingAccessory.closeButton"].firstMatch
         if close.waitForExistence(timeout: 3), close.isHittable {
             close.tap()
             Thread.sleep(forTimeInterval: 0.5)
@@ -117,20 +121,23 @@ final class PlayerAndMiniPlayerUITests: XCTestCase {
 
     /// Taps the player center to reveal controls, then taps back to minimize.
     private func minimizePlayer() {
-        if !backButton.exists {
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
-            Thread.sleep(forTimeInterval: 1.0)
-        }
+        #if os(iOS)
+        UITestHelpers.revealWatchControl("player.backButton", in: app).tap()
+        #else
         backButton.tap()
+        #endif
     }
 
-    /// Taps center until the play/pause button appears in the controls overlay.
     private func showControls() {
+        #if os(iOS)
+        _ = UITestHelpers.revealWatchControl("player.playPauseButton", in: app)
+        #else
         for _ in 0..<5 {
             if playPauseButton.exists { return }
             app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
             Thread.sleep(forTimeInterval: 1.5)
         }
+        #endif
     }
 
     // MARK: - Tests (from MiniPlayerUITests)
@@ -251,7 +258,7 @@ final class PlayerAndMiniPlayerUITests: XCTestCase {
     func testBackButtonDismissesFullScreenOnSingleTap() throws {
         try XCTSkipIf(Self.skipAllTests, Self.skipReason)
         try openPlayerFromHome()
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        showControls()
         XCTAssertTrue(backButton.waitForExistence(timeout: 5),
                       "player.backButton must exist after opening the player")
         backButton.tap()
@@ -315,7 +322,7 @@ final class PlayerAndMiniPlayerUITests: XCTestCase {
     func testMiniPlayerCloseDoesNotRestoreFullScreen() throws {
         try XCTSkipIf(Self.skipAllTests, Self.skipReason)
         try openPlayerFromHome()
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        showControls()
         XCTAssertTrue(backButton.waitForExistence(timeout: 5))
         backButton.tap()
         XCTAssertTrue(miniPlayerBar.waitForExistence(timeout: 5),
@@ -361,13 +368,14 @@ final class PlayerAndMiniPlayerUITests: XCTestCase {
     func testBackButtonDismissesPlayer() throws {
         try XCTSkipIf(Self.skipAllTests, Self.skipReason)
         try openPlayerFromHome()
+        showControls()
         XCTAssertTrue(backButton.waitForExistence(timeout: 5),
                       "player.backButton must be present")
         backButton.tap()
-        let miniPlayerBar = app.otherElements["miniPlayer.bar"].firstMatch
+        let miniPlayerBar = app.descendants(matching: .any)["nowPlayingAccessory.bar"].firstMatch
         XCTAssertTrue(miniPlayerBar.waitForExistence(timeout: 5),
                       "miniPlayer.bar should appear after tapping the back button")
-        let miniPlayerClose = app.buttons["miniPlayer.closeButton"].firstMatch
+        let miniPlayerClose = app.buttons["nowPlayingAccessory.closeButton"].firstMatch
         guard miniPlayerClose.waitForExistence(timeout: 3) else {
             try captureAndSkip("miniPlayer.closeButton not found — in-app PiP may not be active on this build", in: app)
         }

@@ -14,6 +14,10 @@ extension PlaybackViewModel {
         } else {
             qualityLog.notice("[quality] selectFormat → Auto (clearing selectedFormat)")
         }
+        guard player.currentItem != nil, !isLoading || isQualityChangePending, parkedVideoId == nil else { return }
+        cancelPendingStreamRecovery()
+        streamTransitionTask?.cancel()
+        streamTransitionTask = nil
         qualityManager.selectFormat(format)
         // Refresh Stats for Nerds immediately so the overlay shows the new quality
         // without waiting for the next periodic-observer tick (which may not fire

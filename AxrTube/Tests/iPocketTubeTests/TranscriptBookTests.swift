@@ -41,10 +41,11 @@ struct TranscriptBookTests {
     private func request(
         language: String = "ru",
         trackID: String = "ru-manual",
-        force: Bool = false
+        force: Bool = false,
+        videoID: String = "spoken-video"
     ) -> TranscriptBookRequest {
         TranscriptBookRequest(
-            metadata: metadata(),
+            metadata: metadata(videoID: videoID),
             captionTrackID: trackID,
             languageCode: language,
             cues: cues(language: language),
@@ -222,6 +223,48 @@ struct TranscriptBookTests {
         let repaired = try await service.prepare(request())
         #expect(!repaired.wasCached)
         #expect(try String(contentsOf: repaired.artifacts.markdownURL, encoding: .utf8) == repaired.document.markdown)
+    }
+
+    @Test("A separate transcript writer cannot delete a fresh staging directory")
+    func preservesFreshStagingDirectory() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("TranscriptStaging-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let activeStage = directory.appendingPathComponent(".staging-active", isDirectory: true)
+        let orphanStage = directory.appendingPathComponent(".staging-orphan", isDirectory: true)
+        try FileManager.default.createDirectory(at: activeStage, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: orphanStage, withIntermediateDirectories: true)
+        try FileManager.default.setAttributes(
+            [.modificationDate: Date().addingTimeInterval(-48 * 60 * 60)],
+            ofItemAtPath: orphanStage.path
+        )
+        _ = try await TranscriptBookService(baseDirectory: directory).prepare(request())
+        #expect(FileManager.default.fileExists(atPath: activeStage.path))
+        #expect(!FileManager.default.fileExists(atPath: orphanStage.path))
+    }
+
+    @Test("Independent preparations converge and legacy archives migrate their lookup lazily")
+    func sharedWriterAndLegacyLookup() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("TranscriptLookup-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let writer = TranscriptBookService(baseDirectory: directory)
+        let reader = TranscriptBookService(baseDirectory: directory)
+        async let first = writer.prepare(request())
+        async let second = reader.prepare(request())
+        let (one, two) = try await (first, second)
+        #expect(one.document == two.document)
+        #expect(one.wasCached != two.wasCached)
+
+        let lookup = one.artifacts.markdownURL.deletingLastPathComponent().appendingPathComponent(".lookup-v1.json")
+        try FileManager.default.removeItem(at: lookup)
+        #expect(await reader.cachedTranscript(videoID: "spoken-video")?.document == one.document)
+        #expect(FileManager.default.fileExists(atPath: lookup.path))
+
+        let foreign = try await writer.prepare(request(videoID: "other-video"))
+        try Data("corrupt".utf8).write(to: foreign.artifacts.markdownURL)
+        #expect(await reader.cachedTranscript(videoID: "spoken-video")?.document == one.document)
+        #expect(await reader.cachedTranscript(videoID: "other-video") == nil)
     }
 
     @Test("Markdown produces a durable complete UTF-8 file payload")

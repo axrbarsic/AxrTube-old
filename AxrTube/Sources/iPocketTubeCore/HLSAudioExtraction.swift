@@ -47,6 +47,16 @@ public enum HLSAudioExtraction {
         return data.subdata(in: data.startIndex + total ..< data.endIndex)
     }
 
+    /// Rejects a fMP4, MPEG-TS or error response before it can be given an
+    /// .aac extension and shown as a completed, but unplayable, download.
+    public static func startsWithCompleteADTSFrame(_ data: Data) -> Bool {
+        let bytes = Array(data.prefix(7))
+        guard bytes.count == 7, bytes[0] == 0xFF, (bytes[1] & 0xF6) == 0xF0 else { return false }
+        let headerLength = (bytes[1] & 0x01) == 0 ? 9 : 7
+        let frameLength = (Int(bytes[3] & 0x03) << 11) | (Int(bytes[4]) << 3) | Int(bytes[5] >> 5)
+        return frameLength > headerLength && frameLength <= data.count
+    }
+
     private static func attribute(_ name: String, in line: String) -> String? {
         guard let range = line.range(of: name + "=") else { return nil }
         let rest = line[range.upperBound...]

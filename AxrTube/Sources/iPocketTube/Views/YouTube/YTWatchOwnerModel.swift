@@ -11,38 +11,45 @@ final class YTWatchOwnerModel {
     private(set) var info = WatchOwnerInfo()
     private(set) var isSubscribed = false
     private(set) var isChanging = false
-    private(set) var loadedVideoID: String?
+    private var generation = UUID()
 
-    func load(video: Video, api: InnerTubeAPI, signedIn: Bool) async {
-        guard loadedVideoID != video.id else { return }
-        loadedVideoID = video.id
+    func load(video: Video, api: InnerTubeAPI, auth: AuthSessionSnapshot) async {
+        let request = UUID()
+        generation = request
         info = WatchOwnerInfo(channelId: video.channelId, channelTitle: video.channelTitle)
-        let channelID = video.channelId
-        if !signedIn, let channelID {
-            isSubscribed = await LocalSubscriptionStore.shared.isFollowing(channelID)
-        } else {
-            isSubscribed = false
+        isSubscribed = false
+        isChanging = false
+        if !auth.isSignedIn, let channelID = video.channelId {
+            let local = await LocalSubscriptionStore.shared.isFollowing(channelID)
+            guard generation == request, !Task.isCancelled else { return }
+            isSubscribed = local
         }
-        guard let fetched = try? await api.fetchWatchOwner(videoId: video.id, signedIn: signedIn),
-              loadedVideoID == video.id else { return }
+        guard let fetched = try? await api.fetchWatchOwner(videoId: video.id, signedIn: auth.isSignedIn),
+              generation == request, !Task.isCancelled else { return }
         info.avatarURL = fetched.avatarURL ?? info.avatarURL
         info.subscriberText = fetched.subscriberText
         info.likeCountText = fetched.likeCountText
         if info.channelId == nil { info.channelId = fetched.channelId }
-        if signedIn, let subscribed = fetched.isSubscribed { isSubscribed = subscribed }
+        if auth.isSignedIn, let subscribed = fetched.isSubscribed { isSubscribed = subscribed }
+        if !auth.isSignedIn, video.channelId == nil, let channelID = info.channelId {
+            let local = await LocalSubscriptionStore.shared.isFollowing(channelID)
+            guard generation == request, !Task.isCancelled else { return }
+            isSubscribed = local
+        }
     }
 
     /// Returns a message for the toast, or nil when nothing should be shown.
     func toggleSubscription(api: InnerTubeAPI, signedIn: Bool) async -> String? {
         guard let channelID = info.channelId, !channelID.isEmpty, !isChanging else { return nil }
         isChanging = true
-        defer { isChanging = false }
+        let request = generation
+        defer { if generation == request { isChanging = false } }
         let target = !isSubscribed
         if signedIn {
             do {
                 if target { try await api.subscribe(channelId: channelID) } else { try await api.unsubscribe(channelId: channelID) }
             } catch {
-                return "Не удалось изменить подписку"
+                return generation == request ? "Не удалось изменить подписку" : nil
             }
         } else if target {
             await LocalSubscriptionStore.shared.follow(LocalChannel(
@@ -53,6 +60,7 @@ final class YTWatchOwnerModel {
         } else {
             await LocalSubscriptionStore.shared.unfollow(channelId: channelID)
         }
+        guard generation == request else { return nil }
         isSubscribed = target
         return target ? "Подписка оформлена" : "Подписка отменена"
     }

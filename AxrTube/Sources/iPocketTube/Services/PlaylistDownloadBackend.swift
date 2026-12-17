@@ -364,10 +364,14 @@ final class PlaylistDownloadBackend: NSObject, @unchecked Sendable,
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
         lock.lock(); defer { lock.unlock() }
-        guard accepts(task) else { return }
-        guard let videoID = PlaylistTaskIdentity(taskDescription: task.taskDescription)?.videoID else { return }
+        // A cancelled HLS task may still own a partly created asset package.
+        // Drop it even though its event must not mutate the current download.
+        let hlsLocation = task is AVAssetDownloadTask ? hlsLocations.removeValue(forKey: task.taskIdentifier) : nil
+        guard accepts(task), let videoID = PlaylistTaskIdentity(taskDescription: task.taskDescription)?.videoID else {
+            if let hlsLocation { try? FileManager.default.removeItem(at: hlsLocation) }
+            return
+        }
         tasksByVideo.removeValue(forKey: videoID)
-        let hlsLocation = lock.withLock { hlsLocations.removeValue(forKey: task.taskIdentifier) }
         if let error {
             if let hlsLocation { try? FileManager.default.removeItem(at: hlsLocation) }
             if (error as NSError).code != NSURLErrorCancelled {

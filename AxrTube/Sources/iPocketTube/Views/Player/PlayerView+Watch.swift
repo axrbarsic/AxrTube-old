@@ -11,32 +11,34 @@ extension PlayerView {
 
     var watchLayout: some View {
         GeometryReader { geo in
-            let isLandscape = geo.size.width > geo.size.height
-            if isLandscape {
-                playerContentView(showsOverlays: true)
-            } else {
-                VStack(spacing: 0) {
-                    playerContentView(showsOverlays: false)
-                        .frame(height: (geo.size.width * 9 / 16).rounded())
-                        .clipped()
-                        .overlay(alignment: .bottom) {
-                            if !vm.controlsVisible { YTThinProgress(vm: vm).frame(height: YTThinProgress.height) }
+            let isFullScreen = geo.size.width > geo.size.height
+            VStack(spacing: 0) {
+                // Keep the representable and its AVPlayerLayer mounted during
+                // rotation; only the viewport size and chrome should change.
+                playerContentView(showsOverlays: false, isFullScreen: isFullScreen)
+                    .frame(height: isFullScreen ? geo.size.height : (geo.size.width * 9 / 16).rounded())
+                    .clipped()
+                    .overlay(alignment: .bottom) {
+                        if !isFullScreen && !vm.controlsVisible {
+                            YTThinProgress(vm: vm).frame(height: YTThinProgress.height)
                         }
-                        .overlay(alignment: .bottom) {
-                            if vm.isAudioOnlyMode, !vm.controlsVisible, watchVideo.localMediaKind != .audio {
-                                Button { vm.setVideoWanted(true) } label: {
-                                    Label("Только звук · Включить видео", systemImage: "headphones")
-                                        .font(.system(size: 13, weight: .semibold))
-                                        .foregroundStyle(.white)
-                                        .padding(.horizontal, 12)
-                                        .frame(height: 32)
-                                        .background(.black.opacity(0.7), in: Capsule())
-                                }
-                                .buttonStyle(.plain)
-                                .padding(.bottom, 12)
-                                .accessibilityIdentifier("player.enableVideo")
+                    }
+                    .overlay(alignment: .bottom) {
+                        if !isFullScreen && vm.isAudioOnlyMode && !vm.controlsVisible && watchVideo.localMediaKind != .audio {
+                            Button { vm.setVideoWanted(true) } label: {
+                                Label("Только звук · Включить видео", systemImage: "headphones")
+                                    .font(.system(size: 13, weight: .semibold))
+                                    .foregroundStyle(.white)
+                                    .frame(height: 32)
+                                    .padding(.horizontal, 12)
+                                    .background(.black.opacity(0.7), in: Capsule())
                             }
+                            .buttonStyle(.plain)
+                            .padding(.bottom, 12)
+                            .accessibilityIdentifier("player.enableVideo")
                         }
+                    }
+                if !isFullScreen {
                     ZStack {
                         watchDetails
                         if showDescriptionSheet {
@@ -48,31 +50,31 @@ extension PlayerView {
                                 .transition(.move(edge: .bottom))
                         }
                     }
-                    .animation(.easeOut(duration: 0.22), value: showCommentsSheet)
-                    .animation(.easeOut(duration: 0.22), value: showDescriptionSheet)
+                    .animation(reduceMotion ? nil : .easeOut(duration: 0.22), value: showCommentsSheet)
+                    .animation(reduceMotion ? nil : .easeOut(duration: 0.22), value: showDescriptionSheet)
                 }
-                .background(YTColor.background)
-                // Follows the finger while the video is dragged down to the mini player.
-                .scaleEffect(1 - min(watchDragOffset / 1600, 0.15), anchor: .top)
-                .offset(y: watchDragOffset)
-                .opacity(1 - min(watchDragOffset / 900, 0.35))
-                // Pickers and sheets cover the whole watch page, not just the player.
-                .overlay { overlayStack }
-                .onChange(of: audioDownloadService.lastMessage) { _, message in
-                    guard let message else { return }
-                    vm.toastMessage = message
-                    audioDownloadService.lastMessage = nil
-                }
+            }
+            .background(YTColor.background)
+            .scaleEffect(1 - min(watchDragOffset / 1600, 0.15), anchor: .top)
+            .offset(y: watchDragOffset)
+            .opacity(1 - min(watchDragOffset / 900, 0.35))
+            .overlay { overlayStack }
+            .onChange(of: audioDownloadService.lastMessage) { _, message in
+                guard let message else { return }
+                vm.toastMessage = message
+                audioDownloadService.lastMessage = nil
             }
         }
         .background(Color.black.ignoresSafeArea(edges: .top))
-        .task(id: watchVideo.id) {
-            await ownerModel.load(video: watchVideo, api: vm.api, signedIn: authService.isSignedIn)
+        .task(id: WatchOwnerRequest(videoID: watchVideo.id, auth: authService.authSnapshot)) {
+            let snapshot = authService.authSnapshot
+            await ownerModel.load(video: watchVideo, api: vm.api, auth: snapshot)
         }
         .onChange(of: watchVideo.id) { _, _ in
             showCommentsSheet = false
             showUpNext = false
             showDescriptionSheet = false
+            showTranscript = false
         }
     }
 
@@ -90,11 +92,12 @@ extension PlayerView {
         return .saving(isPlaying ? max(saved.progress, vm.cachedFraction) : saved.progress)
     }
 
-    var watchVideo: Video {
-        let selected = playerState.currentVideo ?? video
-        if let info = vm.playerInfo?.video, info.id == selected.id { return info }
-        return selected
+    private struct WatchOwnerRequest: Equatable {
+        let videoID: String
+        let auth: AuthSessionSnapshot
     }
+
+    var watchVideo: Video { displayedVideo }
 
     private var watchDetails: some View {
         let current = watchVideo

@@ -12,22 +12,29 @@ extension PlaybackViewModel {
     func streamCachePlaybackURL(
         for video: Video, masterURL: URL, headers: [String: String], isHLS: Bool, maxHeight: Int
     ) async -> URL {
-        streamCacheDirectSource = nil
+        let generation = playbackGeneration
+        guard ownsPlayback(generation, videoID: video.id) else { return masterURL }
         ensureCacheProgressUpdates()
         guard isHLS, !video.isLive, !player.isExternalPlaybackActive else {
             endStreamCacheSession()
             return masterURL
         }
-        guard let local = await HLSCachingProxy.shared.startSession(
+        let local = await HLSCachingProxy.shared.startSession(
             videoID: video.id, masterURL: masterURL, headers: headers,
             preferredMaxHeight: maxHeight > 0 ? maxHeight : nil,
             audioOnly: wantsAudioOnly(video)
-        ) else {
-            playerLog.notice("[stream-cache] loopback unavailable — playing origin directly")
+        )
+        guard ownsPlayback(generation, videoID: video.id), !player.isExternalPlaybackActive else {
+            if let local { await HLSCachingProxy.shared.endSession(matching: local) }
             return masterURL
         }
-        streamCacheDirectSource = (masterURL, headers)
-        return local
+        if let local {
+            streamCacheDirectSource = (masterURL, headers)
+            return local
+        }
+        streamCacheDirectSource = nil
+        playerLog.notice("[stream-cache] loopback unavailable — playing origin directly")
+        return masterURL
     }
 
     /// Keeps the progress bar's layers live: the disk layer is pushed by the
@@ -56,7 +63,10 @@ extension PlaybackViewModel {
     }
 
     private func applyCacheProgress(_ progress: StreamCacheProgress?) {
-        let shown = currentItemIsProxied ? progress : nil
+        let installed = (player.currentItem?.asset as? AVURLAsset)?.url
+        let sessionID = installed?.path.split(separator: "/").first.map(String.init)
+        let shown = installed?.host == "127.0.0.1" && sessionID != nil && progress?.sessionID == sessionID
+            ? progress : nil
         let ranges = shown?.ranges ?? []
         let complete = shown?.isComplete ?? false
         if cachedTimeRanges != ranges { cachedTimeRanges = ranges }
@@ -120,20 +130,30 @@ extension PlaybackViewModel {
 
     /// Plays a previously cached or saved stream without YouTube metadata —
     /// used offline or when the metadata request fails.
-    func playSavedStreamIfAvailable(_ video: Video) async -> Bool {
-        guard let data = await StreamSegmentCache.shared.named(video: video.id, name: StreamSource.fileName),
-              let source = try? JSONDecoder().decode(StreamSource.self, from: data),
-              !player.isExternalPlaybackActive,
-              let local = await HLSCachingProxy.shared.startSession(
-                  videoID: video.id, masterURL: source.master, headers: source.headers, preferredMaxHeight: nil,
-                  audioOnly: wantsAudioOnly(video)
-              ) else { return false }
+    func playSavedStreamIfAvailable(_ video: Video, generation: UInt,
+                                    seekTo: TimeInterval? = nil) async -> Bool {
+        guard ownsPlayback(generation, videoID: video.id), !player.isExternalPlaybackActive,
+              let data = await StreamSegmentCache.shared.named(video: video.id, name: StreamSource.fileName),
+              ownsPlayback(generation, videoID: video.id),
+              let source = try? JSONDecoder().decode(StreamSource.self, from: data) else { return false }
+        let audioOnly = wantsAudioOnly(video)
+        guard let local = await HLSCachingProxy.shared.startSession(
+            videoID: video.id, masterURL: source.master, headers: source.headers,
+            preferredMaxHeight: nil, audioOnly: audioOnly
+        ) else { return false }
+        guard ownsPlayback(generation, videoID: video.id), !player.isExternalPlaybackActive,
+              wantsAudioOnly(video) == audioOnly else {
+            await HLSCachingProxy.shared.endSession(matching: local)
+            return false
+        }
         ensureCacheProgressUpdates()
         streamCacheDirectSource = (source.master, source.headers)
-        isAudioOnlyMode = wantsAudioOnly(video)
+        isAudioOnlyMode = audioOnly
+        isLoading = true
+        if let seekTo, seekTo > 0 { savedPositionToRestore = seekTo }
         if let known = video.duration, known > 0 { duration = known }
         let item = AVPlayerItem(asset: AVURLAsset(url: local))
-        item.preferredForwardBufferDuration = PlaybackBufferPolicy.videoForwardBuffer
+        item.preferredForwardBufferDuration = PlaybackBufferPolicy.steadyForwardBuffer(audioOnly: audioOnly)
         playLocalItem(item, video: video, label: "saved stream \(video.id)")
         return true
     }
@@ -184,14 +204,30 @@ extension PlaybackViewModel {
         guard wanted != isAudioOnlyMode else { return }
         isAudioOnlyMode = wanted
         guard currentItemIsProxied else { return }
-        let time = currentTime
-        playerLog.notice("[data-saver] audioOnly=\(wanted) — restarting stream at \(Int(time))s")
-        if playerInfo?.hlsURL != nil {
-            let quality = settings.preferredQuality
-            Task { await self.reloadHLSItem(seekTo: time, quality: quality) }
-        } else {
-            Task {
-                if await self.playSavedStreamIfAvailable(video), time > 1 { self.seek(to: time) }
+        scheduleStreamTransition(video: video)
+    }
+
+    private func scheduleStreamTransition(video: Video) {
+        guard !isLoading, parkedVideoId == nil else { return }
+        cancelPendingStreamRecovery()
+        streamTransitionTask?.cancel()
+        qualityManager.cancel()
+        let generation = playbackGeneration
+        let position = pendingSeekTarget ?? currentTime
+        streamTransitionTask = Task { @MainActor [weak self] in
+            guard let self, self.ownsPlayback(generation, videoID: video.id) else { return }
+            if self.playerInfo?.hlsURL != nil {
+                await self.reloadHLSItem(seekTo: position, quality: self.settings.preferredQuality)
+            } else if !self.player.isExternalPlaybackActive {
+                _ = await self.playSavedStreamIfAvailable(video, generation: generation, seekTo: position)
+            } else if let source = self.streamCacheDirectSource {
+                // A saved stream may not have PlayerInfo; its stored origin is
+                // the only valid alternative to a phone-local AirPlay URL.
+                let previous = (self.player.currentItem?.asset as? AVURLAsset)?.url
+                let asset = AVURLAsset(url: source.url, options: ["AVURLAssetHTTPHeaderFieldsKey": source.headers])
+                self.savedPositionToRestore = position > 0 ? position : nil
+                self.playLocalItem(AVPlayerItem(asset: asset), video: video, label: "AirPlay origin")
+                if let previous { await HLSCachingProxy.shared.endSession(matching: previous) }
             }
         }
     }
@@ -206,20 +242,15 @@ extension PlaybackViewModel {
 
     func endStreamCacheSession() {
         streamCacheDirectSource = nil
-        Task { await HLSCachingProxy.shared.endSession() }
+        guard let url = (player.currentItem?.asset as? AVURLAsset)?.url,
+              url.host == "127.0.0.1" else { return }
+        Task { await HLSCachingProxy.shared.endSession(matching: url) }
     }
 
-    /// AirPlay video is fetched by the receiver, which cannot reach 127.0.0.1:
-    /// rebuild the item from the origin through the regular quality path
-    /// (it seeks back and rewires observers).
+    /// AirPlay's receiver cannot reach the phone's loopback address.
     func switchToOriginForExternalPlayback() {
-        guard let current = player.currentItem,
-              (current.asset as? AVURLAsset)?.url.host == "127.0.0.1" else { return }
-        playerLog.notice("[stream-cache] external playback — switching to origin at \(Int(self.currentTime))s")
-        streamCacheDirectSource = nil
-        let quality = settings.preferredQuality
-        let time = currentTime
-        Task { await self.reloadHLSItem(seekTo: time, quality: quality) }
+        guard currentItemIsProxied, let video = currentVideo else { return }
+        scheduleStreamTransition(video: video)
     }
 }
 
@@ -235,7 +266,6 @@ enum StreamCacheRouting {
                   videoID: video.id, masterURL: masterURL, headers: headers, preferredMaxHeight: maxHeight,
                   audioOnly: audioOnly
               ) else {
-            await HLSCachingProxy.shared.endSession()
             return masterURL
         }
         return local

@@ -36,18 +36,22 @@ public struct AudioInterruptionStateMachine: Sendable {
     private var secondaryAudioHintActive = false
     private var systemParticipatedInCycle = false
     private var systemResumePermission: Bool?
+    // Keep interruption context across an unplug event, but don't let a
+    // delayed quality/start result play over the newly selected speaker.
+    private var routeNeedsExplicitOrSystemResume = false
     private var hintResumePermission = false
 
     public init() {}
 
     /// Every deferred source, quality swap and recovery shares this authority.
     public var allowsAutomaticPlayback: Bool {
-        userWantsPlayback && !isHandling && !mediaServicesAreLost
+        userWantsPlayback && !isHandling && !mediaServicesAreLost && !routeNeedsExplicitOrSystemResume
     }
 
     /// Item selection changes intent, not the system's ownership of audio.
     /// A new item selected during a spoken notification waits for its end.
     public mutating func selectedItem() {
+        routeNeedsExplicitOrSystemResume = false
         generation &+= 1
         pendingSystemResume = false
         userWantsPlayback = true
@@ -126,6 +130,7 @@ public struct AudioInterruptionStateMachine: Sendable {
         isHandling = false
         wasPlaying = false
         pendingSystemResume = resume
+        if resume { routeNeedsExplicitOrSystemResume = false }
         return resume ? .rebuildGraphAndResume : .stayPaused
     }
 
@@ -185,6 +190,7 @@ public struct AudioInterruptionStateMachine: Sendable {
     }
 
     public mutating func routeBecameUnavailable(wasPlaying: Bool = false) -> Action {
+        routeNeedsExplicitOrSystemResume = true
         generation &+= 1
         self.wasPlaying = false
         pendingSystemResume = false
@@ -221,7 +227,7 @@ public struct AudioInterruptionStateMachine: Sendable {
         playbackAllowed: Bool,
         wasPlaying: Bool
     ) -> Action {
-        guard wasPlaying, !playbackAllowed else { return .ignore }
+        guard !playbackAllowed, wasPlaying || userWantsPlayback else { return .ignore }
         generation &+= 1
         self.wasPlaying = false
         userWantsPlayback = false
@@ -250,6 +256,7 @@ public struct AudioInterruptionStateMachine: Sendable {
     }
 
     private mutating func clearAudioSources() {
+        routeNeedsExplicitOrSystemResume = false
         systemInterruptionActive = false
         secondaryAudioHintActive = false
         systemParticipatedInCycle = false

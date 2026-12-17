@@ -80,6 +80,7 @@ public final class AuthService {
     // sign-in fails entirely. Removed. The Multilogin path remains blocked.
     var scope = "openid http://gdata.youtube.com https://www.googleapis.com/auth/youtube-paid-content https://www.googleapis.com/auth/youtube"
     private var tokenRefreshTask: Task<Void, Never>?
+    @ObservationIgnored private var refreshFlight: (id: UUID, generation: UInt64, task: Task<Void, Error>)?
 
     // State persisted across foreground/background transitions so that the
     // poll loop can be restarted without re-requesting a device code.
@@ -188,7 +189,11 @@ public final class AuthService {
 
     /// Call when the app returns to the foreground while a sign-in is in progress.
     public func handleForeground() {
-        guard !isSignedIn, accessToken == nil else { return }
+        if isSignedIn {
+            Task { @MainActor [weak self] in await self?.refreshIfNeeded() }
+            return
+        }
+        guard accessToken == nil else { return }
         guard let pending = pendingActivation, pending.expiresAt > Date() else { return }
         guard let deviceCode = currentDeviceCode, let creds = currentCreds else { return }
         authLog.notice("handleForeground() — restarting poll immediately")
@@ -208,16 +213,14 @@ public final class AuthService {
     /// Safe to call on every app-active transition. No-op when not signed in.
     public func refreshIfNeeded() async {
         let generation = authSessionGeneration
-        guard isSignedIn, let expiry = tokenExpiry else { return }
-        guard expiry.timeIntervalSinceNow < 5 * 60 else { return }
-        guard let refresh = refreshToken else { return }
+        guard isSignedIn, refreshToken != nil else { return }
+        guard accessToken == nil || (tokenExpiry?.timeIntervalSinceNow ?? .infinity) < 5 * 60 else { return }
         authLog.notice("refreshIfNeeded() — token expires soon, refreshing")
-        let creds = await credentialsFetcher.credentials()
         do {
-            try await refreshAccessToken(refreshToken: refresh, creds: creds, generation: generation)
+            try await refreshOnce(generation: generation)
         } catch {
-            guard isCurrentAuthGeneration(generation) else { return }
-            authLog.error("refreshIfNeeded() failed: \(String(describing: error))")
+            guard isCurrentAuthGeneration(generation), !Task.isCancelled else { return }
+            authLog.error("Foreground token refresh failed")
         }
     }
 
@@ -278,17 +281,48 @@ public final class AuthService {
 
     /// Returns a valid access token, refreshing if necessary.
     public func validAccessToken(generation: UInt64? = nil) async throws -> String {
+        try Task.checkCancellation()
         let expectedGeneration = generation ?? authSessionGeneration
         guard isCurrentAuthGeneration(expectedGeneration) else { throw CancellationError() }
         if let t = accessToken, let exp = tokenExpiry, exp > Date() { return t }
-        guard let refresh = refreshToken else { throw AuthError.notSignedIn }
-        let creds = await credentialsFetcher.credentials()
-        try await retryWithBackoff(maxAttempts: 2) { [self] in
-            try await refreshAccessToken(refreshToken: refresh, creds: creds, generation: expectedGeneration)
-        }
+        try await refreshOnce(generation: expectedGeneration)
         guard isCurrentAuthGeneration(expectedGeneration) else { throw CancellationError() }
         guard let t = accessToken else { throw AuthError.notSignedIn }
         return t
+    }
+
+    /// The timer, foreground recovery and on-demand API calls all share one
+    /// token exchange. Caller cancellation doesn't cancel another caller's work.
+    private func refreshOnce(generation: UInt64) async throws {
+        try Task.checkCancellation()
+        guard isCurrentAuthGeneration(generation) else { throw CancellationError() }
+        if let flight = refreshFlight, flight.generation == generation {
+            try await flight.task.value
+            try Task.checkCancellation()
+            return
+        }
+        guard let refresh = refreshToken else { throw AuthError.notSignedIn }
+        let id = UUID()
+        let task = Task { @MainActor [weak self] in
+            guard let self else { throw CancellationError() }
+            let creds = await self.credentialsFetcher.credentials()
+            try Task.checkCancellation()
+            try await self.retryWithBackoff(maxAttempts: 2) {
+                try await self.refreshAccessToken(refreshToken: refresh, creds: creds, generation: generation)
+            }
+        }
+        refreshFlight = (id, generation, task)
+        defer { if refreshFlight?.id == id { refreshFlight = nil } }
+        try await task.value
+        try Task.checkCancellation()
+    }
+
+    /// Permanent failure comes from inside the refresh task. Detach its handle
+    /// before signing out so secure-store clearing isn't self-cancelled.
+    func signOutAfterPermanentRefreshFailure(generation: UInt64) async {
+        guard isCurrentAuthGeneration(generation) else { return }
+        refreshFlight = nil
+        _ = await signOut()
     }
 
     // MARK: - Proactive token refresh
@@ -303,16 +337,12 @@ public final class AuthService {
         tokenRefreshTask = Task { [weak self] in
             try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
             guard !Task.isCancelled, let self else { return }
-            guard self.isCurrentAuthGeneration(generation), self.isSignedIn,
-                  let refresh = self.refreshToken else { return }
-            let creds = await self.credentialsFetcher.credentials()
+            guard self.isCurrentAuthGeneration(generation), self.isSignedIn else { return }
             do {
-                try await self.refreshAccessToken(refreshToken: refresh, creds: creds, generation: generation)
-                authLog.notice("scheduleProactiveRefresh() — token refreshed ✅")
-                self.scheduleProactiveRefresh()
+                try await self.refreshOnce(generation: generation)
             } catch {
                 guard self.isCurrentAuthGeneration(generation), !Task.isCancelled else { return }
-                authLog.error("scheduleProactiveRefresh() failed: \(String(describing: error))")
+                authLog.error("Scheduled token refresh failed")
             }
         }
     }
@@ -335,10 +365,12 @@ public final class AuthService {
     func cancelAuthOwnedTasks() {
         pollTask?.cancel()
         tokenRefreshTask?.cancel()
+        refreshFlight?.task.cancel()
         cookieExchangeTask?.cancel()
         userInfoTask?.cancel()
         pollTask = nil
         tokenRefreshTask = nil
+        refreshFlight = nil
         cookieExchangeTask = nil
         userInfoTask = nil
     }

@@ -17,6 +17,7 @@ public struct HLSMediaPlaylistInfo: Equatable, Sendable {
     public var segments: [URL]
     public var segmentDurations: [Double]
     public var mapURL: URL?
+    public var resources: [URL]
     public var isComplete: Bool
 }
 
@@ -137,22 +138,42 @@ public enum HLSPlaylistText {
     public static func mediaPlaylist(_ text: String, base: URL) -> HLSMediaPlaylistInfo {
         var segments: [URL] = [], durations: [Double] = []
         var mapURL: URL?
+        var resources: [URL] = []
+        var endList = false, valid = true
         var duration = 0.0
         for raw in text.components(separatedBy: .newlines) {
             let line = raw.trimmingCharacters(in: .whitespaces)
             if line.hasPrefix("#EXTINF:") {
-                duration = Double(line.dropFirst(8).split(separator: ",").first ?? "") ?? 0
-            } else if line.hasPrefix("#EXT-X-MAP:") {
-                mapURL = attributes(of: line)["URI"].flatMap { resolve($0, base: base) }
-            } else if !line.isEmpty, !line.hasPrefix("#"), let url = resolve(line, base: base) {
+                let value = Double(line.dropFirst(8).split(separator: ",").first ?? "") ?? 0
+                duration = value.isFinite ? max(0, value) : 0
+                if duration == 0 { valid = false }
+            } else if line.hasPrefix("#EXT-X-MAP:") || line.hasPrefix("#EXT-X-KEY:") {
+                let isMap = line.hasPrefix("#EXT-X-MAP:")
+                let fields = attributes(of: line)
+                if !isMap, fields["METHOD"] == "NONE" { continue }
+                if let url = fields["URI"].flatMap({ resolve($0, base: base) }), ["http", "https"].contains(url.scheme ?? "") {
+                    if isMap { mapURL = url }
+                    if !resources.contains(url) { resources.append(url) }
+                } else {
+                    valid = false
+                }
+            } else if line == "#EXT-X-ENDLIST" {
+                endList = true
+            } else if line.hasPrefix("#EXT-X-SKIP:") || line == "#EXT-X-GAP" {
+                valid = false
+            } else if !line.isEmpty, !line.hasPrefix("#") {
+                guard let url = resolve(line, base: base), ["http", "https"].contains(url.scheme ?? "") else {
+                    valid = false
+                    continue
+                }
                 segments.append(url)
                 durations.append(duration)
                 duration = 0
             }
         }
         return HLSMediaPlaylistInfo(
-            segments: segments, segmentDurations: durations, mapURL: mapURL,
-            isComplete: text.contains("#EXT-X-ENDLIST")
+            segments: segments, segmentDurations: durations, mapURL: mapURL, resources: resources,
+            isComplete: endList && valid && !segments.isEmpty
         )
     }
 
@@ -175,6 +196,15 @@ public enum HLSPlaylistText {
             }
         }
         return out.joined(separator: "\n")
+    }
+
+    static func resourceName(_ url: URL, rendition: String) -> String {
+        let partQuery = URLComponents(url: url, resolvingAgainstBaseURL: true)?.queryItems?
+            .filter { ["range", "sq", "start", "end"].contains($0.name) } ?? []
+        let identity = url.path + partQuery.map { "|\($0.name)=\($0.value ?? "")" }.sorted().joined()
+        var hash: UInt64 = 1469598103934665603
+        for byte in identity.utf8 { hash = (hash ^ UInt64(byte)) &* 1099511628211 }
+        return "x-\(rendition)-\(String(hash, radix: 36))"
     }
 
     private static func rewriteURIAttribute(_ line: String, base: URL, rewrite: (URL) -> String) -> String {

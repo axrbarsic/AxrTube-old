@@ -61,25 +61,10 @@ public final class PlayerStateStore {
 
     public private(set) var presentation: Presentation = .hidden
 
-    /// The video that is currently loaded or playing. Non-nil when presentation != .hidden.
-    private(set) var currentVideo: Video? = nil
-
-    /// The video whose frames the AVPlayer is actually rendering.
-    ///
-    /// During a load (`vm.isLoading == true`), `currentVideo` has already been updated to
-    /// the newly selected video but `AVPlayerItem` may not be ready yet — the player layer
-    /// is still showing the previous video's frames. `playingVideo` resolves this by
-    /// returning the last-confirmed playing video while the new one is loading, so the
-    /// MiniPlayer label stays in sync with the visual content.
-    ///
-    /// - When idle (`isLoading == false`): equals `currentVideo`.
-    /// - When loading (`isLoading == true`) and there is a previous video: equals that
-    ///   video (last entry in `vm.history` — pushed onto the stack just before the new
-    ///   video starts loading).
-    /// - When loading the very first video ever (history is empty): returns `nil` (the
-    ///   MiniPlayer is hidden during a first-play full-screen open, so this is harmless).
-    var playingVideo: Video? {
-        vm.isLoading ? vm.history.last : currentVideo
+    /// Selection belongs to the playback session, including internal queue,
+    /// previous/next, and autoplay transitions. A parked item is not presented.
+    var currentVideo: Video? {
+        presentation == .hidden ? nil : vm.currentVideo
     }
 
     // MARK: - Imperative dismiss hook
@@ -141,21 +126,18 @@ public final class PlayerStateStore {
         // Also reload when:
         //   1. Different video — always load
         //   2. No current item — item was cleared by stop() (legacy path)
-        //   3. Not playing — item is parked (fix12 park path): stop() keeps the
-        //      AVPlayerItem alive but pauses and sets isPlaying=false. On re-tap,
-        //      call load() so the park fast-path in PlaybackViewModel resumes it.
+        //   3. Parked item — load() restores ownership, observers and transport.
         vm.loopsCurrentItem = false
         // Opening the watch page ends a sound-only request made in «Скачанные».
         if vm.audioForcedFor == video.id { vm.audioForcedFor = nil }
         // Re-tapping the video already in the player continues it (YouTube
         // expands the mini player); only a different or dead item reloads.
         if vm.currentVideoId != video.id || vm.player.currentItem == nil || vm.error != nil
-            || vm.player.currentItem?.status == .failed {
+            || vm.player.currentItem?.status == .failed || vm.parkedVideoId != nil {
             vm.load(video: video)
         } else if !vm.isPlaying, !vm.isLoading {
             vm.togglePlayPause()
         }
-        currentVideo = video
         vm.applyAudioOnlyDecision()
         presentation = .fullScreen
         storeLog.notice("[PlayerStateStore] play — presentation set to .fullScreen")
@@ -170,13 +152,12 @@ public final class PlayerStateStore {
         vm.videoRequestedFor = nil
         vm.audioForcedFor = video.id
         if vm.currentVideoId != video.id || vm.player.currentItem == nil || vm.error != nil
-            || vm.player.currentItem?.status == .failed {
+            || vm.player.currentItem?.status == .failed || vm.parkedVideoId != nil {
             vm.load(video: video)
         } else {
             vm.applyAudioOnlyDecision()
             if !vm.isPlaying, !vm.isLoading { vm.togglePlayPause() }
         }
-        currentVideo = video
         if presentation != .fullScreen { presentation = .miniPlayer }
     }
 
@@ -196,12 +177,11 @@ public final class PlayerStateStore {
         CrashlyticsLogger.setIntendedVideo(id: video.id, title: video.title)
         vm.loopsCurrentItem = true
         if vm.currentVideoId != video.id || vm.player.currentItem == nil || vm.error != nil
-            || vm.player.currentItem?.status == .failed {
+            || vm.player.currentItem?.status == .failed || vm.parkedVideoId != nil {
             vm.load(video: video)
         } else if !vm.isPlaying, !vm.isLoading {
             vm.togglePlayPause()
         }
-        currentVideo = video
         presentation = .inline
         storeLog.notice("[PlayerStateStore] playInline — presentation set to .inline")
     }
@@ -235,7 +215,6 @@ public final class PlayerStateStore {
             return
         }
         vm.stop(discardItem: discardItem)
-        currentVideo = nil
         presentation = .hidden
         let action = dismissPlayerAction
         dismissPlayerAction = nil

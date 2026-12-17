@@ -79,6 +79,23 @@ enum UITestHelpers {
         return app.staticTexts["player.titleLabel"].firstMatch.waitForExistence(timeout: timeout)
     }
 
+    #if os(iOS)
+    /// Reveals and returns the real overlay control. Portrait video occupies
+    /// the upper 16:9 region, so a tap at screen centre would hit comments.
+    static func revealWatchControl(_ id: String, in app: XCUIApplication) -> XCUIElement {
+        let button = app.buttons[id].firstMatch
+        guard app.staticTexts["player.titleLabel"].firstMatch.exists else { return button }
+        for _ in 0..<3 {
+            if button.exists && button.isHittable { return button }
+            let frame = app.frame
+            let y = frame.width > frame.height ? 0.5 : min(0.3, (50 + frame.width * 9 / 32) / max(frame.height, 1))
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: y)).tap()
+            if button.waitForExistence(timeout: 1), button.isHittable { return button }
+        }
+        return button
+    }
+    #endif
+
     // MARK: - Scroll helpers
 
     /// Swipes up in `scrollView` until `element` exists and is hittable,

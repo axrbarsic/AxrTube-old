@@ -327,6 +327,32 @@ actor TranscriptBookService {
         let document: TranscriptBookDocument
     }
 
+    private struct Lookup: Codable {
+        let formatterVersion: Int
+        let cacheKey: String
+        let videoID: String
+        let generatedAt: Date
+    }
+
+    /// The legacy manifest can provide the lookup fields without decoding all
+    /// of its captions, sections and paragraphs into Swift objects.
+    private struct LegacyLookup: Decodable {
+        struct Header: Decodable {
+            struct Metadata: Decodable { let videoID: String }
+            let metadata: Metadata
+            let generatedAt: Date
+        }
+        let formatterVersion: Int
+        let cacheKey: String
+        let document: Header
+    }
+
+    // Panels and player models can instantiate their own service against the
+    // same directory. Keep replacement, lookups and cleanup coordinated.
+    private static let storageLock = NSLock()
+    private static let staleStagingAge: TimeInterval = 24 * 60 * 60
+    private static let lookupFile = ".lookup-v1.json"
+
     private let fileManager: FileManager
     private let baseDirectory: URL
     private let pdfRenderer: PDFRenderer
@@ -348,12 +374,18 @@ actor TranscriptBookService {
 
     func prepare(_ request: TranscriptBookRequest) throws -> TranscriptBookResult {
         let candidate = try TranscriptBookPolicy.makeDocument(request: request)
+        return try Self.storageLock.withLock {
+            try prepare(candidate, forceRebuild: request.forceRebuild)
+        }
+    }
+
+    private func prepare(_ candidate: TranscriptBookDocument, forceRebuild: Bool) throws -> TranscriptBookResult {
         try fileManager.createDirectory(at: baseDirectory, withIntermediateDirectories: true)
-        try cleanupStagingDirectories()
         let finalDirectory = baseDirectory.appendingPathComponent(candidate.cacheKey, isDirectory: true)
-        if !request.forceRebuild, let cached = try cachedResult(at: finalDirectory, key: candidate.cacheKey) {
+        if !forceRebuild, let cached = try cachedResult(at: finalDirectory, key: candidate.cacheKey) {
             return cached
         }
+        cleanupOrphanedStagingDirectories()
 
         let staging = baseDirectory.appendingPathComponent(
             ".staging-\(candidate.cacheKey)-\(UUID().uuidString)",
@@ -377,6 +409,15 @@ actor TranscriptBookService {
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.sortedKeys]
             try encoder.encode(manifest).write(to: manifestURL, options: .atomic)
+            try writeLookup(
+                Lookup(
+                    formatterVersion: manifest.formatterVersion,
+                    cacheKey: manifest.cacheKey,
+                    videoID: candidate.metadata.videoID,
+                    generatedAt: candidate.generatedAt
+                ),
+                at: staging
+            )
 
             if fileManager.fileExists(atPath: finalDirectory.path) {
                 _ = try fileManager.replaceItemAt(
@@ -403,15 +444,56 @@ actor TranscriptBookService {
     }
 
     func cachedTranscript(videoID: String) -> TranscriptBookResult? {
+        Self.storageLock.withLock { cachedTranscriptLocked(videoID: videoID) }
+    }
+
+    private func cachedTranscriptLocked(videoID: String) -> TranscriptBookResult? {
         let directories = (try? fileManager.contentsOfDirectory(
-            at: baseDirectory, includingPropertiesForKeys: nil
+            at: baseDirectory,
+            includingPropertiesForKeys: [.isDirectoryKey],
+            options: .skipsHiddenFiles
         )) ?? []
-        return directories.compactMap { directory -> TranscriptBookResult? in
-            guard !directory.lastPathComponent.hasPrefix("."),
-                  let result = try? cachedResult(at: directory, key: directory.lastPathComponent),
-                  result.document.metadata.videoID == videoID else { return nil }
-            return result
-        }.max { $0.document.generatedAt < $1.document.generatedAt }
+        let candidates = directories.compactMap { directory -> (URL, Lookup)? in
+            guard (try? directory.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true,
+                  let lookup = readLookup(at: directory), lookup.videoID == videoID
+            else { return nil }
+            return (directory, lookup)
+        }.sorted { $0.1.generatedAt > $1.1.generatedAt }
+
+        for (directory, lookup) in candidates {
+            if let result = try? cachedResult(at: directory, key: lookup.cacheKey),
+               result.document.metadata.videoID == videoID {
+                return result
+            }
+        }
+        return nil
+    }
+
+    private func writeLookup(_ lookup: Lookup, at directory: URL) throws {
+        let data = try JSONEncoder().encode(lookup)
+        try data.write(to: directory.appendingPathComponent(Self.lookupFile), options: .atomic)
+    }
+
+    private func readLookup(at directory: URL) -> Lookup? {
+        let key = directory.lastPathComponent
+        let decoder = JSONDecoder()
+        if let data = try? Data(contentsOf: directory.appendingPathComponent(Self.lookupFile)),
+           let lookup = try? decoder.decode(Lookup.self, from: data),
+           lookup.formatterVersion == TranscriptBookPolicy.formatterVersion,
+           lookup.cacheKey == key {
+            return lookup
+        }
+        guard let data = try? Data(contentsOf: directory.appendingPathComponent("manifest.json")),
+              let legacy = try? decoder.decode(LegacyLookup.self, from: data),
+              legacy.formatterVersion == TranscriptBookPolicy.formatterVersion,
+              legacy.cacheKey == key
+        else { return nil }
+        let lookup = Lookup(
+            formatterVersion: legacy.formatterVersion, cacheKey: key,
+            videoID: legacy.document.metadata.videoID, generatedAt: legacy.document.generatedAt
+        )
+        try? writeLookup(lookup, at: directory)
+        return lookup
     }
 
     private func cachedResult(at directory: URL, key: String) throws -> TranscriptBookResult? {
@@ -419,7 +501,7 @@ actor TranscriptBookService {
         guard let data = try? Data(contentsOf: manifestURL),
               let manifest = try? JSONDecoder().decode(Manifest.self, from: data),
               manifest.formatterVersion == TranscriptBookPolicy.formatterVersion,
-              manifest.cacheKey == key else { return nil }
+              manifest.cacheKey == key, manifest.document.cacheKey == key else { return nil }
         let markdownURL = directory.appendingPathComponent(manifest.document.safeBaseFilename)
             .appendingPathExtension("md")
         let htmlURL = directory.appendingPathComponent(manifest.document.safeBaseFilename)
@@ -442,13 +524,19 @@ actor TranscriptBookService {
         )
     }
 
-    private func cleanupStagingDirectories() throws {
-        let contents = try fileManager.contentsOfDirectory(
+    private func cleanupOrphanedStagingDirectories() {
+        let keys: Set<URLResourceKey> = [.isDirectoryKey, .contentModificationDateKey]
+        let cutoff = Date().addingTimeInterval(-Self.staleStagingAge)
+        let contents = (try? fileManager.contentsOfDirectory(
             at: baseDirectory,
-            includingPropertiesForKeys: nil
-        )
+            includingPropertiesForKeys: Array(keys)
+        )) ?? []
         for url in contents where url.lastPathComponent.hasPrefix(".staging-") {
-            try? fileManager.removeItem(at: url)
+            if let values = try? url.resourceValues(forKeys: keys),
+               values.isDirectory == true,
+               let modified = values.contentModificationDate, modified < cutoff {
+                try? fileManager.removeItem(at: url)
+            }
         }
     }
 }

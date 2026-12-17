@@ -18,6 +18,23 @@ public enum PlaybackBufferPolicy {
     }
 }
 
+/// Continuous buffered material at the playhead; future islands of bytes do
+/// not count as playable unless connected to the current range.
+public enum ContiguousPlaybackBuffer {
+    public static func end(at time: Double, ranges: [ClosedRange<Double>]) -> Double {
+        guard time.isFinite else { return 0 }
+        var end = time
+        for range in ranges.sorted(by: { $0.lowerBound < $1.lowerBound }) {
+            guard range.lowerBound.isFinite, range.upperBound.isFinite else { continue }
+            if range.upperBound <= end { continue }
+            // Tolerate tiny rounding gaps across consecutive media segments.
+            guard range.lowerBound <= end + 0.05 else { break }
+            end = range.upperBound
+        }
+        return end
+    }
+}
+
 /// What to do while playback waits for data.
 public enum StallRecoveryAction: Equatable, Sendable {
     /// Leave AVPlayer alone: it is offline or data is still arriving.

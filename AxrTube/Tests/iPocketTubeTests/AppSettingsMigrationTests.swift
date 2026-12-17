@@ -77,6 +77,33 @@ struct AppSettingsMigrationTests {
         #expect(second.settings.compactSearchCards)
     }
 
+    @Test("Reopening the settings store preserves playback and appearance choices")
+    @MainActor
+    func coldStartPreservesStoredPlaybackChoices() throws {
+        let suite = "AxrTube.SettingsTests." + UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let original = SettingsStore(defaults: defaults, sharedDefaults: defaults)
+        original.settings.backgroundPlaybackEnabled = false
+        original.settings.autoplayEnabled = true
+        original.settings.audioOnlyMode = true
+        original.settings.offlineAutoSaveMode = .audio
+        original.settings.appearance = .light
+
+        let reopened = SettingsStore(defaults: defaults, sharedDefaults: defaults)
+        #expect(!reopened.settings.backgroundPlaybackEnabled)
+        #expect(reopened.settings.autoplayEnabled)
+        #expect(reopened.settings.audioOnlyMode)
+        #expect(reopened.settings.offlineAutoSaveMode == .audio)
+        #expect(reopened.settings.appearance == .light)
+        #expect(defaults.string(forKey: "axrtube_share_appearance") == AppSettings.Appearance.light.rawValue)
+
+        reopened.reset()
+        let reset = SettingsStore(defaults: defaults)
+        #expect(reset.settings.backgroundPlaybackEnabled == AppSettings().backgroundPlaybackEnabled)
+        #expect(!reset.settings.autoplayEnabled)
+    }
+
     // MARK: - Missing new field → default, other fields preserved
 
     /// Simulates loading settings stored by an old app version that doesn't have

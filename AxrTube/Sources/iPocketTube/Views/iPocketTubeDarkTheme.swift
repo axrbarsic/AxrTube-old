@@ -128,12 +128,7 @@ private extension Color {
     ) -> Color {
         #if canImport(UIKit)
         Color(uiColor: UIColor { traits in
-            #if os(iOS)
-            let darkValue = YTTheme.isMatrix ? (matrix ?? dark) : dark
-            #else
-            let darkValue = dark
-            #endif
-            let value = traits.userInterfaceStyle == .dark ? darkValue : light
+            let value = traits.userInterfaceStyle == .dark ? (matrix ?? dark) : light
             return UIColor(
                 red: CGFloat(value.red),
                 green: CGFloat(value.green),
@@ -161,28 +156,59 @@ private extension Color {
 /// iPocketTube-specific visual language. These tokens intentionally stay in the
 /// app target: they encode iPocketTube identity rather than reusable foundation.
 enum iPocketTubeVisualTokens {
-    private static func adaptive(_ keyPath: KeyPath<iPocketTubeThemePalette, iPocketTubeThemeRGBA>) -> Color {
-        .iPocketTubeAdaptive(light: iPocketTubeThemePalette.activeLight[keyPath: keyPath],
-                             dark: iPocketTubeThemePalette.activeDark[keyPath: keyPath],
-                             matrix: iPocketTubeThemePalette.dark[keyPath: keyPath])
+    private struct AdaptiveColor {
+        let standard: Color
+        let matrix: Color
+
+        var current: Color {
+            #if os(iOS)
+            YTTheme.isMatrix ? matrix : standard
+            #else
+            standard
+            #endif
+        }
     }
 
-    static let background = adaptive(\.background)
-    static let backgroundDepth = adaptive(\.backgroundDepth)
-    static let panel = adaptive(\.panel)
-    static let panelElevated = adaptive(\.panelElevated)
-    static let tabBar = adaptive(\.tabBar)
-    static let primaryText = adaptive(\.primaryText)
-    static let mint = adaptive(\.accent)
-    static let mintSoft = adaptive(\.accentSoft)
-    static let accentForeground = adaptive(\.accentForeground)
-    static let secondaryText = adaptive(\.secondaryText)
-    static let stroke = adaptive(\.stroke)
-    static let success = adaptive(\.success)
-    static let error = adaptive(\.error)
-    static let disabled = adaptive(\.disabled)
+    private static func adaptive(_ keyPath: KeyPath<iPocketTubeThemePalette, iPocketTubeThemeRGBA>) -> AdaptiveColor {
+        let light = iPocketTubeThemePalette.activeLight[keyPath: keyPath]
+        let dark = iPocketTubeThemePalette.activeDark[keyPath: keyPath]
+        return AdaptiveColor(
+            standard: .iPocketTubeAdaptive(light: light, dark: dark),
+            matrix: .iPocketTubeAdaptive(light: light, dark: iPocketTubeThemePalette.dark[keyPath: keyPath])
+        )
+    }
+
+    static var background: Color { backgroundPair.current }
+    private static let backgroundPair = adaptive(\.background)
+    static var backgroundDepth: Color { backgroundDepthPair.current }
+    private static let backgroundDepthPair = adaptive(\.backgroundDepth)
+    static var panel: Color { panelPair.current }
+    private static let panelPair = adaptive(\.panel)
+    static var panelElevated: Color { panelElevatedPair.current }
+    private static let panelElevatedPair = adaptive(\.panelElevated)
+    static var tabBar: Color { tabBarPair.current }
+    private static let tabBarPair = adaptive(\.tabBar)
+    static var primaryText: Color { primaryTextPair.current }
+    private static let primaryTextPair = adaptive(\.primaryText)
+    static var mint: Color { mintPair.current }
+    private static let mintPair = adaptive(\.accent)
+    static var mintSoft: Color { mintSoftPair.current }
+    private static let mintSoftPair = adaptive(\.accentSoft)
+    static var accentForeground: Color { accentForegroundPair.current }
+    private static let accentForegroundPair = adaptive(\.accentForeground)
+    static var secondaryText: Color { secondaryTextPair.current }
+    private static let secondaryTextPair = adaptive(\.secondaryText)
+    static var stroke: Color { strokePair.current }
+    private static let strokePair = adaptive(\.stroke)
+    static var success: Color { successPair.current }
+    private static let successPair = adaptive(\.success)
+    static var error: Color { errorPair.current }
+    private static let errorPair = adaptive(\.error)
+    static var disabled: Color { disabledPair.current }
+    private static let disabledPair = adaptive(\.disabled)
     static let redAccent = Color(red: 0.95, green: 0.08, blue: 0.08)
-    static let warning = adaptive(\.warning)
+    static var warning: Color { warningPair.current }
+    private static let warningPair = adaptive(\.warning)
     static let radius: CGFloat = 18
     static let horizontalPadding: CGFloat = 16
 }

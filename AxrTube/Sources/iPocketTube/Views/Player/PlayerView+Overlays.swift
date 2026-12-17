@@ -76,7 +76,7 @@ extension PlayerView {
         if showTranscript {
             PlayerTranscriptPanel(
                 captions: vm.captionsManager,
-                videoTitle: vm.playerInfo?.video.title ?? video.title,
+                videoTitle: displayedVideo.title,
                 onSeek: { vm.seek(to: $0) },
                 onRetry: { vm.retryLoad() },
                 onDismiss: { showTranscript = false }
@@ -95,7 +95,7 @@ extension PlayerView {
         // (PlayerView+Watch); landscape uses the same YouTube panel over video.
         if showUpNext, vm.isLandscape {
             YTUpNextPanel(
-                currentID: (vm.playerInfo?.video ?? video).id,
+                currentID: (displayedVideo).id,
                 related: vm.relatedVideos,
                 onSelect: { next in showUpNext = false; playerState.play(video: next) },
                 onClose: { showUpNext = false }
@@ -105,7 +105,7 @@ extension PlayerView {
             .transition(.move(edge: .trailing))
         }
         if showCommentsSheet, vm.isLandscape {
-            YTCommentsSheet(videoID: (vm.playerInfo?.video ?? video).id, onClose: { showCommentsSheet = false })
+            YTCommentsSheet(videoID: (displayedVideo).id, onClose: { showCommentsSheet = false })
                 .frame(maxWidth: 520)
                 .frame(maxWidth: .infinity, alignment: .trailing)
                 .transition(.move(edge: .trailing))
@@ -134,7 +134,7 @@ extension PlayerView {
     /// Rendered inside the player's ZStack so no UIKit sheet presentation
     /// fires onDisappear and teardowns the action sheet mid-animation.
     var moreMenuOverlay: some View {
-        let currentVideo = vm.playerInfo?.video ?? video
+        let currentVideo = displayedVideo
         menuLog.notice("[moreMenu] rendering — video=\(currentVideo.id) availableFormats=\(vm.availableFormats.count) isSignedIn=\(authService.isSignedIn)")
         return ZStack(alignment: .bottom) {
             Color.black.opacity(0.5)
@@ -201,7 +201,7 @@ extension PlayerView {
     }
 
     @ViewBuilder private var moreMenuItems: some View {
-        let currentVideo = vm.playerInfo?.video ?? video
+        let currentVideo = displayedVideo
         VStack(spacing: 0) {
             // Centered title header
             VStack(spacing: 2) {
@@ -269,7 +269,7 @@ extension PlayerView {
     // MARK: - Description overlay
 
     var descriptionOverlay: some View {
-        let currentVideo = vm.playerInfo?.video ?? video
+        let currentVideo = displayedVideo
         let description = currentVideo.description ?? ""
         return ZStack(alignment: .bottom) {
             Color.black.opacity(0.5)
@@ -374,7 +374,7 @@ extension PlayerView {
     // MARK: - Comments loading
 
     func loadComments() {
-        let videoId = (vm.playerInfo?.video ?? video).id
+        let videoId = (displayedVideo).id
         vm.comments.load(videoId: videoId)
     }
 
@@ -482,7 +482,7 @@ extension PlayerView {
         Button {
             iPocketTubeHaptics.shared.perform(.share)
             showMoreMenu = false
-            if let url = URL(string: "https://www.youtube.com/watch?v=\((vm.playerInfo?.video ?? video).id)") {
+            if let url = URL(string: "https://www.youtube.com/watch?v=\((displayedVideo).id)") {
                 presentShareSheet(url: url)
             }
         } label: {
@@ -530,7 +530,7 @@ extension PlayerView {
     }
 
     @ViewBuilder private var moreMenuQueueShuffleRow: some View {
-        if (vm.playerInfo?.video ?? video).playlistId == CurrentQueueStore.playlistID {
+        if (displayedVideo).playlistId == CurrentQueueStore.playlistID {
             Button {
                 iPocketTubeHaptics.shared.perform(.settingsToggle)
                 menuLog.notice("[moreMenu] Queue Shuffle row tapped — toggling queueShuffleEnabled: \(store.settings.queueShuffleEnabled) → \(!store.settings.queueShuffleEnabled)")
@@ -656,7 +656,7 @@ extension PlayerView {
     }
 
     @ViewBuilder private var moreMenuDescriptionRow: some View {
-        let currentVideo = vm.playerInfo?.video ?? video
+        let currentVideo = displayedVideo
         if !(currentVideo.description ?? "").isEmpty {
             Button {
                 iPocketTubeHaptics.shared.perform(.primaryAction)

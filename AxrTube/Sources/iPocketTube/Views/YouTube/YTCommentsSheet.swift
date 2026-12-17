@@ -13,9 +13,20 @@ struct YTCommentsSheet: View {
     @State private var sort: CommentSortOption?
     @State private var isLoading = true
     @State private var isLoadingMore = false
-    @State private var failed = false
-    @State private var replies: [String: [iPocketTubeCore.Comment]] = [:]
-    @State private var loadingReplies: Set<String> = []
+    @State private var failedReload = false
+    @State private var failedSort: CommentSortOption?
+    @State private var failedMore = false
+    @State private var generation = UUID()
+    @State private var seenPageTokens = Set<String>()
+    @State private var replies: [String: ReplyPage] = [:]
+    @State private var loadingReplies = Set<String>()
+    @State private var failedReplies = Set<String>()
+
+    private struct ReplyPage {
+        var comments: [iPocketTubeCore.Comment] = []
+        var nextToken: String?
+        var seenTokens = Set<String>()
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -24,7 +35,8 @@ struct YTCommentsSheet: View {
             content
         }
         .background(YTColor.background)
-        .task(id: videoID) { await loadFirst() }
+        .task(id: videoID) { await reload(nil, reset: true) }
+        .onDisappear { generation = UUID() }
     }
 
     private var header: some View {
@@ -41,7 +53,10 @@ struct YTCommentsSheet: View {
                 HStack(spacing: 8) {
                     ForEach(page.sortOptions) { option in
                         let selected = option == (sort ?? page.sortOptions.first)
-                        Button { Task { await select(option) } } label: {
+                        Button {
+                            guard !selected else { return }
+                            Task { await reload(option) }
+                        } label: {
                             Text(option.title)
                                 .font(.system(size: 14, weight: .medium))
                                 .foregroundStyle(selected ? YTColor.chipSelectedText : YTColor.primaryText)
@@ -50,6 +65,7 @@ struct YTCommentsSheet: View {
                                 .background(selected ? YTColor.chipSelected : YTColor.chip, in: RoundedRectangle(cornerRadius: 8))
                         }
                         .buttonStyle(.plain)
+                        .disabled(isLoading)
                     }
                 }
             }
@@ -63,24 +79,35 @@ struct YTCommentsSheet: View {
     @ViewBuilder private var content: some View {
         if isLoading && page.comments.isEmpty {
             ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else if page.comments.isEmpty {
-            VStack(spacing: 12) {
-                Text(failed ? "Не удалось загрузить комментарии" : "Комментариев пока нет")
-                    .foregroundStyle(YTColor.secondaryText)
-                if failed { Button("Повторить") { Task { await loadFirst() } } }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 18) {
+                    if failedReload {
+                        Button("Не удалось загрузить комментарии. Повторить") {
+                            Task { await reload(failedSort) }
+                        }
+                    } else if isLoading {
+                        ProgressView().frame(maxWidth: .infinity)
+                    } else if page.comments.isEmpty && page.nextToken == nil {
+                        Text("Комментариев пока нет").foregroundStyle(YTColor.secondaryText)
+                    }
+                    let lastID = page.comments.last?.id
                     ForEach(page.comments) { comment in
                         VStack(alignment: .leading, spacing: 10) {
                             CommentRowView(comment: comment)
                             repliesBlock(for: comment)
                         }
-                        .onAppear { if comment.id == page.comments.last?.id { Task { await loadMore() } } }
+                        .onAppear {
+                            if comment.id == lastID && !failedMore { Task { await loadMore() } }
+                        }
                     }
-                    if isLoadingMore { ProgressView().frame(maxWidth: .infinity) }
+                    if isLoadingMore {
+                        ProgressView().frame(maxWidth: .infinity)
+                    } else if page.nextToken != nil && !isLoading {
+                        Button(failedMore ? "Не удалось загрузить ещё. Повторить" : "Ещё комментарии") {
+                            Task { await loadMore() }
+                        }
+                    }
                 }
                 .padding(16)
             }
@@ -88,82 +115,115 @@ struct YTCommentsSheet: View {
     }
 
     @ViewBuilder private func repliesBlock(for comment: iPocketTubeCore.Comment) -> some View {
-        if let loaded = replies[comment.id] {
+        let id = comment.id
+        let loaded = replies[id]
+        let token = loaded == nil ? page.replyTokens[id] : loaded?.nextToken
+        if loaded != nil || token != nil {
             VStack(alignment: .leading, spacing: 14) {
-                ForEach(loaded) { CommentRowView(comment: $0) }
-            }
-            .padding(.leading, 46)
-        } else if let token = page.replyTokens[comment.id] {
-            Button {
-                Task { await loadReplies(comment.id, token: token) }
-            } label: {
-                HStack(spacing: 6) {
-                    if loadingReplies.contains(comment.id) { ProgressView().controlSize(.small) }
-                    Text(page.replyLabels[comment.id] ?? "Ответы")
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(YTColor.accent)
+                ForEach(loaded?.comments ?? []) { CommentRowView(comment: $0) }
+                if let token {
+                    Button {
+                        Task { await loadReplies(id, token: token) }
+                    } label: {
+                        HStack(spacing: 6) {
+                            if loadingReplies.contains(id) { ProgressView().controlSize(.small) }
+                            Text(failedReplies.contains(id) ? "Не удалось загрузить ответы. Повторить"
+                                 : (loaded == nil ? page.replyLabels[id] ?? "Ответы" : "Ещё ответы"))
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundStyle(YTColor.accent)
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(isLoading || loadingReplies.contains(id))
                 }
             }
-            .buttonStyle(.plain)
             .padding(.leading, 46)
         }
     }
 
     // MARK: Loading
 
-    private func loadFirst() async {
-        isLoading = true
-        failed = false
-        do {
-            page = try await api.fetchCommentsPage(videoId: videoID)
-        } catch {
-            failed = true
+    private func reload(_ option: CommentSortOption?, reset: Bool = false) async {
+        let id = UUID()
+        generation = id
+        if reset {
+            page = .empty
+            sort = nil
+            replies = [:]
+            seenPageTokens = []
         }
-        isLoading = false
-    }
-
-    private func select(_ option: CommentSortOption) async {
-        guard option != (sort ?? page.sortOptions.first) else { return }
-        sort = option
         let options = page.sortOptions
         isLoading = true
-        replies = [:]
+        isLoadingMore = false
+        loadingReplies = []
+        failedReload = false
+        failedSort = nil
+        defer { if generation == id { isLoading = false } }
         do {
-            var next = try await api.fetchCommentsPage(continuation: option.token)
+            var next: CommentsPage
+            if let option {
+                next = try await api.fetchCommentsPage(continuation: option.token)
+            } else {
+                next = try await api.fetchCommentsPage(videoId: videoID)
+            }
+            guard !Task.isCancelled, generation == id else { return }
             if next.sortOptions.isEmpty { next.sortOptions = options }
+            var seen = Set<String>()
+            next.comments = next.comments.filter { seen.insert($0.id).inserted }
+            replies = [:]
+            seenPageTokens = option.map { Set([$0.token]) } ?? []
+            if let nextToken = next.nextToken, seenPageTokens.contains(nextToken) { next.nextToken = nil }
+            failedMore = false
+            failedReplies = []
             page = next
+            sort = option
         } catch {
-            failed = true
+            guard !Task.isCancelled, generation == id else { return }
+            // Keep the old selected chip and rows until the new page succeeds.
+            failedReload = true
+            failedSort = option
         }
-        isLoading = false
     }
 
     private func loadMore() async {
-        guard let token = page.nextToken, !isLoadingMore else { return }
+        guard let token = page.nextToken, !isLoading, !isLoadingMore else { return }
+        let id = generation
         isLoadingMore = true
-        defer { isLoadingMore = false }
-        guard let next = try? await api.fetchCommentsPage(continuation: token) else { return }
-        let known = Set(page.comments.map(\.id))
-        page.comments += next.comments.filter { !known.contains($0.id) }
-        page.replyTokens.merge(next.replyTokens) { old, _ in old }
-        page.replyLabels.merge(next.replyLabels) { old, _ in old }
-        page.nextToken = next.nextToken == token ? nil : next.nextToken
+        failedMore = false
+        defer { if generation == id { isLoadingMore = false } }
+        do {
+            let next = try await api.fetchCommentsPage(continuation: token)
+            guard !Task.isCancelled, generation == id, page.nextToken == token else { return }
+            var known = Set(page.comments.map(\.id))
+            page.comments += next.comments.filter { known.insert($0.id).inserted }
+            page.replyTokens.merge(next.replyTokens) { _, newer in newer }
+            page.replyLabels.merge(next.replyLabels) { _, newer in newer }
+            seenPageTokens.insert(token)
+            page.nextToken = next.nextToken.flatMap { seenPageTokens.contains($0) ? nil : $0 }
+        } catch {
+            guard !Task.isCancelled, generation == id else { return }
+            failedMore = true
+        }
     }
 
     private func loadReplies(_ id: String, token: String) async {
-        guard !loadingReplies.contains(id) else { return }
-        loadingReplies.insert(id)
-        defer { loadingReplies.remove(id) }
-        var collected: [iPocketTubeCore.Comment] = []
-        var cursor: String? = token
-        // Replies arrive ten at a time; follow "Показать другие ответы" up to a bound.
-        for _ in 0..<5 {
-            guard let current = cursor, let next = try? await api.fetchCommentsPage(continuation: current) else { break }
-            collected += next.comments
-            cursor = next.nextToken == current ? nil : next.nextToken
-            if cursor == nil { break }
+        guard !isLoading, loadingReplies.insert(id).inserted else { return }
+        let request = generation
+        failedReplies.remove(id)
+        defer { if generation == request { loadingReplies.remove(id) } }
+        do {
+            let next = try await api.fetchCommentsPage(continuation: token)
+            guard !Task.isCancelled, generation == request else { return }
+            var loaded = replies[id] ?? ReplyPage()
+            var known = Set(loaded.comments.map(\.id))
+            loaded.comments += next.comments.filter { known.insert($0.id).inserted }
+            loaded.seenTokens.insert(token)
+            loaded.nextToken = next.nextToken.flatMap { loaded.seenTokens.contains($0) ? nil : $0 }
+            replies[id] = loaded
+        } catch {
+            guard !Task.isCancelled, generation == request else { return }
+            failedReplies.insert(id)
         }
-        replies[id] = collected
     }
 }
 #endif

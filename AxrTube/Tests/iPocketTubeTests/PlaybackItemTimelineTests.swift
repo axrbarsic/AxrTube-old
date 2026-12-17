@@ -49,6 +49,85 @@ struct PlaybackItemTimelineTests {
         #expect(vm.duration > 50)
     }
 
+    @Test func rapidSkipsUsePendingTargetAndScrubsAreNotTimeDebounced() async throws {
+        let fixture = try #require(Bundle.module.url(forResource: "progressive-audio", withExtension: "m4a"))
+        let vm = PlaybackViewModel()
+        let item = AVPlayerItem(url: fixture)
+        vm.player.replaceCurrentItem(with: item)
+        defer { vm.stop(discardItem: true) }
+        try await waitUntil { item.status == .readyToPlay }
+
+        vm.currentTime = 10
+        vm.seekRelative(seconds: 10)
+        vm.seekRelative(seconds: 10)
+        #expect(vm.pendingSeekTarget == 30)
+        try await waitUntil { vm.pendingSeekTarget == nil && abs(vm.currentTime - 30) < 0.1 }
+
+        vm.beginScrubbing()
+        vm.updateScrub(to: 12)
+        vm.commitScrub()
+        vm.beginScrubbing()
+        vm.updateScrub(to: 25)
+        vm.commitScrub()
+        #expect(vm.pendingSeekTarget == 25)
+        try await waitUntil { vm.pendingSeekTarget == nil && abs(vm.currentTime - 25) < 0.1 }
+    }
+
+    @Test func previousWalksHistoryAndSameIDDoesNotReuseOlderGeneration() {
+        let vm = PlaybackViewModel()
+        defer { vm.stop(discardItem: true) }
+        for id in ["A", "B", "C"] {
+            vm.load(video: Video(id: id, title: id, channelTitle: "Fixture"))
+            vm.loadTask?.cancel()
+        }
+        let stale = vm.playbackGeneration
+        vm.playPrevious()
+        vm.loadTask?.cancel()
+        #expect(vm.currentVideoId == "B")
+        vm.playPrevious()
+        vm.loadTask?.cancel()
+        #expect(vm.currentVideoId == "A")
+        #expect(!vm.hasPrevious)
+
+        vm.load(video: Video(id: "C", title: "C", channelTitle: "Fixture"))
+        vm.loadTask?.cancel()
+        #expect(!vm.ownsPlayback(stale, videoID: "C"))
+        #expect(vm.ownsPlayback(vm.playbackGeneration, videoID: "C"))
+    }
+
+    @Test func endedPlaybackDoesNotRestartWhenAppBecomesActive() {
+        let vm = PlaybackViewModel()
+        vm.settings.historyState = .disabled
+        vm.settings.autoplayEnabled = false
+        vm.settings.shuffleEnabled = false
+        vm.settings.loopEnabled = false
+        vm.player.replaceCurrentItem(with: AVPlayerItem(asset: AVMutableComposition()))
+        vm.audioInterruptionState.selectedItem()
+        vm.isPlaying = true
+        vm.handlePlaybackEnd()
+        vm.handleForeground()
+        #expect(vm.videoEnded)
+        #expect(!vm.isPlaying)
+        #expect(vm.player.rate == 0)
+        #expect(!vm.audioInterruptionState.allowsAutomaticPlayback)
+        vm.stop(discardItem: true)
+    }
+
+    @Test func finiteReadinessDeadlineAndOutputDisconnectDoNotAllowDelayedStart() async {
+        let untouched = AVPlayerItem(asset: AVMutableComposition())
+        #expect(await PlaybackViewModel.waitForPlaybackItemStatus(untouched, timeout: .milliseconds(25)) == nil)
+
+        var state = AudioInterruptionStateMachine()
+        state.selectedItem()
+        _ = state.routeBecameUnavailable(wasPlaying: true)
+        #expect(state.userWantsPlayback)
+        #expect(!state.allowsAutomaticPlayback)
+        _ = state.routeBecameAvailable()
+        #expect(!state.allowsAutomaticPlayback)
+        _ = state.userRequestedPlay()
+        #expect(state.allowsAutomaticPlayback)
+    }
+
     private func waitUntil(_ predicate: () -> Bool) async throws {
         let deadline = ContinuousClock.now.advanced(by: .seconds(5))
         while !predicate() && ContinuousClock.now < deadline {

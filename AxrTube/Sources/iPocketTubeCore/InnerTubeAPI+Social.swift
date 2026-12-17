@@ -56,6 +56,73 @@ extension InnerTubeAPI {
         tubeLog.notice("removeFromWatchLater videoId=\(videoId, privacy: .public)")
     }
 
+    public func addToWatchLater(videoId: String, expectedAuthGeneration: UInt64) async throws {
+        try await editWatchLater(
+            action: ["addedVideoId": videoId, "action": "ACTION_ADD_VIDEO"],
+            expectedAuthGeneration: expectedAuthGeneration
+        )
+    }
+
+    public func removeFromWatchLater(videoId: String, expectedAuthGeneration: UInt64) async throws {
+        try await editWatchLater(
+            action: ["removedVideoId": videoId, "action": "ACTION_REMOVE_VIDEO"],
+            expectedAuthGeneration: expectedAuthGeneration
+        )
+    }
+
+    public func fetchWatchLaterPage(
+        continuationToken: String? = nil,
+        expectedAuthGeneration: UInt64
+    ) async throws -> VideoGroup {
+        let token = try watchLaterBearer(expectedAuthGeneration: expectedAuthGeneration)
+        var body = makeBody(client: tvClientContext, continuationToken: continuationToken)
+        if continuationToken == nil { body["browseId"] = "VLWL" }
+        let response = try await postTV(endpoint: "browse", body: body, explicitBearerToken: token)
+        _ = try watchLaterBearer(expectedAuthGeneration: expectedAuthGeneration)
+        guard response["error"] == nil else {
+            throw APIError.unavailable("Watch Later could not be loaded.")
+        }
+        return try parseVideoGroup(from: response, title: nil)
+    }
+
+    /// Reconcile an ambiguous previous add before issuing another mutation.
+    public func watchLaterContains(videoId: String, expectedAuthGeneration: UInt64) async throws -> Bool {
+        var continuation: String?
+        var seenContinuations: Set<String> = []
+        repeat {
+            let page = try await fetchWatchLaterPage(
+                continuationToken: continuation, expectedAuthGeneration: expectedAuthGeneration
+            )
+            if page.videos.contains(where: { $0.id == videoId }) { return true }
+            continuation = page.nextPageToken
+            if let continuation,
+               !seenContinuations.insert(continuation).inserted || seenContinuations.count > 250 {
+                throw APIError.unavailable("Watch Later reconciliation could not finish.")
+            }
+        } while continuation != nil
+        return false
+    }
+
+    private func editWatchLater(action: [String: String], expectedAuthGeneration: UInt64) async throws {
+        let token = try watchLaterBearer(expectedAuthGeneration: expectedAuthGeneration)
+        var body = makeBody(client: tvClientContext)
+        body["playlistId"] = "WL"
+        body["actions"] = [action]
+        let response = try await postTV(endpoint: "browse/edit_playlist", body: body, explicitBearerToken: token)
+        _ = try watchLaterBearer(expectedAuthGeneration: expectedAuthGeneration)
+        guard Self.watchLaterMutationSucceeded(response) else {
+            throw APIError.unavailable("YouTube did not confirm the Watch Later change.")
+        }
+    }
+
+    static func watchLaterMutationSucceeded(_ response: [String: Any]) -> Bool {
+        guard response["error"] == nil else { return false }
+        if let status = response["status"] as? String {
+            return ["STATUS_SUCCEEDED", "STATUS_SUCCESS", "SUCCEEDED", "OK"].contains(status)
+        }
+        return (response["playlistEditResults"] as? [[String: Any]])?.isEmpty == false
+    }
+
     /// Sends a feed feedback signal to YouTube.
     /// Used for "Not interested", "Don't like this video", and "Don't recommend channel" —
     /// all three actions share this endpoint and differ only in their `feedbackToken`.

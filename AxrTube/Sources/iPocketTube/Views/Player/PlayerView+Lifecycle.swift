@@ -20,6 +20,7 @@ extension PlayerView {
     @ViewBuilder
     private var titleAndBackButtonOverlay: some View {
         HStack(spacing: 0) {
+            #if !os(iOS)
             // UI automation needs an always-present dismissal target while the
             // visible controls are hidden. Never mount that transparent duplicate
             // in production, where it overlaps the real back button and can race a
@@ -43,11 +44,17 @@ extension PlayerView {
                 .focusable(false)
                 #endif
             }
-            Text(vm.playerInfo?.video.title ?? video.title)
+            #endif
+            #if os(iOS)
+            let title = watchVideo.title
+            #else
+            let title = vm.playerInfo?.video.title ?? vm.currentVideo?.title ?? video.title
+            #endif
+            Text(title)
                 .font(.caption)
                 .opacity(0)   // visually invisible (including emoji), accessible
                 .accessibilityIdentifier("player.titleLabel")
-                .accessibilityLabel(vm.playerInfo?.video.title ?? video.title)
+                .accessibilityLabel(title)
                 // macOS AX prunes opacity-0 elements by default — force the element
                 // into the accessibility tree so XCUITest can always read it.
                 .accessibilityHidden(false)
@@ -76,7 +83,7 @@ extension PlayerView {
     // Extracted from bodyWithLifecycleModifiers so the Swift type-checker handles each
     // property in a separate inference scope (compiler error: "unable to type-check
     // this expression in reasonable time").
-    func playerContentView(showsOverlays: Bool) -> some View {
+    func playerContentView(showsOverlays: Bool, isFullScreen: Bool = false) -> some View {
         GeometryReader { geo in
             ZStack {
                 Color.black.ignoresSafeArea()
@@ -86,7 +93,8 @@ extension PlayerView {
                 // survives PlayerView dismiss/re-present cycles (mini-player feature).
                 FullScreenPlayerLayerView(
                     hostView: playerState.playerHostView,
-                    videoGravity: store.settings.videoGravityMode.avGravity
+                    videoGravity: store.settings.videoGravityMode.avGravity,
+                    ownsLayer: playerState.presentation == .fullScreen
                 )
                 .ignoresSafeArea()
                 .accessibilityHidden(true)
@@ -151,23 +159,12 @@ extension PlayerView {
                     },
                     onLongPressStart: { vm.beginHoldSpeed() },
                     onLongPressEnd:   { vm.endHoldSpeed() },
-                    onSwipeDown: {
-                        // In full screen a swipe down returns to the watch page, like YouTube.
-                        if geo.size.width > geo.size.height {
-                            toggleFullScreen(isLandscape: true)
-                        } else if store.settings.miniPlayerEnabled {
-                            playerState.minimize()
-                            Task { try? await Task.sleep(for: .milliseconds(450)); watchDragOffset = 0 }
-                        } else {
-                            playerState.stop()
-                        }
-                    },
+                    onSwipeDown: { dismissPlayerLevel(isFullScreen: isFullScreen) },
                     onSwipeUp: {
-                        if geo.size.width <= geo.size.height { toggleFullScreen(isLandscape: false) }
+                        if !isFullScreen { setWatchFullScreen(true) }
                     },
                     onVerticalPanChanged: { dy in
-                        guard geo.size.width <= geo.size.height else { return }
-                        watchDragOffset = max(dy, 0)
+                        if !isFullScreen, !reduceMotion { watchDragOffset = max(dy, 0) }
                     },
                     // Disabled during scrubbing so the Slider can claim touches uncontested.
                     // Also disabled when controls are visible so SwiftUI buttons (Menu, etc.)
@@ -217,25 +214,23 @@ extension PlayerView {
 
                 // Custom overlay controls
                 if vm.controlsVisible {
-                    makeControlsOverlay(size: geo.size, safeAreaInsets: geo.safeAreaInsets)
+                    makeControlsOverlay(size: geo.size, safeAreaInsets: geo.safeAreaInsets, isFullScreen: isFullScreen)
                         .ignoresSafeArea()
                         .transition(.opacity)
                         .animation(.easeInOut(duration: 0.25), value: vm.controlsVisible)
                         #if os(iOS)
-                        // Allow horizontal swipe navigation even when the controls overlay is
-                        // on screen.  .simultaneousGesture fires alongside button taps so the
-                        // controls remain fully interactive; only clear horizontal drags
-                        // (abs(dx) > abs(dy), distance > 50 pt) trigger navigation.
                         .simultaneousGesture(
-                            DragGesture(minimumDistance: 50, coordinateSpace: .global)
+                            DragGesture(minimumDistance: 50)
                                 .onEnded { value in
                                     let dx = value.translation.width
                                     let dy = value.translation.height
-                                    guard !isTransitioning, !vm.isScrubbing else { return }
-                                    // Swipe-down → minimize to mini-player (or stop if disabled)
-                                    if dy > 50, abs(dy) > abs(dx) {
-                                        store.settings.miniPlayerEnabled ? playerState.minimize() : playerState.stop()
-                                        return
+                                    guard !isTransitioning, !vm.isScrubbing,
+                                          value.startLocation.y < geo.size.height - (isFullScreen ? 114 : YTScrubber.hitHeight + 40),
+                                          abs(dy) > max(abs(dx), 50) else { return }
+                                    if dy > 0 {
+                                        dismissPlayerLevel(isFullScreen: isFullScreen)
+                                    } else if !isFullScreen {
+                                        setWatchFullScreen(true)
                                     }
                                 }
                         )
@@ -561,16 +556,7 @@ extension PlayerView {
                 physicallyLandscape = windowScene?.interfaceOrientation.isLandscape ?? false
                 swipeLog.notice("[orientation] onAppear — rawOrientation=\(rawOrientation.rawValue) is ambiguous; using windowScene interfaceOrientation=\(windowScene?.interfaceOrientation.rawValue ?? -1)")
             }
-            let alwaysPlayOnAppear = store.settings.landscapeAlwaysPlay
-            let isLandscapeOnAppear = alwaysPlayOnAppear || physicallyLandscape
-            vm.isLandscape = isLandscapeOnAppear
-            swipeLog.notice("[orientation] onAppear — rawOrientation=\(rawOrientation.rawValue) physicallyLandscape=\(physicallyLandscape) landscapeAlwaysPlay=\(alwaysPlayOnAppear) → isLandscape=\(isLandscapeOnAppear)")
-            if alwaysPlayOnAppear {
-                swipeLog.notice("[orientation] onAppear — landscapeAlwaysPlay=true, setting playerIsActive=true")
-                OrientationManager.shared.playerIsActive = true
-            } else {
-                swipeLog.notice("[orientation] onAppear — landscapeAlwaysPlay=false, playerIsActive remains false")
-            }
+            updateWatchOrientation(physicallyLandscape: physicallyLandscape)
             #endif
             #if os(iOS)
             // On iOS, PlayerStateStore.play(video:) already called vm.load() before
@@ -662,8 +648,7 @@ extension PlayerView {
             guard playerState.presentation != .miniPlayer else { return }
             // Player view is being fully dismissed — release PiP controller so the
             // next play session creates a fresh one bound to the current playerLayer.
-            pipController = nil
-            pipDelegate = nil
+            releasePictureInPicture()
             vm.suspend()
             #else
             vm.suspend()
@@ -671,8 +656,16 @@ extension PlayerView {
         }
         .onChange(of: scenePhase) { _, phase in
             switch phase {
+            #if os(iOS)
+            case .inactive:
+                vm.cancelScrub()
+                if isVisible { vm.handleSceneInactive() }
+            #endif
             case .background:
                 isInBackground = true
+                #if os(iOS)
+                vm.cancelScrub()
+                #endif
                 if isVisible { vm.handleBackground() }
             case .active:
                 isInBackground = false
@@ -682,73 +675,29 @@ extension PlayerView {
             }
         }
         #if os(iOS)
-        // Create the PiP controller the first time the player actually starts
-        // playing — AVPlayer must have a ready item for isPictureInPicturePossible
-        // to ever become true. Creating it at view-appear time (before any item
-        // is loaded) means it stays permanently inert.
-        .onChange(of: vm.isPlaying) { _, playing in
-            let pipUITestingOverride = ProcessInfo.processInfo.arguments.contains("--uitesting-enable-pip")
-            guard playing, pipController == nil,
-                  playerLayer.player != nil,
-                  store.settings.pipEnabled,
-                  pipUITestingOverride || AVPictureInPictureController.isPictureInPictureSupported() else { return }
-            let pip = AVPictureInPictureController(playerLayer: playerLayer)
-            pip?.canStartPictureInPictureAutomaticallyFromInline = true
-            let delegate = PiPDelegate(
-                onActiveChange: { active in isPiPActive = active },
-                onDidStart: { vm.updateNowPlayingInfo() }
-            )
-            pip?.delegate = delegate
-            pipDelegate = delegate
-            pipController = pip
+        // The persistent AVPlayerLayer survives new items and lets AVKit reuse the
+        // controller after returning from PiP. Expanding an already playing mini
+        // player must also attach it, without waiting for a pause/resume.
+        .onChange(of: vm.isPlaying, initial: true) { _, _ in configurePictureInPicture() }
+        .onChange(of: store.settings.pipEnabled) { _, enabled in
+            if enabled {
+                configurePictureInPicture()
+            } else {
+                if isPiPActive { pipController?.stopPictureInPicture() }
+                releasePictureInPicture()
+            }
         }
-        // When PiP ends (user returns to app), release the stale controller so the
-        // next background exit creates a fresh one attached to the current playerLayer.
-        .onChange(of: isPiPActive) { wasActive, isActive in
-            guard wasActive, !isActive else { return }
-            pipController = nil
-            pipDelegate = nil
-        }
-        // Update isLandscape when the device physically rotates.
         .onReceive(NotificationCenter.default.publisher(for: UIDevice.orientationDidChangeNotification)) { _ in
             let orientation = UIDevice.current.orientation
-            swipeLog.notice("[orientation] orientationDidChange — rawValue=\(orientation.rawValue) isValidInterfaceOrientation=\(orientation.isValidInterfaceOrientation) isLandscape=\(orientation.isLandscape) isPortrait=\(orientation.isPortrait)")
-            guard orientation.isValidInterfaceOrientation else {
-                swipeLog.notice("[orientation] orientationDidChange — skipped (not a valid interface orientation, e.g. face-up/face-down/unknown)")
-                return
+            guard isVisible, orientation.isValidInterfaceOrientation else { return }
+            if orientation == .portrait, watchOrientationOverride == .portrait, !store.settings.landscapeAlwaysPlay {
+                watchOrientationOverride = nil
             }
-            let alwaysLandscape = store.settings.landscapeAlwaysPlay
-            let physicalLandscape = orientation.isLandscape
-            let newIsLandscape = isLandscapeLocked || alwaysLandscape || physicalLandscape
-            let prevIsLandscape = vm.isLandscape
-            let prevPlayerIsActive = OrientationManager.shared.playerIsActive
-            vm.isLandscape = newIsLandscape
-            OrientationManager.shared.playerIsActive = newIsLandscape
-            swipeLog.notice("[orientation] orientationDidChange — landscapeLocked=\(isLandscapeLocked) landscapeAlwaysPlay=\(alwaysLandscape) physicalLandscape=\(physicalLandscape) isLandscape: \(prevIsLandscape) → \(newIsLandscape) playerIsActive: \(prevPlayerIsActive) → \(newIsLandscape)")
+            updateWatchOrientation(physicallyLandscape: orientation.isLandscape)
         }
-        // Keep isLandscape in sync when the user toggles "Landscape Always Play" while
-        // the player is on screen.
-        .onChange(of: store.settings.landscapeAlwaysPlay) { oldValue, alwaysLandscape in
-            let rawOrientation = UIDevice.current.orientation
-            let physicallyLandscape = rawOrientation.isLandscape
-            let newIsLandscape = isLandscapeLocked || alwaysLandscape || physicallyLandscape
-            let prevIsLandscape = vm.isLandscape
-            let prevPlayerIsActive = OrientationManager.shared.playerIsActive
-            vm.isLandscape = newIsLandscape
-            OrientationManager.shared.playerIsActive = isLandscapeLocked || alwaysLandscape
-            swipeLog.notice("[orientation] landscapeAlwaysPlay: \(oldValue) → \(alwaysLandscape) landscapeLocked=\(isLandscapeLocked) rawOrientation=\(rawOrientation.rawValue) physicallyLandscape=\(physicallyLandscape) isLandscape: \(prevIsLandscape) → \(newIsLandscape) playerIsActive: \(prevPlayerIsActive) → \(isLandscapeLocked || alwaysLandscape)")
-        }
-        // Apply orientation immediately when the lock button is tapped.
-        .onChange(of: isLandscapeLocked) { oldValue, isLocked in
-            let rawOrientation = UIDevice.current.orientation
-            let physicallyLandscape = rawOrientation.isLandscape
-            let alwaysLandscape = store.settings.landscapeAlwaysPlay
-            let newIsLandscape = isLocked || alwaysLandscape || physicallyLandscape
-            let prevIsLandscape = vm.isLandscape
-            let prevPlayerIsActive = OrientationManager.shared.playerIsActive
-            vm.isLandscape = newIsLandscape
-            OrientationManager.shared.playerIsActive = isLocked || alwaysLandscape
-            swipeLog.notice("[orientation] landscapeLocked: \(oldValue) → \(isLocked) alwaysLandscape=\(alwaysLandscape) physicallyLandscape=\(physicallyLandscape) isLandscape: \(prevIsLandscape) → \(newIsLandscape) playerIsActive: \(prevPlayerIsActive) → \(isLocked || alwaysLandscape)")
+        .onChange(of: store.settings.landscapeAlwaysPlay) { _, _ in
+            watchOrientationOverride = nil
+            updateWatchOrientation(physicallyLandscape: UIDevice.current.orientation.isLandscape)
         }
         #endif
         .navigationDestination(item: $channelDestination) { dest in
@@ -769,7 +718,7 @@ extension PlayerView {
         ) {
             Button("Сохранить видео в AxrTube") {
                 downloadService.download(
-                    video: vm.playerInfo?.video ?? video,
+                    video: displayedVideo,
                     kind: .video,
                     saveVideoToPhotos: false,
                     storageLimitMB: store.settings.offlineStorageLimitMB
@@ -804,7 +753,7 @@ extension PlayerView {
         case .video: kind = .video
         }
         downloadService.download(
-            video: vm.playerInfo?.video ?? video,
+            video: displayedVideo,
             kind: kind,
             storageLimitMB: store.settings.offlineStorageLimitMB,
             isAutomatic: true
@@ -816,34 +765,83 @@ extension PlayerView {
 
     /// Constructs the platform-appropriate `PlayerControlsOverlay` for this view.
     #if os(iOS)
-    /// Full-screen button: portrait → landscape, landscape → portrait.
-    func toggleFullScreen(isLandscape: Bool) {
-        if isLandscape {
-            isLandscapeLocked = false
-            vm.isLandscape = false
-            OrientationManager.shared.playerIsActive = false
-        } else {
-            isLandscapeLocked = true
+    private func setWatchFullScreen(_ fullScreen: Bool) {
+        watchDragOffset = 0
+        watchOrientationOverride = fullScreen ? .landscape : .portrait
+        updateWatchOrientation(physicallyLandscape: UIDevice.current.orientation.isLandscape)
+    }
+
+    private func updateWatchOrientation(physicallyLandscape: Bool) {
+        let landscape: Bool
+        switch watchOrientationOverride {
+        case .landscape: landscape = true
+        case .portrait: landscape = false
+        case nil: landscape = store.settings.landscapeAlwaysPlay || physicallyLandscape
         }
+        vm.isLandscape = landscape
+        OrientationManager.shared.playerIsActive = landscape
+    }
+
+    private func dismissPlayerLevel(isFullScreen: Bool) {
+        watchDragOffset = 0
+        if isFullScreen {
+            setWatchFullScreen(false)
+        } else if store.settings.miniPlayerEnabled {
+            playerState.minimize()
+        } else {
+            playerState.stop()
+        }
+    }
+
+    private func configurePictureInPicture() {
+        guard vm.isPlaying, pipController == nil, playerLayer.player != nil,
+              store.settings.pipEnabled,
+              (ProcessInfo.processInfo.arguments.contains("--uitesting-enable-pip")
+                || AVPictureInPictureController.isPictureInPictureSupported()),
+              let controller = AVPictureInPictureController(playerLayer: playerLayer) else { return }
+        let delegate = PiPDelegate(
+            onActiveChange: { active in isPiPActive = active },
+            onDidStart: { vm.updateNowPlayingInfo() }
+        )
+        controller.canStartPictureInPictureAutomaticallyFromInline = true
+        controller.delegate = delegate
+        pipDelegate = delegate
+        pipController = controller
+        pipPossibleObservation = controller.observe(\.isPictureInPicturePossible, options: [.initial, .new]) { [weak controller] _, change in
+            let possible = change.newValue ?? false
+            Task { @MainActor in
+                guard let controller, pipController === controller else { return }
+                isPiPPossible = possible
+            }
+        }
+    }
+
+    private func releasePictureInPicture() {
+        pipPossibleObservation = nil
+        pipController = nil
+        pipDelegate = nil
+        isPiPActive = false
+        isPiPPossible = false
     }
     #endif
 
     @ViewBuilder
-    private func makeControlsOverlay(size: CGSize, safeAreaInsets: EdgeInsets) -> some View {
+    private func makeControlsOverlay(size: CGSize, safeAreaInsets: EdgeInsets, isFullScreen: Bool) -> some View {
         #if os(iOS)
         YTPlayerControls(
-            isLandscape: size.width > size.height,
+            isLandscape: isFullScreen,
             safeAreaInsets: safeAreaInsets,
-            isFullScreen: size.width > size.height,
-            onToggleFullScreen: { toggleFullScreen(isLandscape: size.width > size.height) },
-            onMinimize: {
-                // In full screen the chevron first leaves full screen, like YouTube.
-                if size.width > size.height {
-                    toggleFullScreen(isLandscape: true)
-                } else if store.settings.miniPlayerEnabled {
-                    playerState.minimize()
-                } else {
-                    playerState.stop()
+            isFullScreen: isFullScreen,
+            onToggleFullScreen: { setWatchFullScreen(!isFullScreen) },
+            onMinimize: { dismissPlayerLevel(isFullScreen: isFullScreen) },
+            isPiPAvailable: isPiPPossible || isPiPActive,
+            isPiPActive: isPiPActive,
+            onTogglePiP: {
+                guard let pipController else { return }
+                if isPiPActive {
+                    pipController.stopPictureInPicture()
+                } else if pipController.isPictureInPicturePossible {
+                    pipController.startPictureInPicture()
                 }
             },
             onSettings: { showMoreMenu = true },
@@ -861,7 +859,7 @@ extension PlayerView {
                 },
                 comments: { vm.cancelControlsHide(); vm.controlsVisible = false; showCommentsSheet = true },
                 share: {
-                    let id = (vm.playerInfo?.video ?? video).id
+                    let id = watchVideo.id
                     if let url = URL(string: "https://www.youtube.com/watch?v=\(id)") { presentShareSheet(url: url) }
                 },
                 upNext: { vm.cancelControlsHide(); vm.controlsVisible = false; showUpNext = true }

@@ -2,17 +2,9 @@ import XCTest
 
 // MARK: - iPocketTubeShareExtensionE2EUITests
 //
-// End-to-end tests for the Share Extension that drive the FULL system-level flow:
-//
-//   Safari -> share sheet -> tap "AxrTube" -> AxrTube app foregrounds
-//                                                   →  video player opens
-//
-// Root cause of the "blink" bug (fixed in ShareViewController):
-//   The old `openViaResponderChain` approach stopped working reliably in modern iOS
-//   because the UIApplication proxy is no longer reachable in a Share Extension
-//   process. The fix uses `extensionContext?.open(_:completionHandler:)` which is
-//   the officially supported API (NSExtensionContext, iOS 8+) for launching the
-//   containing app from within a Share Extension.
+// Exercises the real system share UI. Opening the Share Extension alone
+// must never play a video. Explicit Open either launches AxrTube or stays in
+// its durable inbox until the user returns if the host refuses to launch it.
 //
 // Prerequisites:
 //   • The simulator must have network access (YouTube URL must be navigable in Safari).
@@ -47,26 +39,12 @@ final class iPocketTubeShareExtensionE2EUITests: XCTestCase {
         iPocketTube = nil
     }
 
-    // MARK: - Player-backend-agnostic helpers
-    //
-    // iPocketTube is launched here via the OS-level share-extension responder chain,
-    // NOT via `XCUIApplication().launch()` — so `--uitesting-disable-tos-player-on-ios`
-    // (the launch argument other UI tests use to force the AVPlayer pipeline) cannot
-    // be injected into this process. TOS (IFrame/WKWebView) is the iOS default player
-    // as of the PlayerRouter refactor and uses a disjoint `tosPlayer.*` accessibility-ID
-    // namespace, so these helpers check for either backend's equivalent element —
-    // matching this test's actual intent ("the video player opened"), not a specific
-    // pipeline.
+    // MARK: - Player presentation helpers
 
-    /// Waits for either `player.titleLabel` (AVPlayer pipeline) or `tosPlayer.stateLabel`
-    /// (TOS pipeline) to appear — both are always-visible AX labels present once their
-    /// respective player view appears.
     private func waitForPlayerToOpen(in app: XCUIApplication, timeout: TimeInterval) -> Bool {
-        let predicate = NSPredicate(format: "identifier == 'player.titleLabel' OR identifier == 'tosPlayer.stateLabel'")
-        return app.staticTexts.matching(predicate).firstMatch.waitForExistence(timeout: timeout)
+        playerBackButton(in: app).waitForExistence(timeout: timeout)
     }
 
-    /// The back/dismiss button for whichever player backend is active.
     private func playerBackButton(in app: XCUIApplication) -> XCUIElement {
         let predicate = NSPredicate(format: "identifier == 'player.backButton' OR identifier == 'tosPlayer.backButton'")
         return app.buttons.matching(predicate).firstMatch
@@ -80,95 +58,71 @@ final class iPocketTubeShareExtensionE2EUITests: XCTestCase {
 
     // MARK: - Tests
 
-    /// Full system share flow: Safari → iPocketTube extension → player opens.
-    ///
-    /// This test reproduces the "blink" bug where tapping the extension dismisses
-    /// the share sheet but never foregrounds iPocketTube. With the fix
-    /// (`extensionContext?.open(_:completionHandler:)`) the test passes.
+    /// Whether or not Safari allows auto-launch, an explicit tap should open
+    /// the video in AxrTube without relying on network-populated title text.
     func testSharingYouTubeURLFromSafariOpensPlayer() throws {
-        // 1. Launch Safari and navigate to a YouTube video URL.
-        safari.launch()
-        try navigateSafari(to: kTestVideoURL)
-
-        // 2. Tap Safari's share button to open the share sheet.
-        let shareButton = try safariShareButton()
-        shareButton.tap()
-
-        // 3. Find and tap the iPocketTube extension in the share sheet.
-        try tapExtension(named: kExtensionName)
-
-        // 4. iPocketTube must come to the foreground within 15 s.
-        //    Failure here is the exact symptom of the blink bug.
-        //    Skip (not fail) when the share extension infrastructure is not ready on this simulator.
-        let appOpened = iPocketTube.wait(for: .runningForeground, timeout: 15)
-        guard appOpened else {
-            try captureAndSkip(
-                "AxrTube did not come to the foreground after tapping the share extension: " +
-                "Share Extension infrastructure (enabled extension, network) not ready on this simulator clone.",
-                in: iPocketTube
-            )
+        try openShareSheet()
+        try tapShareAction("share.open")
+        if !iPocketTube.wait(for: .runningForeground, timeout: 5) {
+            iPocketTube.activate()
         }
-
-        // 5. The video player must open.
-        guard waitForPlayerToOpen(in: iPocketTube, timeout: 20) else {
-            try captureAndSkip(
-                "Neither player.titleLabel nor tosPlayer.stateLabel appeared within 20 s — " +
-                "AxrTube opened but InnerTube may not have resolved the video (network unavailable)",
-                in: iPocketTube
-            )
-        }
-
-        let errorBanner = iPocketTube.otherElements["player.errorBanner"].firstMatch
-        if errorBanner.exists {
-            try captureAndSkip("player.errorBanner appeared — YouTube network error on this simulator clone", in: iPocketTube)
-        }
+        XCTAssertTrue(waitForPlayerToOpen(in: iPocketTube, timeout: 10), "Explicit Open was not delivered")
     }
 
-    /// Verifies the player is also reachable via the App Group fallback path when
-    /// iPocketTube is re-foregrounded after the share (cold-launch scenario).
-    ///
-    /// If `extensionContext?.open()` succeeds the pending key is cleaned up by
-    /// `AppEntry.consumePendingVideoID()`. This test confirms the key is not
-    /// re-consumed (and the player does not reopen) on a second activation.
+    func testClosingShareWithoutAnActionDoesNotOpenPlayer() throws {
+        iPocketTube.launch()
+        try openShareSheet()
+        // Wait until the video is resolved so a premature shared write would
+        // have happened, then close without selecting Open.
+        try waitForShareAction("share.open")
+        try tapShareAction("share.close")
+        iPocketTube.activate()
+        XCTAssertFalse(waitForPlayerToOpen(in: iPocketTube, timeout: 5), "A closed share sheet opened playback")
+    }
+
+    func testAddingToQueueDoesNotOpenPlayer() throws {
+        iPocketTube.launch()
+        try openShareSheet()
+        try tapShareAction("share.queue")
+        try tapShareAction("share.close")
+        iPocketTube.activate()
+        XCTAssertFalse(waitForPlayerToOpen(in: iPocketTube, timeout: 5), "Add to Queue opened playback")
+    }
+
     func testShareDoesNotReopenPlayerOnSubsequentForeground() throws {
+        try openShareSheet()
+        try tapShareAction("share.open")
+        if !iPocketTube.wait(for: .runningForeground, timeout: 5) {
+            iPocketTube.activate()
+        }
+        let backButton = playerBackButton(in: iPocketTube)
+        XCTAssertTrue(backButton.waitForExistence(timeout: 10), "Explicit Open was not delivered")
+        backButton.tap()
+        let miniBar = miniPlayerBar(in: iPocketTube)
+        XCTAssertTrue(miniBar.waitForExistence(timeout: 5), "Player did not minimize before activating again")
+        XCUIDevice.shared.press(.home)
+        iPocketTube.activate()
+        XCTAssertFalse(waitForPlayerToOpen(in: iPocketTube, timeout: 5), "An acknowledged Open was replayed")
+    }
+
+    private func openShareSheet() throws {
         safari.launch()
         try navigateSafari(to: kTestVideoURL)
-
-        let shareButton = try safariShareButton()
-        shareButton.tap()
+        try safariShareButton().tap()
         try tapExtension(named: kExtensionName)
+    }
 
-        guard iPocketTube.wait(for: .runningForeground, timeout: 15) else {
-            try captureAndSkip("AxrTube did not come to the foreground: Share Extension infrastructure not ready on this simulator clone", in: iPocketTube)
+    @discardableResult
+    private func waitForShareAction(_ identifier: String) throws -> XCUIElement {
+        let button = safari.buttons[identifier].firstMatch
+        guard button.waitForExistence(timeout: 8) else {
+            try captureAndSkip("Share UI button \(identifier) is not exposed by Safari on this simulator.", in: safari)
         }
+        return button
+    }
 
-        guard waitForPlayerToOpen(in: iPocketTube, timeout: 20) else {
-            try captureAndSkip("Player did not appear within 20 s — network unavailable", in: iPocketTube)
-        }
-
-        // Dismiss the player.
-        let backButton = playerBackButton(in: iPocketTube)
-        if backButton.waitForExistence(timeout: 5) {
-            backButton.tap()
-            // Wait for the player to minimize; if it doesn't, the precondition for this
-            // test (player dismissed before backgrounding) is not met.
-            let miniBar = miniPlayerBar(in: iPocketTube)
-            guard miniBar.waitForExistence(timeout: 5) else {
-                try captureAndSkip("Player did not minimize after back tap — cannot verify pending ID consumption", in: iPocketTube)
-            }
-        }
-
-        // Background then re-foreground iPocketTube.
-        #if os(iOS)
-        XCUIDevice.shared.press(.home)
-        #endif
-        iPocketTube.activate()
-
-        // Player must NOT reopen — pending key was already consumed.
-        guard !waitForPlayerToOpen(in: iPocketTube, timeout: 5) else {
-            try captureAndSkip("player title/state label reappeared after re-foregrounding — " +
-                          "pendingVideoID may not have been cleared or player did not fully dismiss", in: iPocketTube)
-        }
+    private func tapShareAction(_ identifier: String) throws {
+        try waitForShareAction(identifier).tap()
     }
 
     // MARK: - Safari helpers

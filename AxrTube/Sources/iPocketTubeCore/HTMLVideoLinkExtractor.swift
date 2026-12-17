@@ -35,7 +35,7 @@ public enum HTMLVideoLinkExtractor {
         // <meta property="og:url" content="https://…">  (attribute order may vary)
         let pattern = #"<meta[^>]+property\s*=\s*["']og:url["'][^>]+content\s*=\s*["']([^"']+)["']"#
             + #"|<meta[^>]+content\s*=\s*["']([^"']+)["'][^>]+property\s*=\s*["']og:url["']"#
-        return firstCapture(in: html, pattern: pattern).flatMap(URL.init(string:))
+        return firstVideoURL(in: html, pattern: pattern)
     }
 
     // MARK: - Strategy 2: canonical link
@@ -43,14 +43,14 @@ public enum HTMLVideoLinkExtractor {
     private static func extractFromCanonical(_ html: String) -> URL? {
         let pattern = #"<link[^>]+rel\s*=\s*["']canonical["'][^>]+href\s*=\s*["']([^"']+)["']"#
             + #"|<link[^>]+href\s*=\s*["']([^"']+)["'][^>]+rel\s*=\s*["']canonical["']"#
-        return firstCapture(in: html, pattern: pattern).flatMap(URL.init(string:))
+        return firstVideoURL(in: html, pattern: pattern)
     }
 
     // MARK: - Strategy 3: first YouTube anchor href
 
     private static func extractFromAnchorHref(_ html: String) -> URL? {
         let pattern = #"<a[^>]+href\s*=\s*["'](https?://(?:www\.|m\.)?(?:youtube\.com|youtu\.be)[^"']+)["']"#
-        return firstCapture(in: html, pattern: pattern).flatMap(URL.init(string:))
+        return firstVideoURL(in: html, pattern: pattern)
     }
 
     // MARK: - Strategy 4: JSON-LD "url" field
@@ -58,45 +58,57 @@ public enum HTMLVideoLinkExtractor {
     private static func extractFromJSONLD(_ html: String) -> URL? {
         // Extract the content of <script type="application/ld+json"> blocks first
         let scriptPattern = #"<script[^>]+type\s*=\s*["']application/ld\+json["'][^>]*>([\s\S]*?)</script>"#
-        guard let scriptContent = firstCapture(in: html, pattern: scriptPattern) else { return nil }
-        // Find "url":"https://…" inside the JSON blob
         let urlPattern = #""url"\s*:\s*"(https?://[^"]+)""#
-        return firstCapture(in: scriptContent, pattern: urlPattern).flatMap(URL.init(string:))
+        return firstMatch(in: html, pattern: scriptPattern) { scriptContent in
+            firstVideoURL(in: scriptContent, pattern: urlPattern)
+        }
     }
 
     // MARK: - Strategy 5: YouTube embed iframe
 
     private static func extractFromEmbedIframe(_ html: String) -> URL? {
         // <iframe src="https://www.youtube.com/embed/VIDEO_ID…">
-        let pattern = #"<iframe[^>]+src\s*=\s*["'](https?://(?:www\.)?youtube\.com/embed/[^"'?&]+[^"']*)["']"#
-        guard let src = firstCapture(in: html, pattern: pattern) else { return nil }
-        // Strip any query string from the embed URL before converting so that
-        // "https://www.youtube.com/embed/ID?autoplay=1" doesn't pollute the v= value.
-        // https://www.youtube.com/embed/VIDEO_ID → https://www.youtube.com/watch?v=VIDEO_ID
-        let cleanSrc = src.components(separatedBy: "?").first ?? src
-        let watchString = cleanSrc.replacingOccurrences(of: "/embed/", with: "/watch?v=")
-        return URL(string: watchString)
+        let pattern = #"<iframe[^>]+src\s*=\s*["']https?://(?:www\.)?(?:youtube\.com|youtube-nocookie\.com)/embed/([^"'?&/#]+)[^"']*["']"#
+        return firstMatch(in: html, pattern: pattern) { id in
+            guard ShareIntentInbox.isValidVideoID(id) else { return nil }
+            return URL(string: "https://www.youtube.com/watch?v=\(id)")
+        }
     }
 
-    // MARK: - Regex helper
+    // MARK: - Regex helpers
 
-    /// Returns the content of the first non-nil capture group from `pattern` in `input`.
-    private static func firstCapture(in input: String, pattern: String) -> String? {
-        guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else {
-            return nil
+    private static func firstVideoURL(in html: String, pattern: String) -> URL? {
+        firstMatch(in: html, pattern: pattern) { candidate in
+            guard let url = URL(string: candidate.replacingOccurrences(of: "&amp;", with: "&")),
+                  url.user == nil, url.password == nil, url.port == nil,
+                  let id = YouTubeLinkHandler.videoID(from: url),
+                  ShareIntentInbox.isValidVideoID(id)
+            else { return nil }
+            return url
         }
+    }
+
+    /// First acceptable capture, not merely the first match. A regular story's
+    /// own og:url/canonical tags must not hide its embedded YouTube video.
+    private static func firstMatch(
+        in input: String,
+        pattern: String,
+        transform: (String) -> URL?
+    ) -> URL? {
+        guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else { return nil }
         let range = NSRange(input.startIndex..., in: input)
-        guard let match = regex.firstMatch(in: input, options: [], range: range) else {
-            return nil
-        }
-        // Return the first non-nil capture group (group 0 is the full match)
-        for i in 1 ..< match.numberOfRanges {
-            let r = match.range(at: i)
-            if r.location != NSNotFound, let swiftRange = Range(r, in: input) {
-                let captured = String(input[swiftRange])
-                if !captured.isEmpty { return captured }
+        var found: URL?
+        regex.enumerateMatches(in: input, range: range) { match, _, stop in
+            guard let match else { return }
+            for index in 1..<match.numberOfRanges {
+                guard let capture = Range(match.range(at: index), in: input),
+                      let url = transform(String(input[capture]))
+                else { continue }
+                found = url
+                stop.pointee = true
+                return
             }
         }
-        return nil
+        return found
     }
 }

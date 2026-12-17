@@ -34,6 +34,7 @@ public final class SearchViewModel {
     private static let languageEnrichmentConcurrency = 4
 
     public var hasActiveSearch: Bool { activeQuery != nil }
+    public var canLoadMore: Bool { nextPageToken != nil }
 
     /// History entries that match the current query (case-insensitive). Returns
     /// the full history when the query is empty.
@@ -52,6 +53,8 @@ public final class SearchViewModel {
     /// Cancels all owned tasks and feed-hide observers. Call when the owning
     /// view is torn down to avoid orphaned observers bleeding into later use.
     public func cancel() {
+        searchGeneration &+= 1
+        isLoading = false
         searchTask?.cancel()
         publicationTask?.cancel()
         suggestTask?.cancel()
@@ -116,9 +119,8 @@ public final class SearchViewModel {
         searchTask?.cancel()
         publicationTask?.cancel()
         activeQuery = trimmed
-        results = []
-        nextPageToken = nil
         error = nil
+        isLoading = true
         let task = Task { await performSearch(query: trimmed, filter: filter, generation: generation) }
         searchTask = task
         await task.value
@@ -132,6 +134,7 @@ public final class SearchViewModel {
         results = []
         nextPageToken = nil
         error = nil
+        isLoading = true
         searchTask?.cancel()
         publicationTask?.cancel()
         searchTask = Task { await performSearch(query: trimmed, filter: filter, generation: generation) }
@@ -186,6 +189,8 @@ public final class SearchViewModel {
     public func loadMore() {
         guard let activeQuery, let token = nextPageToken, !isLoading else { return }
         let generation = searchGeneration
+        isLoading = true
+        error = nil
         searchTask = Task {
             await performSearch(
                 query: activeQuery,
@@ -202,19 +207,19 @@ public final class SearchViewModel {
         filter: SearchFilter = .default,
         generation: UInt
     ) async {
-        guard generation == searchGeneration else { return }
-        isLoading = true
+        guard isCurrentSearch(generation, query: query) else { return }
         defer {
             if generation == searchGeneration { isLoading = false }
         }
-        do {
-            let preference: SearchLanguagePreference = russianOnlySearchEnabled ? .russian : .unrestricted
-            var token = continuationToken
-            var accepted: [Video] = []
-            var pagesFetched = 0
+        let preference: SearchLanguagePreference = russianOnlySearchEnabled ? .russian : .unrestricted
+        var token = continuationToken
+        var accepted: [Video] = []
+        var fetchedTokens = Set<String>()
+        var pagesFetched = 0
 
-            repeat {
-                let requestToken = token
+        repeat {
+            let requestToken = token
+            do {
                 let group = try await retryWithBackoff(label: "SearchVM") {
                     try await api.search(
                         query: query,
@@ -223,43 +228,36 @@ public final class SearchViewModel {
                         languagePreference: preference
                     )
                 }
-                guard !Task.isCancelled,
-                      generation == searchGeneration,
-                      activeQuery == query else { return }
-
-                if preference == .russian {
-                    accepted.append(contentsOf: await russianVideos(from: group.videos))
-                } else {
-                    accepted.append(contentsOf: group.videos)
-                }
-                token = group.nextPageToken
+                guard isCurrentSearch(generation, query: query) else { return }
+                let page = preference == .russian ? await russianVideos(from: group.videos) : group.videos
+                guard isCurrentSearch(generation, query: query) else { return }
+                accepted.append(contentsOf: page)
+                if let requestToken { fetchedTokens.insert(requestToken) }
+                token = group.nextPageToken.flatMap { !$0.isEmpty && !fetchedTokens.contains($0) ? $0 : nil }
                 pagesFetched += 1
-            } while preference == .russian
-                && accepted.count < Self.strictSearchTargetCount
-                && token != nil
-                && pagesFetched < Self.strictSearchPageBudget
-
-            guard !Task.isCancelled,
-                  generation == searchGeneration,
-                  activeQuery == query else { return }
-            if continuationToken == nil {
-                results = VideoPublicationSortPolicy.merging(
-                    existing: [],
-                    page: accepted,
-                    for: .search
-                )
-            } else {
-                results = VideoPublicationSortPolicy.merging(
-                    existing: results,
-                    page: accepted,
-                    for: .search
-                )
+            } catch {
+                guard isCurrentSearch(generation, query: query) else { return }
+                self.error = error
+                // Keep completed pages and retain the failed continuation so it can be retried.
+                guard pagesFetched > 0 else { return }
+                break
             }
-            nextPageToken = token
-            schedulePublicationEnrichment(generation: generation)
-        } catch {
-            if !Task.isCancelled, generation == searchGeneration { self.error = error }
-        }
+        } while preference == .russian
+            && Set(accepted.map(\.id)).count < Self.strictSearchTargetCount
+            && token != nil
+            && pagesFetched < Self.strictSearchPageBudget
+
+        results = VideoPublicationSortPolicy.merging(
+            existing: continuationToken == nil ? [] : results,
+            page: accepted,
+            for: .search
+        )
+        nextPageToken = token
+        schedulePublicationEnrichment(generation: generation)
+    }
+
+    private func isCurrentSearch(_ generation: UInt, query: String) -> Bool {
+        !Task.isCancelled && generation == searchGeneration && activeQuery == query
     }
 
     /// Enriches a page in bounded batches. The cache coalesces duplicate video IDs
@@ -275,7 +273,7 @@ public final class SearchViewModel {
                 for video in batch {
                     group.addTask { [api] in
                         let evidence = await VideoLanguageEvidenceCache.shared.evidence(for: video.id) {
-                            (try? await api.fetchVideoLanguageEvidence(videoId: video.id)) ?? .init()
+                            try await api.fetchVideoLanguageEvidence(videoId: video.id)
                         }
                         return (video.id, evidence)
                     }
@@ -356,6 +354,8 @@ public final class ChannelViewModel {
 
     private let api: any InnerTubeAPIProtocol
     private var nextPageToken: String?
+    private var loadTask: Task<Void, Never>?
+    private var generation: UInt = 0
     private var publicationTask: Task<Void, Never>?
     private var hideObserverTasks: [Task<Void, Never>] = []
 
@@ -367,47 +367,62 @@ public final class ChannelViewModel {
     /// Cancels the publication task and feed-hide observers. Call when the
     /// owning view is torn down.
     public func cancel() {
+        generation &+= 1
+        loadTask?.cancel()
         publicationTask?.cancel()
+        isLoading = false
         hideObserverTasks.forEach { $0.cancel() }
     }
 
     public func load(channelId: String) {
-        Task { await loadAsync(channelId: channelId) }
-    }
-
-    private func loadAsync(channelId: String) async {
+        generation &+= 1
+        let expectedGeneration = generation
+        loadTask?.cancel()
+        publicationTask?.cancel()
+        channel = nil
+        videos = []
+        nextPageToken = nil
         error = nil
         isLoading = true
-        defer { isLoading = false }
+        loadTask = Task { await loadAsync(channelId: channelId, generation: expectedGeneration) }
+    }
+
+    private func loadAsync(channelId: String, generation expectedGeneration: UInt) async {
+        defer { if generation == expectedGeneration { isLoading = false } }
         do {
             let (ch, group) = try await api.fetchChannel(channelId: channelId)
+            guard !Task.isCancelled, generation == expectedGeneration else { return }
             channel = ch
             videos = VideoPublicationSortPolicy.sorted(group.videos, for: .channel)
             nextPageToken = group.nextPageToken
             schedulePublicationEnrichment()
         } catch {
+            guard !Task.isCancelled, generation == expectedGeneration else { return }
             self.error = error
         }
     }
 
     public func loadMore() {
         guard let id = channel?.id, let token = nextPageToken, !isLoading else { return }
-        Task {
-            error = nil
-            isLoading = true
-            defer { isLoading = false }
+        let expectedGeneration = generation
+        error = nil
+        isLoading = true
+        loadTask = Task {
+            defer { if generation == expectedGeneration { isLoading = false } }
             do {
                 let group = try await retryWithBackoff(label: "ChannelVM") {
                     try await api.fetchChannelVideos(channelId: id, continuationToken: token)
                 }
+                guard !Task.isCancelled, generation == expectedGeneration else { return }
                 videos = VideoPublicationSortPolicy.merging(
                     existing: videos,
                     page: group.videos,
                     for: .channel
                 )
-                nextPageToken = group.nextPageToken
+                nextPageToken = group.nextPageToken == token ? nil : group.nextPageToken
                 schedulePublicationEnrichment()
             } catch {
+                guard !Task.isCancelled, generation == expectedGeneration else { return }
                 self.error = error
             }
         }

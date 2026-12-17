@@ -11,6 +11,9 @@ struct YTPlayerControls: View {
     let isFullScreen: Bool
     let onToggleFullScreen: () -> Void
     let onMinimize: () -> Void
+    let isPiPAvailable: Bool
+    let isPiPActive: Bool
+    let onTogglePiP: () -> Void
     let onSettings: () -> Void
     let onCaptions: () -> Void
     var landscapeActions: LandscapeActions? = nil
@@ -53,7 +56,7 @@ struct YTPlayerControls: View {
 
     private var topBar: some View {
         HStack(spacing: 2) {
-            iconButton("chevron.down", label: "Свернуть", size: 22, action: onMinimize)
+            iconButton("chevron.down", label: isFullScreen ? "Выйти из полноэкранного режима" : "Свернуть", size: 22, action: onMinimize)
                 .accessibilityIdentifier("player.backButton")
             if isLandscape {
                 Text(vm.playerInfo?.video.title ?? playerState.currentVideo?.title ?? "")
@@ -66,6 +69,12 @@ struct YTPlayerControls: View {
             AirPlayRoutePickerView()
                 .frame(width: 40, height: 40)
                 .accessibilityIdentifier("player.airPlayButton")
+            if isPiPAvailable {
+                iconButton(isPiPActive ? "pip.exit" : "pip.enter",
+                           label: isPiPActive ? "Закрыть картинку в картинке" : "Картинка в картинке",
+                           size: 18, action: onTogglePiP)
+                    .accessibilityIdentifier("player.pipButton")
+            }
             iconButton(vm.selectedCaption == nil ? "captions.bubble" : "captions.bubble.fill", label: "Субтитры", size: 19, action: onCaptions)
                 .disabled(vm.availableCaptions.isEmpty)
                 .opacity(vm.availableCaptions.isEmpty ? 0.4 : 1)
@@ -108,7 +117,6 @@ struct YTPlayerControls: View {
                 .accessibilityIdentifier("player.prevBtn")
             Button {
                 iPocketTubeHaptics.shared.perform(.playbackTransport)
-                if vm.videoEnded { vm.seek(to: 0) }
                 vm.togglePlayPause()
             } label: {
                 Image(systemName: vm.videoEnded ? "arrow.counterclockwise" : (vm.isPlaying ? "pause.fill" : "play.fill"))
@@ -119,7 +127,7 @@ struct YTPlayerControls: View {
             .buttonStyle(.plain)
             .disabled(vm.isLoading)
             .opacity(vm.isLoading ? 0 : 1)
-            .accessibilityLabel(vm.isPlaying ? "Пауза" : "Воспроизвести")
+            .accessibilityLabel(vm.videoEnded ? "Повторить" : (vm.isPlaying ? "Пауза" : "Воспроизвести"))
             .accessibilityIdentifier("player.playPauseButton")
             iconButton("forward.end.fill", label: "Следующее видео", size: 24) { vm.playNext() }
                 .disabled(!vm.hasNext)
@@ -157,7 +165,7 @@ struct YTPlayerControls: View {
             }
             .padding(.leading, 10)
             YTScrubber(vm: vm)
-                .frame(height: 22)
+                .frame(height: YTScrubber.hitHeight)
                 .padding(.horizontal, isLandscape ? 6 : 0)
             if isLandscape, let actions = landscapeActions {
                 landscapeRow(actions)
@@ -210,8 +218,11 @@ struct YTPlayerControls: View {
 
 /// Red YouTube scrubber with SponsorBlock segments and chapter gaps.
 struct YTScrubber: View {
+    static let hitHeight: CGFloat = 26
+
     let vm: PlaybackViewModel
     @Environment(SettingsStore.self) private var settingsStore
+    @GestureState private var isDragging = false
 
     var body: some View {
         GeometryReader { geo in
@@ -243,18 +254,39 @@ struct YTScrubber: View {
             .contentShape(Rectangle())
             .highPriorityGesture(
                 DragGesture(minimumDistance: 0)
+                    .updating($isDragging) { _, active, _ in active = true }
                     .onChanged { value in
+                        guard width > 0, vm.duration > 0 else { return }
                         if !vm.isScrubbing { vm.beginScrubbing() }
                         vm.updateScrub(to: Double(min(max(value.location.x / width, 0), 1)) * vm.duration)
                     }
                     .onEnded { _ in
+                        guard vm.isScrubbing else { return }
                         iPocketTubeHaptics.shared.perform(.seekCommit)
                         vm.commitScrub()
                     }
             )
         }
+        .onChange(of: isDragging) { wasDragging, dragging in
+            guard wasDragging, !dragging else { return }
+            // SwiftUI resets GestureState after both normal completion and a
+            // system cancellation. A completed drag has already committed.
+            Task { @MainActor in
+                if !isDragging { vm.cancelScrub() }
+            }
+        }
+        .onDisappear { vm.cancelScrub() }
+        .accessibilityElement(children: .ignore)
         .accessibilityIdentifier("player.progressBar")
         .accessibilityLabel("Перемотка")
+        .accessibilityValue("\(formatDuration(vm.isScrubbing ? vm.scrubTime : vm.currentTime)) из \(formatDuration(vm.duration))")
+        .accessibilityAdjustableAction { direction in
+            switch direction {
+            case .increment: vm.seekRelative(seconds: Double(settingsStore.settings.seekForwardSeconds))
+            case .decrement: vm.seekRelative(seconds: -Double(settingsStore.settings.seekBackSeconds))
+            @unknown default: break
+            }
+        }
     }
 }
 

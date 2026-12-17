@@ -79,6 +79,11 @@ struct YTSubscriptionsView: View {
                 channelsVM.loadContent(for: BrowseSection(type: .channels), source: "yt-subs.channels")
             }
         }
+        .onChange(of: store.settings.showShorts) { _, show in
+            guard !show else { return }
+            if filter == .shorts { filter = .all }
+            shorts = nil
+        }
         .accessibilityIdentifier("subscriptions.feed")
     }
 
@@ -124,7 +129,7 @@ struct YTSubscriptionsView: View {
     private var chips: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
-                ForEach(Filter.allCases) { item in
+                ForEach(Filter.allCases.filter { store.settings.showShorts || $0 != .shorts }) { item in
                     let selected = item == filter
                     Button {
                         iPocketTubeHaptics.shared.perform(.segmentSelection)
@@ -174,7 +179,7 @@ struct YTSubscriptionsView: View {
         switch filter {
         case .all: return FeedCatalogPolicy.visibleVideos(all, showShorts: store.settings.showShorts)
         case .videos: return all.filter { !$0.isShort && !$0.isLive }
-        case .shorts: return all.filter(\.isShort)
+        case .shorts: return store.settings.showShorts ? all.filter(\.isShort) : []
         case .live: return all.filter(\.isLive)
         case .today:
             return all.filter { video in

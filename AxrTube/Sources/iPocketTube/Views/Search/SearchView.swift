@@ -18,6 +18,8 @@ public struct SearchView: View {
     @Environment(PlayerRouter.self) private var playerRouter
     @State private var showVoiceSearch = false
     @State private var resultChannels: [Channel] = []
+    @State private var loadedChannelQuery: String?
+    @State private var channelSearchFailed = false
     @State private var selectedPlaylist: Video?
     @State private var shortsLaunch: ShortsLaunch?
     #endif
@@ -42,20 +44,16 @@ public struct SearchView: View {
             }
             Group {
                 #if os(tvOS)
-                if vm.isLoading || !vm.results.isEmpty {
+                if vm.hasActiveSearch {
                     resultsView
-                } else if vm.query.isEmpty {
-                    suggestionsListView
                 } else {
-                    noResultsView
+                    suggestionsListView
                 }
                 #else
                 if isSearchFocused {
                     suggestionsListView
-                } else if vm.hasActiveSearch && (vm.isLoading || !visibleSearchResults.isEmpty) {
-                    resultsView
                 } else if vm.hasActiveSearch {
-                    noResultsView
+                    resultsView
                 } else {
                     #if os(iOS)
                     // YouTube shows recent searches and suggestions, not a feed.
@@ -106,12 +104,13 @@ public struct SearchView: View {
             YTShortsPager(videos: launch.videos, startID: launch.startID, onClose: { shortsLaunch = nil })
                 .ignoresSafeArea()
         }
-        .task(id: vm.activeQuery) {
+        .task(id: channelQuery) {
+            let requestedQuery = channelQuery
+            loadedChannelQuery = nil
             resultChannels = []
-            guard let query = vm.activeQuery, !query.isEmpty, vm.filter.isDefault else { return }
-            let channels = (try? await api.searchChannels(query: query)) ?? []
-            guard !Task.isCancelled else { return }
-            resultChannels = channels
+            channelSearchFailed = false
+            guard let requestedQuery else { return }
+            await loadChannels(for: requestedQuery)
         }
         #endif
         .task(id: vm.query) { await vm.updateSuggestions(for: vm.query) }
@@ -318,16 +317,30 @@ public struct SearchView: View {
     }
 
     #if os(iOS)
+    private var channelQuery: String? { vm.filter.isDefault ? vm.activeQuery : nil }
+
+    private func loadChannels(for query: String) async {
+        do {
+            let channels = try await api.searchChannels(query: query)
+            guard !Task.isCancelled, channelQuery == query else { return }
+            resultChannels = channels
+            channelSearchFailed = false
+        } catch {
+            guard !Task.isCancelled, channelQuery == query else { return }
+            channelSearchFailed = true
+        }
+        loadedChannelQuery = query
+    }
+
     /// YouTube results: matching channels first, then videos in service order.
     /// A tap plays that video only; autoplay continues with recommendations.
     private var resultsView: some View {
         let displayResults = visibleSearchResults
+        let channels = channelQuery != nil && channelQuery == loadedChannelQuery ? resultChannels : []
+        let isSearchingChannels = channelQuery != nil && channelQuery != loadedChannelQuery
         return ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
-                if vm.isLoading && displayResults.isEmpty {
-                    ForEach(0..<3, id: \.self) { _ in YTVideoCardSkeleton() }
-                }
-                ForEach(resultChannels) { channel in
+                ForEach(channels) { channel in
                     YTSearchChannelRow(channel: channel) {
                         NotificationCenter.default.post(name: .openChannel, object: nil, userInfo: ["channelId": channel.id])
                     }
@@ -336,15 +349,34 @@ public struct SearchView: View {
                     YTVideoCard(video: video, onSelect: { selectResult(video, in: displayResults) })
                         .onAppear { if video.id == displayResults.last?.id { vm.loadMore() } }
                 }
-                if vm.isLoading && !displayResults.isEmpty {
+                if vm.isLoading && displayResults.isEmpty {
+                    ForEach(0..<3, id: \.self) { _ in YTVideoCardSkeleton() }
+                } else if vm.isLoading || isSearchingChannels {
                     ProgressView().frame(maxWidth: .infinity).padding()
+                } else if vm.error != nil || (channelSearchFailed && displayResults.isEmpty) {
+                    YTFeedMessage(title: "Не удалось загрузить результаты", actionTitle: "Повторить") {
+                        Task { await refreshResults() }
+                    }
+                } else if vm.canLoadMore {
+                    // A filtered page may have no visible cards. Leave a way to
+                    // advance the continuation without a last-cell appearance.
+                    YTFeedMessage(title: displayResults.isEmpty ? "На этой странице нет подходящих роликов" : "Есть ещё результаты",
+                                  actionTitle: "Загрузить ещё", action: vm.loadMore)
+                        .accessibilityIdentifier("search.loadMore")
+                } else if displayResults.isEmpty && channels.isEmpty {
+                    noResultsView
                 }
             }
         }
         .background(YTColor.background)
-        .refreshable { await vm.refreshSearch() }
+        .refreshable { await refreshResults() }
         .accessibilityIdentifier("search.results")
         .scrollDismissesKeyboard(.immediately)
+    }
+
+    private func refreshResults() async {
+        await vm.refreshSearch()
+        if let query = channelQuery { await loadChannels(for: query) }
     }
 
     private func selectResult(_ video: Video, in results: [Video]) {
@@ -385,6 +417,18 @@ public struct SearchView: View {
             )
             if vm.isLoading && !vm.results.isEmpty {
                 ProgressView().frame(maxWidth: .infinity).padding()
+            } else if vm.error != nil {
+                VStack {
+                    Text("Не удалось загрузить результаты")
+                    Button("Повторить") { Task { await vm.refreshSearch() } }
+                }
+                .padding()
+            } else if vm.canLoadMore && !vm.isLoading {
+                Button("Загрузить ещё", action: vm.loadMore)
+                    .padding()
+                    .accessibilityIdentifier("search.loadMore")
+            } else if displayResults.isEmpty && !vm.isLoading {
+                noResultsView
             }
         }
         .refreshable { await vm.refreshSearch() }
@@ -515,7 +559,7 @@ public struct SearchView: View {
             Image(systemName: AppSymbol.questionCircle)
                 .font(.system(size: 60))
                 .foregroundStyle(.secondary)
-            Text("No results for \"\(vm.query)\"")
+            Text("Ничего не найдено: \(vm.activeQuery ?? vm.query)")
                 .font(.headline)
                 .foregroundStyle(.secondary)
         }

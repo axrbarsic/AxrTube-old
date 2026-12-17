@@ -13,6 +13,10 @@ private let playerLog = CrashlyticsLogger(category: "Player")
 extension PlaybackViewModel {
 
     public func load(video: Video) {
+        selectVideo(video, recordHistory: true)
+    }
+
+    func selectVideo(_ video: Video, recordHistory: Bool) {
         playerLog.notice("[load] load() called — id=\(video.id) currentVideo=\(self.currentVideo?.id ?? "nil") isLoading=\(self.isLoading) player.item=\(self.player.currentItem != nil)")
         playerLog.notice("[benchmark] load started — videoId=\(video.id) title=\(video.title)")
         videoLoadStartedAt = Date()
@@ -33,6 +37,8 @@ extension PlaybackViewModel {
             playerLog.notice("[load] already loading \(video.id) — ignoring duplicate call")
             return
         }
+        invalidatePlaybackWork()
+        let generation = playbackGeneration
         audioInterruptionState.selectedItem()
         // A cancelled quality swap belongs to the old video, not the new clock.
         isQualityChangePending = false
@@ -72,41 +78,27 @@ extension PlaybackViewModel {
             wkHLSEarlyTask = nil
             wkHLSEarlyTaskVideoId = nil
             #endif
+            let replay = videoEnded
             currentVideo = video
             isLoading = false
             isPlaying = false
             videoEnded = false
             error = nil
             wasPlayingBeforeSuspend = false
-            // Re-wire end-of-playback and stall observers on the still-alive item.
-            endObserverTask?.cancel()
-            endObserverTask = Task { [weak self, parkedItem] in
-                let notifications = NotificationCenter.default.notifications(
-                    named: AVPlayerItem.didPlayToEndTimeNotification, object: parkedItem
-                )
-                for await _ in notifications {
-                    guard let self, !Task.isCancelled else { return }
-                    self.handlePlaybackEnd()
-                }
-            }
-            stallObserverTask?.cancel()
-            stallObserverTask = Task { @MainActor [weak self, parkedItem] in
-                let notifications = NotificationCenter.default.notifications(
-                    named: AVPlayerItem.playbackStalledNotification, object: parkedItem
-                )
-                for await _ in notifications {
-                    guard let self, !Task.isCancelled else { return }
-                    self.stallCount += 1
-                    playerLog.notice("[fix12/stall] playbackStalled at t=\(Int(self.currentTime))s #\(self.stallCount)")
-                }
-            }
+            setupRateObserver()
+            observeItemLifecycle(parkedItem)
             #if canImport(UIKit)
             setupRemoteCommandCenter()
             UIApplication.shared.isIdleTimerDisabled = true
             #endif
+            if replay { seek(to: 0) }
             requestPlaybackStart(expectedItem: parkedItem, reason: "same-video resume")
+            #if canImport(UIKit)
+            updateNowPlayingInfo()
+            #endif
             return
         }
+        endStreamCacheSession()
         // Different video or parked item expired — clear parked state and tear down old item.
         if parkedVideoId != nil {
             player.replaceCurrentItem(with: nil)
@@ -134,7 +126,7 @@ extension PlaybackViewModel {
         isPlaying = false
         #if canImport(UIKit)
         audioInterruptionResumeTask?.cancel()
-        remotePauseClassificationTask?.cancel()
+        cancelRemotePauseClassification()
         endInterruptionBackgroundTask()
         #endif
         // Preserve any active system interruption while replacing the item.
@@ -146,15 +138,15 @@ extension PlaybackViewModel {
         playerInfo = nil
         controlsVisible = false
         controlsTimer?.cancel()
-        seekDebounceTask?.cancel()
-        isScrubbing = false
+        relatedVideos = []
+        hasNext = false
         chapters = []
         captionsManager.reset()
         audioManager.reset()
         endCards = []
 
         // Push the currently playing video onto the history stack before switching
-        if let prev = currentVideo {
+        if recordHistory, let prev = currentVideo, prev.id != video.id {
             history.append(prev)
         }
         currentVideo = video
@@ -171,10 +163,8 @@ extension PlaybackViewModel {
         retryAttempts = 0
         exhaustiveRetryTask?.cancel()
         exhaustiveRetryTask = nil
-        #if os(tvOS)
         tvEmbeddedEarlyTask?.cancel()
         tvEmbeddedEarlyTask = nil
-        #endif
         qualityManager.reset()
         phase2Task?.cancel()
         phase2Task = nil
@@ -213,7 +203,9 @@ extension PlaybackViewModel {
             cancelControlsHide()
         }
         #endif
-        loadTask = Task { await loadAsync(video: video) }
+        loadTask = Task { [weak self] in
+            await self?.loadAsync(video: video, generation: generation)
+        }
 
         // Kick off a background prefetch for the next video in the queue
         // so its PlayerInfo is warm in VideoPreloadCache before it is needed.
@@ -232,6 +224,11 @@ extension PlaybackViewModel {
     /// Resets the retry guard and reloads the current video from scratch.
     public func retryLoad() {
         guard let video = currentVideo else { return }
+        invalidatePlaybackWork()
+        let generation = playbackGeneration
+        qualityManager.cancel()
+        detachItemLifecycle()
+        isQualityChangePending = false
         error = nil
         retryAttempts = 0
         exhaustiveRetryTask?.cancel()
@@ -241,7 +238,7 @@ extension PlaybackViewModel {
         loadTask = Task { [weak self] in
             guard let self else { return }
             await VideoPreloadCache.shared.invalidatePlayerInfo(for: video.id)
-            await self.loadAsync(video: video)
+            await self.loadAsync(video: video, generation: generation)
         }
     }
 
@@ -267,7 +264,7 @@ extension PlaybackViewModel {
         // Resume only if we consider ourselves to be in playing state.
         // isPlaying is kept in sync with player.rate via KVO, so this only fires
         // when the player was paused while still intending to play (e.g. background transition).
-        if isPlaying && player.rate == 0 {
+        if isPlaying && !videoEnded && player.rate == 0 {
             #if canImport(UIKit)
             guard Self.activatePlaybackAudioSession(reason: "foreground transition") else {
                 isPlaying = false
@@ -319,13 +316,7 @@ extension PlaybackViewModel {
         )
         #endif
         guard !settings.backgroundPlaybackEnabled else { return }
-        guard isPlaying else { return }
-        #if canImport(UIKit)
-        performUserPause(reason: "background playback disabled")
-        #else
-        player.pause()
-        isPlaying = false
-        #endif
+        pausePlayback(reason: "background playback disabled")
         playerLog.notice("[handleBackground] background playback disabled — paused")
     }
 
@@ -343,10 +334,14 @@ extension PlaybackViewModel {
             }
         }
         wasPlayingBeforeSuspend = isPlaying
+        invalidatePlaybackWork()
+        detachItemLifecycle()
+        qualityManager.cancel()
+        isQualityChangePending = false
         #if canImport(UIKit)
         audioRecoveryVerificationTask?.cancel()
         audioInterruptionResumeTask?.cancel()
-        remotePauseClassificationTask?.cancel()
+        cancelRemotePauseClassification()
         endInterruptionBackgroundTask()
         audioInterruptionState.userPaused()
         #endif
@@ -401,6 +396,7 @@ extension PlaybackViewModel {
         // Re-establish the rate KVO observer (invalidated in suspend()) so isPlaying
         // stays in sync with the player again for this resumed session.
         setupRateObserver()
+        if let item = player.currentItem { observeItemLifecycle(item) }
         #if canImport(UIKit)
         performUserPlay(reason: "player resume")
         #else
@@ -415,8 +411,11 @@ extension PlaybackViewModel {
     }
 
     func loadAsync(video: Video) async {
-        // Cancellation alone cannot prevent a delayed task from reaching here.
-        guard !Task.isCancelled, currentVideo?.id == video.id else { return }
+        await loadAsync(video: video, generation: playbackGeneration)
+    }
+
+    private func loadAsync(video: Video, generation: UInt) async {
+        guard ownsPlayback(generation, videoID: video.id) else { return }
         // Defensive re-establish: guarantees rateObserver is live for every load,
         // even if this view model instance went through suspend() (which
         // invalidates it) and is now loading a different video directly via
@@ -449,22 +448,31 @@ extension PlaybackViewModel {
         updateNowPlayingInfo()
         #endif
 
+        let savedPosition = await VideoStateStore.shared.restoredPosition(
+            for: video.id,
+            actualDuration: video.duration ?? 0
+        )
+        guard ownsPlayback(generation, videoID: video.id) else { return }
+        savedPositionToRestore = savedPosition > 0 ? savedPosition : nil
+
         // Local-file fast path — bypass all network fetches for downloaded videos.
         // The legacy directory name is retained for install-over data compatibility.
         // The path must be inside Documents/SmartTubeDownloads/ to prevent path-traversal
         // from a crafted Video object.
-        if let localURL = video.localFileURL {
+        if let localURL = video.localFileURL, localURL.isFileURL {
             let downloadsDir = FileManager.default
                 .urls(for: .documentDirectory, in: .userDomainMask)[0]
-                .appendingPathComponent("SmartTubeDownloads").path
+                .appendingPathComponent("SmartTubeDownloads", isDirectory: true)
+                .resolvingSymlinksInPath().standardizedFileURL
+            let resolvedFile = localURL.resolvingSymlinksInPath().standardizedFileURL
             let isManagedHLSAsset = localURL.pathExtension == "movpkg"
                 && DownloadStore.shared.entry(videoId: video.id, kind: .video)?.fileURL.standardizedFileURL == localURL.standardizedFileURL
-            if (localURL.path.hasPrefix(downloadsDir) || isManagedHLSAsset),
-               FileManager.default.fileExists(atPath: localURL.path) {
+            if (resolvedFile.path.hasPrefix(downloadsDir.path + "/") || isManagedHLSAsset),
+               FileManager.default.fileExists(atPath: resolvedFile.path) {
                 // A local M4A uses the exact same AVPlayer/audio-session/remote-command
                 // path as video, but keeps the thumbnail visible as player chrome.
                 isAudioOnlyMode = video.localMediaKind == .audio || wantsAudioOnly(video)
-                let item = AVPlayerItem(url: localURL)
+                let item = AVPlayerItem(url: resolvedFile)
                 playLocalItem(item, video: video, label: localURL.lastPathComponent)
                 return
             }
@@ -472,7 +480,9 @@ extension PlaybackViewModel {
             playerLog.notice("[loadAsync] localFileURL set but file not accessible, falling through: \(localURL.path)")
         }
         // Offline: play what the stream cache saved for this video.
-        if !NetworkPathObserver.shared.isAvailable, await playSavedStreamIfAvailable(video) { return }
+        if !NetworkPathObserver.shared.isAvailable,
+           await playSavedStreamIfAvailable(video, generation: generation) { return }
+        guard ownsPlayback(generation, videoID: video.id) else { return }
 
 
         // Start the BotGuard PO token prefetch off the playback critical path.
@@ -537,6 +547,7 @@ extension PlaybackViewModel {
                 playerLog.notice("PREFETCH_MISS: \(video.id) — \(cacheVerdict)")
             }
             let wkHLSCacheHit = await VideoPreloadCache.shared.cachedWKHLSURL(for: video.id) != nil
+            guard ownsPlayback(generation, videoID: video.id) else { return }
             self.cacheStatusSummary = "pi:\(cached.playerInfo != nil ? "HIT" : "MISS") wkHLS:\(wkHLSCacheHit ? "HIT" : "MISS")"
 
             // Apply cached DeArrow overrides (community title / thumbnail timestamp).
@@ -627,9 +638,12 @@ extension PlaybackViewModel {
             }
             // BUG-005 fix: guard against rapid navigation — if the user navigated away while we
             // were awaiting the player info, discard this result rather than overwrite ViewModel state.
-            guard currentVideo?.id == video.id else {
+            guard ownsPlayback(generation, videoID: video.id) else {
                 playerLog.notice("[loadAsync] superseded: discarding playerInfo for \(video.id)")
                 return
+            }
+            guard info.video.id == video.id else {
+                throw APIError.unavailable("Player metadata belongs to a different video.")
             }
             playerInfo = info
             availableFormats = Self.deduplicatedVideoFormats(info.formats)
@@ -678,15 +692,6 @@ extension PlaybackViewModel {
                 sponsorCached = true  // disabled/excluded — no fetch needed in Phase 2
             }
 
-            // Restore saved watch position (mirrors VideoStateController)
-            let pos = await VideoStateStore.shared.restoredPosition(
-                for: video.id,
-                actualDuration: video.duration ?? 0
-            )
-            if pos > 0 {
-                savedPositionToRestore = pos
-                playerLog.notice("Restoring position \(Int(pos))s for \(video.id)")
-            }
             // Filter the quality picker to only heights that the HLS manifest actually
             // offers. The iOS player response lists all adaptive CDN formats at every
             // quality, but the HLS variant playlist may omit qualities the CDN has not
@@ -698,7 +703,8 @@ extension PlaybackViewModel {
             if let hlsURL = info.hlsURL {
                 Task { [weak self] in
                     let variantURLs = await self?.fetchHLSVariantURLs(url: hlsURL) ?? [:]
-                    guard let self, !Task.isCancelled, !variantURLs.isEmpty else { return }
+                    guard let self, self.ownsPlayback(generation, videoID: video.id),
+                          !variantURLs.isEmpty else { return }
                     self.hlsVariantURLs = variantURLs
                     let beforeCount = self.availableFormats.count
                     self.availableFormats = self.availableFormats.filter { variantURLs.keys.contains($0.height) }
@@ -771,7 +777,12 @@ extension PlaybackViewModel {
                 for: video, masterURL: initialStreamURL, headers: initialHeaders,
                 isHLS: isHLS, maxHeight: initialMaxH
             )
-            guard !Task.isCancelled else { return }
+            guard ownsPlayback(generation, videoID: video.id) else {
+                if playbackURL.host == "127.0.0.1" {
+                    await HLSCachingProxy.shared.endSession(matching: playbackURL)
+                }
+                return
+            }
             let playerAsset = AVURLAsset(
                 url: playbackURL,
                 options: ["AVURLAssetHTTPHeaderFieldsKey": initialHeaders]
@@ -811,122 +822,79 @@ extension PlaybackViewModel {
             duration = info.video.duration ?? 0
             itemObserverTask?.cancel()
             itemObserverTask = Task { [weak self] in
-                for await status in item.statusStream {
-                    guard let self, !Task.isCancelled else { return }
-                    switch status {
-                    case .readyToPlay:
-                        let elapsedMs = Int(Date().timeIntervalSince(self.videoLoadStartedAt) * 1000)
-                        self.timeToPlayMs = elapsedMs
-                        playerLog.notice("✅ AVPlayerItem readyToPlay — video=\(self.currentVideo?.id ?? "nil") rate=\(self.player.rate) timeControlStatus=\(self.player.timeControlStatus.rawValue) isAudioOnlyMode=\(self.isAudioOnlyMode)")
-                        playerLog.notice("[benchmark] readyToPlay in \(elapsedMs) ms since load() — videoId=\(self.currentVideo?.id ?? "nil") title=\(self.currentVideo?.title ?? "nil")")
-                        // Only set the stream type here if a fallback path hasn't already set it
-                        // (fallback paths set it in attemptURL/tryWebViewHLS readyToPlay handlers).
-                        if self.lastSuccessfulStreamType == "unknown" {
-                            self.lastSuccessfulStreamType = isHLS ? "primaryHLS" : "primaryDirect"
-                        }
-                        if elapsedMs > 4_000 {
-                            CrashlyticsLogger.recordSlowVideoLoad(
-                                videoId: self.currentVideo?.id ?? "unknown",
-                                elapsedMs: elapsedMs,
-                                streamType: self.lastSuccessfulStreamType,
-                                hasError: item.error != nil,
-                                errorDescription: item.error?.localizedDescription
-                            )
-                        }
-                        if let pos = self.savedPositionToRestore, pos > 0 {
-                            self.savedPositionToRestore = nil
-                            self.seek(to: pos)
-                        }
-                        // Load alternate audio renditions (dubbed / translated tracks).
-                        self.loadAudioTracks(from: item)                        // Dismiss the spinner: the first frame is ready to display.
-                        // Previously this was done after player.rate was set, which
-                        // dismissed the spinner before buffering completed on slow
-                        // networks (GitHub issue #53).
-                        self.isLoading = false
-                        // Fast-start quality ramp: first frame is visible now. Upgrade
-                        // ABR hints to the user's preferred quality so AVPlayer switches
-                        // to a higher-quality variant during continued playback. This is
-                        // a hint update only — no item replacement, no stutter.
-                        if info.hlsURL != nil {
-                            let targetMaxH = self.settings.preferredQuality.maxHeight
-                            Task { [weak self, weak item] in
-                                try? await Task.sleep(for: .milliseconds(800))
-                                guard let self, !Task.isCancelled else { return }
-                                self.timeToHighQualityMs = Int(Date().timeIntervalSince(self.videoLoadStartedAt) * 1000)
-                                // Raise to the steady target so the player keeps buffering
-                                // minutes ahead (weak/flapping networks play from buffer).
-                                item?.preferredForwardBufferDuration = PlaybackBufferPolicy.videoForwardBuffer
-                                if let h = targetMaxH {
-                                    let hf = CGFloat(h)
-                                    item?.preferredMaximumResolution = CGSize(width: hf * 4, height: hf)
-                                    item?.preferredPeakBitRate = self.peakBitRate(for: h)
-                                    playerLog.notice("[fast-start] ABR ramp → \(h)p + buffer unconstrained")
-                                } else {
-                                    item?.preferredMaximumResolution = .zero
-                                    item?.preferredPeakBitRate = 0
-                                    playerLog.notice("[fast-start] ABR ramp → Auto (unconstrained) + buffer unconstrained")
-                                }
+                let status = await Self.waitForPlaybackItemStatus(item) ?? .failed
+                guard let self, self.ownsPlayback(generation, videoID: video.id),
+                      self.player.currentItem === item else { return }
+                switch status {
+                case .readyToPlay:
+                    let elapsedMs = Int(Date().timeIntervalSince(self.videoLoadStartedAt) * 1000)
+                    self.timeToPlayMs = elapsedMs
+                    playerLog.notice("✅ AVPlayerItem readyToPlay — video=\(self.currentVideo?.id ?? "nil") rate=\(self.player.rate) timeControlStatus=\(self.player.timeControlStatus.rawValue) isAudioOnlyMode=\(self.isAudioOnlyMode)")
+                    playerLog.notice("[benchmark] readyToPlay in \(elapsedMs) ms since load() — videoId=\(self.currentVideo?.id ?? "nil") title=\(self.currentVideo?.title ?? "nil")")
+                    // Only set the stream type here if a fallback path hasn't already set it
+                    // (fallback paths set it in attemptURL/tryWebViewHLS readyToPlay handlers).
+                    if self.lastSuccessfulStreamType == "unknown" {
+                        self.lastSuccessfulStreamType = isHLS ? "primaryHLS" : "primaryDirect"
+                    }
+                    if elapsedMs > 4_000 {
+                        CrashlyticsLogger.recordSlowVideoLoad(
+                            videoId: self.currentVideo?.id ?? "unknown",
+                            elapsedMs: elapsedMs,
+                            streamType: self.lastSuccessfulStreamType,
+                            hasError: item.error != nil,
+                            errorDescription: item.error?.localizedDescription
+                        )
+                    }
+                    self.restoreWatchPositionIfNeeded()
+                    // Load alternate audio renditions (dubbed / translated tracks).
+                    self.loadAudioTracks(from: item)                        // Dismiss the spinner: the first frame is ready to display.
+                    // Previously this was done after player.rate was set, which
+                    // dismissed the spinner before buffering completed on slow
+                    // networks (GitHub issue #53).
+                    self.isLoading = false
+                    // Fast-start quality ramp: first frame is visible now. Upgrade
+                    // ABR hints to the user's preferred quality so AVPlayer switches
+                    // to a higher-quality variant during continued playback. This is
+                    // a hint update only — no item replacement, no stutter.
+                    if info.hlsURL != nil {
+                        let targetMaxH = self.settings.preferredQuality.maxHeight
+                        Task { [weak self, weak item] in
+                            try? await Task.sleep(for: .milliseconds(800))
+                            guard let self, let item, self.ownsPlayback(generation, videoID: video.id),
+                                  self.player.currentItem === item else { return }
+                            self.timeToHighQualityMs = Int(Date().timeIntervalSince(self.videoLoadStartedAt) * 1000)
+                            // Raise to the steady target so the player keeps buffering
+                            // minutes ahead (weak/flapping networks play from buffer).
+                            item.preferredForwardBufferDuration = PlaybackBufferPolicy.videoForwardBuffer
+                            if let h = targetMaxH {
+                                let hf = CGFloat(h)
+                                item.preferredMaximumResolution = CGSize(width: hf * 4, height: hf)
+                                item.preferredPeakBitRate = self.peakBitRate(for: h)
+                                playerLog.notice("[fast-start] ABR ramp → \(h)p + buffer unconstrained")
+                            } else {
+                                item.preferredMaximumResolution = .zero
+                                item.preferredPeakBitRate = 0
+                                playerLog.notice("[fast-start] ABR ramp → Auto (unconstrained) + buffer unconstrained")
                             }
                         }
-                    case .failed:
-                        let err = item.error.map { "\($0)" } ?? "nil"
-                        playerLog.error("❌ AVPlayerItem failed: \(err)")
-                        if let video = self.currentVideo {
-                            self.exhaustiveRetryTask?.cancel()
-                            self.exhaustiveRetryTask = Task { await self.exhaustiveRetry(video: video, originalError: item.error) }
-                        } else {
-                            self.error = item.error
-                        }
-                    case .unknown:
-                        playerLog.notice("AVPlayerItem status: unknown (loading)")
-                    @unknown default:
-                        break
                     }
+                case .failed:
+                    let err = item.error.map { "\($0)" } ?? "nil"
+                    playerLog.error("❌ AVPlayerItem failed: \(err)")
+                    if let video = self.currentVideo {
+                        self.exhaustiveRetryTask?.cancel()
+                        self.startExhaustiveRetry(video: video, error: item.error)
+                    } else {
+                        self.error = item.error
+                    }
+                case .unknown:
+                    playerLog.notice("AVPlayerItem status: unknown (loading)")
+                @unknown default:
+                    break
                 }
             }
 
-            // Observe end-of-item using NotificationCenter async sequence
-            endObserverTask?.cancel()
-            endObserverTask = Task { [weak self] in
-                let notifications = NotificationCenter.default.notifications(
-                    named: AVPlayerItem.didPlayToEndTimeNotification,
-                    object: item
-                )
-                for await _ in notifications {
-                    guard let self, !Task.isCancelled else { return }
-                    self.handlePlaybackEnd()
-                }
-            }
-
-            // Observe playback stalls and record them as Crashlytics non-fatals (bug #193).
-            stallObserverTask?.cancel()
-            stallObserverTask = Task { @MainActor [weak self] in
-                let notifications = NotificationCenter.default.notifications(
-                    named: AVPlayerItem.playbackStalledNotification,
-                    object: item
-                )
-                for await _ in notifications {
-                    guard let self, !Task.isCancelled else { return }
-                    self.stallCount += 1
-                    let t = Int(self.currentTime)
-                    playerLog.notice("[stall] AVPlayerItemPlaybackStalled at t=\(t)s stall#\(self.stallCount) video=\(self.currentVideo?.id ?? "unknown")")
-                    let stallError = NSError(
-                        domain: "iPocketTube.PlaybackStall",
-                        code: 0,
-                        userInfo: [NSLocalizedDescriptionKey: "AVPlayerItemPlaybackStalled at t=\(t)s (stall #\(self.stallCount))"]
-                    )
-                    playerLog.recordNonFatal(stallError, userInfo: [
-                        "video_id":       self.currentVideo?.id ?? "unknown",
-                        "stall_at_time":  String(t),
-                        "stall_count":    String(self.stallCount),
-                        "video_duration": String(Int(self.duration)),
-                        "stall_trigger":  "AVPlayerItemPlaybackStalled"
-                    ])
-                    // Weak-network aware: waits while offline or while bytes
-                    // still arrive; seeks/reloads only when stuck online.
-                    self.beginStallRecovery(item: item, source: "stalled")
-                }
-            }
+            observeItemLifecycle(item)
 
             #if canImport(UIKit)
             // Re-register lock screen commands before starting playback.
@@ -971,6 +939,7 @@ extension PlaybackViewModel {
                 )
             }
         } catch {
+            guard ownsPlayback(generation, videoID: video.id) else { return }
             isLoading = false
             // Ignore CancellationError — it is expected when stop() or a new load()
             // cancels an in-flight loadTask. Surfacing it would show a spurious error
@@ -978,7 +947,8 @@ extension PlaybackViewModel {
             guard !(error is CancellationError) else { return }
             playerLog.error("❌ loadAsync error: \(String(describing: error))")
             // Metadata failed (flaky network): fall back to the saved stream.
-            if await playSavedStreamIfAvailable(video) { return }
+            if await playSavedStreamIfAvailable(video, generation: generation) { return }
+            guard ownsPlayback(generation, videoID: video.id) else { return }
             // signInRequired from the primary iOS client can be a false-positive when
             // the user's auth session is broken (Multilogin INVALID_TOKENS): YouTube
             // returns LOGIN_REQUIRED even for public content. Route to exhaustiveRetry
@@ -1008,10 +978,7 @@ extension PlaybackViewModel {
             }
             if shouldRetryWithFallback {
                 playerLog.notice("⚠️ \(error.localizedDescription) from primary client (signed-in user) — routing to exhaustiveRetry for fallback clients")
-                exhaustiveRetryTask?.cancel()
-                exhaustiveRetryTask = Task { [weak self] in
-                    await self?.exhaustiveRetry(video: video, originalError: error)
-                }
+                startExhaustiveRetry(video: video, error: error)
             } else {
                 self.error = error
             }
@@ -1031,6 +998,11 @@ extension PlaybackViewModel {
                 playerLog.notice("Saved position \(Int(pos))s for stop")
             }
         }
+        invalidatePlaybackWork()
+        detachItemLifecycle()
+        qualityManager.cancel()
+        isQualityChangePending = false
+        setSleepTimer(minutes: nil)
         player.pause()
         // fix12: Do NOT call player.replaceCurrentItem(with: nil) — keep the AVPlayerItem
         // alive so load() can detect and reuse it if the same video is re-opened within
@@ -1038,13 +1010,13 @@ extension PlaybackViewModel {
         // load() calls replaceCurrentItem(nil) when a different video is requested.
         parkedVideoId = discardItem ? nil : currentVideo?.id
         if discardItem {
-            player.replaceCurrentItem(with: nil)
             endStreamCacheSession()
+            player.replaceCurrentItem(with: nil)
         }
         isPlaying = false
         #if canImport(UIKit)
         audioInterruptionResumeTask?.cancel()
-        remotePauseClassificationTask?.cancel()
+        cancelRemotePauseClassification()
         endInterruptionBackgroundTask()
         #endif
         audioInterruptionState.userPaused()
@@ -1079,7 +1051,9 @@ extension PlaybackViewModel {
         // exhaustiveRetry race entirely → ~0.5s faster). The task is also assigned to
         // wkHLSEarlyTask so racePathB can use it if the re-tap happens before extraction
         // completes (< 1.25s after stop).
-        if !discardItem, let stoppedVideoId = currentVideo?.id {
+        if !discardItem, player.currentItem?.status != .readyToPlay,
+           currentVideo?.localFileURL == nil, !currentItemIsProxied,
+           let stoppedVideoId = currentVideo?.id {
             Task { await VideoPreloadCache.shared.invalidateWKHLSURL(for: stoppedVideoId) }
             #if canImport(WebKit)
             wkHLSEarlyTaskVideoId = stoppedVideoId
@@ -1102,10 +1076,6 @@ extension PlaybackViewModel {
         }
         itemObserverTask?.cancel()
         itemObserverTask = nil
-        endObserverTask?.cancel()
-        endObserverTask = nil
-        stallObserverTask?.cancel()
-        stallObserverTask = nil
         // Defense-in-depth, same reasoning as suspend(): a live rateObserver's KVO
         // closure can independently spawn a new exhaustiveRetryTask after this
         // function returns. stop()'s synchronous pause()/isPlaying=false ordering
@@ -1137,7 +1107,8 @@ extension PlaybackViewModel {
         authGeneration: UInt64?,
         sponsorCached: Bool
     ) async {
-        guard !Task.isCancelled else { return }
+        let generation = playbackGeneration
+        guard ownsPlayback(generation, videoID: video.id) else { return }
 
         // --- SponsorBlock cache miss or stale ---
         if !sponsorCached, settings.sponsorBlockEnabled {
@@ -1159,7 +1130,7 @@ extension PlaybackViewModel {
                     // Full miss — fetch now and apply.
                     var segments = await sponsorBlock.fetchSegments(videoId: videoId, categories: cats)
                     await VideoPreloadCache.shared.store(sponsorSegments: segments, for: videoId)
-                    guard !Task.isCancelled else { return }
+                    guard ownsPlayback(generation, videoID: video.id) else { return }
                     if minDur > 0 { segments = segments.filter { ($0.end - $0.start) >= minDur } }
                     sponsorSegments = segments
                     playerLog.notice("[sponsorBlock] phase2 applied \(segments.count) segments for \(videoId)")
@@ -1167,7 +1138,7 @@ extension PlaybackViewModel {
             }
         }
 
-        guard !Task.isCancelled else { return }
+        guard ownsPlayback(generation, videoID: video.id) else { return }
 
         // --- Related videos + like status ---
         // UI testing inject: bypass all network fetches for related videos.
@@ -1207,7 +1178,7 @@ extension PlaybackViewModel {
             if let nextInfo { await VideoPreloadCache.shared.store(nextInfo: nextInfo, for: video.id) }
         }
 
-        guard !Task.isCancelled else { return }
+        guard ownsPlayback(generation, videoID: video.id) else { return }
 
         if let nextInfo, !nextInfo.relatedVideos.isEmpty {
             relatedVideos = nextInfo.relatedVideos.filter { $0.id != video.id }
@@ -1216,6 +1187,7 @@ extension PlaybackViewModel {
             let fallbackQuery = video.title.isEmpty ? nil : video.title
             if let query = fallbackQuery {
                 let searched = try? await api.search(query: query)
+                guard ownsPlayback(generation, videoID: video.id) else { return }
                 relatedVideos = searched?.videos.filter { $0.id != video.id }.prefix(InnerTubeClients.maxVideoResults).map { $0 } ?? []
                 hasNext = !relatedVideos.isEmpty
             }
@@ -1226,7 +1198,9 @@ extension PlaybackViewModel {
         if !hasNext,
            video.playlistId == CurrentQueueStore.playlistID,
            let idx = video.playlistIndex {
-            hasNext = await CurrentQueueStore.shared.videoAt(index: idx + 1) != nil
+            let next = await CurrentQueueStore.shared.videoAt(index: idx + 1)
+            guard ownsPlayback(generation, videoID: video.id) else { return }
+            hasNext = next != nil
         }
         if let status = nextInfo?.likeStatus { likeDislike.setLikeStatus(status) }
         if let ch = nextInfo?.chapters, !ch.isEmpty {
@@ -1247,7 +1221,7 @@ extension PlaybackViewModel {
 
         } // end of non-inject related-videos branch
 
-        guard !Task.isCancelled else { return }
+        guard ownsPlayback(generation, videoID: video.id) else { return }
 
         // Launch WKWebView pre-extraction as soon as relatedVideos is populated.
         // Starting here (before endCards/trackingURLs) gives ~0.6–3 s more lead
@@ -1280,17 +1254,18 @@ extension PlaybackViewModel {
         } else {
             do {
                 let webCards = try await api.fetchEndCards(videoId: video.id)
-                guard !Task.isCancelled else { return }
+                guard ownsPlayback(generation, videoID: video.id) else { return }
                 endCards = webCards
                 playerLog.notice("endCards: \(webCards.count) from web client fallback")
                 await VideoPreloadCache.shared.store(endCards: webCards, for: video.id)
             } catch {
+                guard ownsPlayback(generation, videoID: video.id) else { return }
                 playerLog.error("endCards fetch failed: \(error.localizedDescription)")
                 endCards = []
             }
         }
 
-        guard !Task.isCancelled else { return }
+        guard ownsPlayback(generation, videoID: video.id) else { return }
 
         // --- Tracking URLs ---
         guard authGeneration == authSnapshotGeneration else {

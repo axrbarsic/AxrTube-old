@@ -53,7 +53,7 @@ struct DownloadsView: View {
                                     downloadProgress: entry.progress,
                                     playbackTime: playerState.vm.isScrubbing ? playerState.vm.scrubTime : playerState.vm.currentTime,
                                     playbackDuration: playerState.vm.duration,
-                                    bufferedProgress: 0,
+                                    availableRanges: audioSeekAvailableRanges(playerState.vm),
                                     isScrubbing: playerState.vm.isScrubbing,
                                     isPlaying: playerState.vm.isPlaying,
                                     onPlayPause: {
@@ -63,9 +63,11 @@ struct DownloadsView: View {
                                     onScrubBegan: { playerState.vm.beginScrubbing() },
                                     onScrubChanged: { playerState.vm.updateScrub(to: $0) },
                                     onScrubEnded: {
+                                        guard playerState.vm.isScrubbing else { return }
                                         iPocketTubeHaptics.shared.perform(.seekCommit)
                                         playerState.vm.commitScrub()
                                     },
+                                    onScrubCancelled: { playerState.vm.cancelScrub() },
                                     onTranscript: {
                                         openTranscript(for: entry)
                                     },
@@ -247,7 +249,10 @@ struct DownloadsView: View {
             removingVideoIDs: videoIDs,
             currentVideoID: playerState.currentVideo?.id,
             stopPlayback: { playerState.stop(discardItem: true) },
-            cancelDownloads: { downloadService.cancel(videoIDs: videoIDs) },
+            cancelDownloads: {
+                downloadService.cancel(videoIDs: Set(entries.filter { $0.kind == .video }.map(\.videoId)))
+                for entry in entries where entry.kind == .audio { audioDownloadService.cancel(videoID: entry.videoId) }
+            },
             removeFiles: {
                 if clearAll {
                     downloadStore.clearAll()
@@ -335,13 +340,14 @@ private struct DownloadedNowPlayingCard: View {
     let downloadProgress: Double
     let playbackTime: TimeInterval
     let playbackDuration: TimeInterval
-    let bufferedProgress: Double
+    let availableRanges: [ClosedRange<Double>]
     let isScrubbing: Bool
     let isPlaying: Bool
     let onPlayPause: () -> Void
     let onScrubBegan: () -> Void
     let onScrubChanged: (TimeInterval) -> Void
     let onScrubEnded: () -> Void
+    let onScrubCancelled: () -> Void
     let onTranscript: () -> Void
     let onRetry: () -> Void
     let onDelete: () -> Void
@@ -405,12 +411,13 @@ private struct DownloadedNowPlayingCard: View {
                     videoID: entry.videoId,
                     playbackTime: playbackTime,
                     duration: playbackDuration,
-                    bufferedProgress: bufferedProgress,
+                    availableRanges: availableRanges,
                     isPlaying: isPlaying,
                     isScrubbing: isScrubbing,
                     onScrubBegan: onScrubBegan,
                     onScrubChanged: onScrubChanged,
-                    onScrubEnded: onScrubEnded
+                    onScrubEnded: onScrubEnded,
+                    onScrubCancelled: onScrubCancelled
                 )
 
                 HStack {

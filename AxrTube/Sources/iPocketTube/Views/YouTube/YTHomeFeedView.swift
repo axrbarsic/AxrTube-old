@@ -124,13 +124,15 @@ struct YTHomeFeedView: View {
                     .padding(.vertical, 6)
             }
             let shelfAfter = min(2, items.count)
-            ForEach(Array(items.prefix(shelfAfter))) { card($0) }
-            if !shortsShelf.isEmpty {
-                YTShortsShelf(videos: shortsShelf) { video in
-                    shorts = ShortsLaunch(videos: shortsShelf, startID: video.id)
+            let prefetchIDs = Set([items.dropLast(4).last?.id, items.last?.id].compactMap { $0 })
+            let shelfVideos = shortsShelf
+            ForEach(items.prefix(shelfAfter)) { card($0, prefetchIDs: prefetchIDs) }
+            if !shelfVideos.isEmpty {
+                YTShortsShelf(videos: shelfVideos) { video in
+                    shorts = ShortsLaunch(videos: shelfVideos, startID: video.id)
                 }
             }
-            ForEach(Array(items.dropFirst(shelfAfter))) { card($0) }
+            ForEach(items.dropFirst(shelfAfter)) { card($0, prefetchIDs: prefetchIDs) }
             if model.isLoadingMore {
                 ProgressView().frame(maxWidth: .infinity).padding()
             }
@@ -141,12 +143,10 @@ struct YTHomeFeedView: View {
         }
     }
 
-    private func card(_ video: Video) -> some View {
+    private func card(_ video: Video, prefetchIDs: Set<String>) -> some View {
         YTVideoCard(video: video, onSelect: { open(video) })
             .onAppear {
-                if video.id == regularVideos.dropLast(4).last?.id || video.id == regularVideos.last?.id {
-                    model.loadMore()
-                }
+                if prefetchIDs.contains(video.id) { model.loadMore() }
             }
     }
 

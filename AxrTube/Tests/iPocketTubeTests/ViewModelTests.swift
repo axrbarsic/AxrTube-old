@@ -924,6 +924,26 @@ struct BrowseViewModelTests {
         #expect(vm.videoGroups.first?.videos.first?.id == "histvid_AAAA")
     }
 
+    @Test("A private history model does not fetch history when authenticated or refreshed")
+    func disabledHistoryDoesNotFetch() async {
+        let mock = MockInnerTubeAPI()
+        mock.historyResult = VideoGroup(title: "History", videos: [makeVideo("histvid_private")])
+        let section = BrowseSection(type: .history)
+        let vm = BrowseViewModel(api: mock, initialSection: section, historyEnabled: false)
+        await vm.applyAuthSnapshot(.init(generation: 1, phase: .signedIn, accessToken: "test", sapisid: nil))
+        await vm.refreshContent(for: section)
+        #expect(vm.videoGroups.isEmpty)
+        #expect(!vm.isLoading)
+        #expect(!mock.calls.contains { $0.method == "fetchHistory" })
+
+        vm.updateHistoryEnabled(true)
+        await waitForTasks(until: { !vm.videoGroups.isEmpty })
+        #expect(vm.videoGroups.first?.videos.first?.id == "histvid_private")
+        vm.updateHistoryEnabled(false)
+        #expect(vm.videoGroups.isEmpty)
+        #expect(!vm.canLoadMore)
+    }
+
     @Test("Channels use the authenticated fetcher and shared stable catalogue policy")
     func loadChannelsUsesAuthenticatedSortedDeduplicatedResult() async {
         let mock = MockInnerTubeAPI()
@@ -1039,22 +1059,26 @@ struct SearchViewModelTests {
         let second = "unknown-\(suffix)"
         let third = "new-page-\(suffix)"
         let mock = MockInnerTubeAPI()
-        mock.searchResult = VideoGroup(
-            title: "Search", videos: [makeVideo(first), makeVideo(second)], nextPageToken: "next"
-        )
+        mock.searchPageHandler = { continuation in
+            continuation == "next"
+                ? VideoGroup(title: "Page", videos: [makeVideo(first), makeVideo(third)])
+                : VideoGroup(title: "Search", videos: [makeVideo(first), makeVideo(second)], nextPageToken: "next")
+        }
         mock.exactPublicationDatesByVideoID = [
             first: Date(timeIntervalSince1970: 100),
             second: Date(timeIntervalSince1970: 200),
             third: Date(timeIntervalSince1970: 300),
         ]
         let vm = makeSearchViewModel(api: mock)
+        // Test explicit page loading; strict mode can pre-scan multiple pages.
+        vm.setRussianOnlySearchEnabled(false)
         vm.query = "ranked results"
         vm.search()
         await waitForTasks(until: {
             vm.results.count == 2 && vm.results.allSatisfy { $0.publishedAt != nil } && !vm.isLoading
         })
         #expect(vm.results.map(\.id) == [first, second])
-        mock.searchResult = VideoGroup(title: "Page", videos: [makeVideo(first), makeVideo(third)])
+        #expect(vm.canLoadMore)
         vm.loadMore()
         await waitForTasks(until: {
             vm.results.count == 3 && vm.results.allSatisfy { $0.publishedAt != nil } && !vm.isLoading
@@ -1095,15 +1119,15 @@ struct SearchViewModelTests {
         let mock = MockInnerTubeAPI()
         let page1 = VideoGroup(title: "R", videos: [makeVideo("p1_0000001")], nextPageToken: "token123")
         let page2 = VideoGroup(title: "R", videos: [makeVideo("p2_0000002")])
-        mock.searchResult = page1
+        mock.searchPageHandler = { $0 == "token123" ? page2 : page1 }
 
         let vm = makeSearchViewModel(api: mock)
+        vm.setRussianOnlySearchEnabled(false)
         vm.query = "test"
         vm.search()
         await waitForTasks()
 
-        // Now set up page 2 and trigger loadMore
-        mock.searchResult = page2
+        #expect(vm.canLoadMore)
         vm.loadMore()
         await waitForTasks()
 
@@ -1111,6 +1135,8 @@ struct SearchViewModelTests {
         let ids = vm.results.map(\.id)
         #expect(ids.contains("p1_0000001"))
         #expect(ids.contains("p2_0000002"))
+        #expect(!vm.canLoadMore)
+        #expect(mock.calls.filter { $0.method == "search" }.map { $0.args.last } == ["nil", "token123"])
     }
 
     @Test("isLoading is false after search completes")
@@ -1363,10 +1389,42 @@ struct PlaylistViewModelTests {
 
         // Set up page 2
         mock.playlistVideosResult = VideoGroup(title: "PL", videos: [makeVideo("page2_BBBBB")])
-        vm.loadMoreIfNeeded(lastVideo: page1Video)
+        guard let lastVisible = vm.videos.last else {
+            Issue.record("First page should contain a video tagged with its position")
+            return
+        }
+        vm.loadMoreIfNeeded(lastVideo: lastVisible)
         await waitForTasks()
 
         #expect(vm.videos.count == 2)
+    }
+
+    @Test("Selection uses filtered positions without confusing duplicate videos")
+    func filteredPlaylistSelection() {
+        var hidden = makeVideo("hidden")
+        hidden.playlistIndex = 0
+        var early = makeVideo("duplicate")
+        early.playlistIndex = 1
+        var later = early
+        later.playlistIndex = 2
+        #expect(PlaylistSelectionPolicy.visibleIndex(of: later, in: [early, later]) == 1)
+        #expect(PlaylistSelectionPolicy.visibleIndex(of: early, in: [early, later]) == 0)
+        #expect(PlaylistSelectionPolicy.visibleIndex(of: hidden, in: [early, later]) == nil)
+    }
+
+    @Test("Manual playlist pagination preserves distinct duplicate rows and stops a repeated cursor")
+    func playlistContinuationKeepsDuplicatesAndStopsLoop() async {
+        let mock = MockInnerTubeAPI()
+        let repeatedVideo = makeVideo("same_video")
+        mock.playlistVideosResult = VideoGroup(title: "PL", videos: [repeatedVideo], nextPageToken: "cursor")
+        let vm = PlaylistViewModel(api: mock)
+        await vm.refresh(playlistId: "playlist")
+        #expect(vm.canLoadMore)
+        vm.loadMore()
+        vm.loadMore()
+        await waitForTasks(until: { !vm.isLoading })
+        #expect(vm.videos.map(\.playlistIndex) == [0, 1])
+        #expect(!vm.canLoadMore)
     }
 
     @Test("isLoading is false after fetch completes")

@@ -185,23 +185,33 @@ public actor VideoLanguageEvidenceCache {
     }
 
     private var entries: [String: Entry] = [:]
-    private var inFlight: [String: Task<VideoLanguageEvidence, Never>] = [:]
+    private var inFlight: [String: Task<VideoLanguageEvidence?, Never>] = [:]
     private let ttl: TimeInterval
 
     public init(ttl: TimeInterval = 6 * 60 * 60) { self.ttl = ttl }
 
     public func evidence(
         for videoID: String,
-        loader: @escaping @Sendable () async -> VideoLanguageEvidence
+        loader: @escaping @Sendable () async throws -> VideoLanguageEvidence
     ) async -> VideoLanguageEvidence {
         if let entry = entries[videoID], entry.expiresAt > Date() { return entry.evidence }
-        if let task = inFlight[videoID] { return await task.value }
+        if let task = inFlight[videoID] { return await task.value ?? .init() }
 
-        let task = Task { await loader() }
+        let task = Task { try? await loader() }
         inFlight[videoID] = task
         let evidence = await task.value
         inFlight[videoID] = nil
-        entries[videoID] = Entry(evidence: evidence, expiresAt: Date().addingTimeInterval(ttl))
+        // A transport error is not language evidence. Let a later refresh retry it.
+        guard let evidence else { return .init() }
+        let now = Date()
+        if entries.count >= 4_096 {
+            entries = entries.filter { $0.value.expiresAt > now }
+            if entries.count >= 4_096, let oldest = entries.min(by: { $0.value.expiresAt < $1.value.expiresAt }) {
+                entries.removeValue(forKey: oldest.key)
+            }
+        }
+        let lifetime = evidence.hasExplicitEvidence ? ttl : min(ttl, 10 * 60)
+        entries[videoID] = Entry(evidence: evidence, expiresAt: now.addingTimeInterval(lifetime))
         return evidence
     }
 }

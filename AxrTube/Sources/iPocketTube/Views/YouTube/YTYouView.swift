@@ -8,6 +8,7 @@ struct YTYouView: View {
     typealias Destination = MobileProfileDestination
 
     @Environment(AuthService.self) private var auth
+    @Environment(SettingsStore.self) private var store
     @Environment(DownloadStore.self) private var downloadStore
     @Environment(PlayerRouter.self) private var playerRouter
     @Environment(\.innerTubeAPI) private var api
@@ -17,6 +18,14 @@ struct YTYouView: View {
     @State private var playlists: BrowseViewModel?
     @State private var selectedPlaylist: Video?
 
+    private struct HistoryRequest: Equatable {
+        let auth: AuthSessionSnapshot
+        let historyEnabled: Bool
+    }
+
+    private var historyEnabled: Bool { store.settings.historyState == .enabled }
+    private var historyRequest: HistoryRequest { HistoryRequest(auth: auth.authSnapshot, historyEnabled: historyEnabled) }
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
@@ -24,10 +33,12 @@ struct YTYouView: View {
                     .padding(.horizontal, 16)
                     .padding(.vertical, 14)
                 if auth.isSignedIn {
-                    shelf("История", destination: .history, videos: history.map(videos) ?? [], style: .video)
+                    if historyEnabled {
+                        shelf("История", destination: .history, videos: history.map(videos) ?? [], style: .video)
+                    }
                     shelf("Плейлисты", destination: .playlists, videos: playlists.map(videos) ?? [], style: .playlist)
                 }
-                ForEach(Destination.accountEntries(signedIn: auth.isSignedIn), id: \.self) { profileRow($0) }
+                ForEach(Destination.accountEntries(signedIn: auth.isSignedIn).filter { historyEnabled || $0 != .history }, id: \.self) { profileRow($0) }
                 Divider().overlay(YTColor.divider).padding(.vertical, 6)
                 ForEach(Destination.deviceEntries, id: \.self) { profileRow($0) }
             }
@@ -61,7 +72,8 @@ struct YTYouView: View {
             guard !Task.isCancelled else { return }
             queueCount = count
         }
-        .task(id: auth.authSnapshot) { await loadShelves() }
+        .task(id: historyRequest) { await loadHistoryShelf() }
+        .task(id: auth.authSnapshot) { await loadPlaylistShelf() }
     }
 
     // MARK: Header
@@ -172,21 +184,39 @@ struct YTYouView: View {
         vm.videoGroups.flatMap(\.videos)
     }
 
-    private func loadShelves() async {
-        guard auth.isSignedIn else {
+    private func loadHistoryShelf() async {
+        let request = historyRequest
+        guard request.auth.isSignedIn, request.historyEnabled else {
+            history?.updateHistoryEnabled(false)
             history = nil
-            playlists = nil
             return
         }
+        let section = BrowseSection(type: .history)
+        let model = history ?? BrowseViewModel(api: api, initialSection: section)
+        history = model
+        await model.applyAuthSnapshot(request.auth)
+        guard !Task.isCancelled, request == historyRequest else { return }
+        if model.videoGroups.isEmpty && !model.isLoading && model.error == nil {
+            model.loadContent(for: section, source: "you.history")
+        }
+    }
+
+    private func loadPlaylistShelf() async {
         let snapshot = auth.authSnapshot
-        let historyVM = history ?? BrowseViewModel(api: api, initialSection: BrowseSection(type: .history))
-        let playlistsVM = playlists ?? BrowseViewModel(api: api, initialSection: BrowseSection(type: .playlists))
-        history = historyVM
-        playlists = playlistsVM
-        await historyVM.applyAuthSnapshot(snapshot)
-        await playlistsVM.applyAuthSnapshot(snapshot)
-        if historyVM.videoGroups.isEmpty { historyVM.loadContent(for: BrowseSection(type: .history), source: "you.history") }
-        if playlistsVM.videoGroups.isEmpty { playlistsVM.loadContent(for: BrowseSection(type: .playlists), source: "you.playlists") }
+        guard snapshot.isSignedIn else {
+            let previous = playlists
+            playlists = nil
+            await previous?.applyAuthSnapshot(snapshot)
+            return
+        }
+        let section = BrowseSection(type: .playlists)
+        let model = playlists ?? BrowseViewModel(api: api, initialSection: section)
+        playlists = model
+        await model.applyAuthSnapshot(snapshot)
+        guard !Task.isCancelled, snapshot == auth.authSnapshot else { return }
+        if model.videoGroups.isEmpty && !model.isLoading && model.error == nil {
+            model.loadContent(for: section, source: "you.playlists")
+        }
     }
 
     // MARK: Rows

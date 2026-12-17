@@ -36,7 +36,7 @@ extension AuthService {
            let oauthError = errJson["error"] as? String,
             ["invalid_grant", "invalid_client", "unauthorized_client"].contains(oauthError) {
             authLog.error("refreshAccessToken: permanent failure (\(oauthError)) — signing out")
-            _ = await signOut()
+            await signOutAfterPermanentRefreshFailure(generation: expectedGeneration)
             throw AuthError.tokenExchangeFailed
         }
 

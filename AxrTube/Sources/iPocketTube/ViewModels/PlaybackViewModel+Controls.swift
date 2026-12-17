@@ -53,64 +53,59 @@ extension PlaybackViewModel {
 
     /// Called when the user starts dragging the progress slider.
     public func beginScrubbing() {
-        // Guard against the spurious onEditingChanged(true) that SwiftUI's Slider
-        // fires right after commitScrub() triggers a binding re-evaluation.
-        let sinceCommit = Date.now.timeIntervalSince(lastCommitScrubTime)
-        guard sinceCommit > 0.5 else {
-            playerLog.debug("[scrub] beginScrubbing IGNORED (spurious, \(String(format: "%.3f", sinceCommit))s since commit — threshold=0.5s)")
-            return
-        }
-        playerLog.debug("[scrub] beginScrubbing at \(String(format: "%.1f", self.currentTime))s — sinceCommit=\(String(format: "%.3f", sinceCommit))s isScrubbing=\(self.isScrubbing) controlsVisible=\(self.controlsVisible)")
-        seekDebounceTask?.cancel()
+        guard !isScrubbing else { return }
         isScrubbing = true
-        scrubTime = currentTime
-        playerLog.debug("[scrub] beginScrubbing done — isScrubbing=\(self.isScrubbing)")
+        scrubTime = pendingSeekTarget ?? currentTime
     }
 
-    /// Called on every incremental slider position update while dragging.
-    /// Only updates the local `scrubTime` — does NOT seek AVPlayer, preventing
-    /// rapid-seek stalls. Seeking happens only on `commitScrub`.
+    /// Updates the tentative slider position without queuing seeks on every drag event.
     public func updateScrub(to time: TimeInterval) {
+        guard time.isFinite else { return }
         scrubTime = time
     }
 
-    /// Called when the user releases the slider. Issues a single precise seek.
     public func commitScrub() {
-        // SwiftUI's Slider fires onEditingChanged(false) on initialization (when the
-        // view first renders), before the user has ever touched it. Guard here so that
-        // spurious call doesn't (a) call showControls() at load time, or (b) poison
-        // lastCommitScrubTime and block the user's first real scrub attempt via the
-        // debounce guard in beginScrubbing().
         guard isScrubbing else { return }
-        seekDebounceTask?.cancel()  // release-seek supersedes any pending debounce
-        let target = scrubTime
-        playerLog.debug("[scrub] commitScrub to \(String(format: "%.1f", target))s — isScrubbing=\(self.isScrubbing) controlsVisible=\(self.controlsVisible)")
-        lastCommitScrubTime = .now
         isScrubbing = false
-        seek(to: target)
+        seek(to: scrubTime)
         showControls()
-        playerLog.debug("[scrub] commitScrub done — isScrubbing=\(self.isScrubbing) controlsVisible=\(self.controlsVisible)")
     }
 
-    /// Issues a seek to the given time. Does NOT show controls — callers that
-    /// want the overlay to appear (user-initiated gestures) must call
-    /// `showControls()` themselves after this.
+    public func cancelScrub() {
+        isScrubbing = false
+    }
+
+    /// A single pending target accumulates rapid relative seeks, rather than
+    /// repeatedly seeking from an AVPlayer callback that has not arrived yet.
     public func seek(to time: TimeInterval) {
         guard time.isFinite, let item = player.currentItem else { return }
+        let target = duration.isFinite && duration > 0 ? min(max(0, time), duration) : max(0, time)
+        pendingSeekTarget = target
+        if duration > 0, target < duration - 0.5 { videoEnded = false }
+        if isQualityChangePending { return }
+
+        seekSequence &+= 1
+        let sequence = seekSequence
+        let generation = playbackGeneration
         player.seek(
-            to: CMTime(seconds: time, preferredTimescale: 600),
+            to: CMTime(seconds: target, preferredTimescale: 600),
             toleranceBefore: .zero,
             toleranceAfter: .zero
         ) { [weak self, weak item] finished in
             Task { @MainActor [weak self, weak item] in
-                guard finished, let self, let item, self.player.currentItem === item else { return }
-                self.synchronizePlaybackTimeFromPlayer(reason: "seek completed")
+                guard let self, let item, self.ownsPlayback(generation),
+                      self.seekSequence == sequence, self.player.currentItem === item else { return }
+                // If quality swapped during the seek, its ready handler applies
+                // the same target to the replacement.
+                guard !self.isQualityChangePending else { return }
+                self.pendingSeekTarget = nil
+                if finished { self.synchronizePlaybackTimeFromPlayer(reason: "seek completed") }
             }
         }
     }
 
     public func seekRelative(seconds: TimeInterval) {
-        seek(to: max(0, currentTime + seconds))
+        seek(to: (pendingSeekTarget ?? currentTime) + seconds)
         showControls()
     }
 

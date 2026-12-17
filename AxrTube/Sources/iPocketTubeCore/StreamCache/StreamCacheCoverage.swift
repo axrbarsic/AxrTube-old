@@ -6,11 +6,13 @@ public struct StreamCacheProgress: Equatable, Sendable {
     public var ranges: [ClosedRange<Double>]
     public var duration: Double
     public var isComplete: Bool
+    public var sessionID: String? = nil
 
-    public init(ranges: [ClosedRange<Double>], duration: Double, isComplete: Bool) {
+    public init(ranges: [ClosedRange<Double>], duration: Double, isComplete: Bool, sessionID: String? = nil) {
         self.ranges = ranges
         self.duration = duration
         self.isComplete = isComplete
+        self.sessionID = sessionID
     }
 }
 
@@ -18,7 +20,7 @@ public enum StreamCacheCoverage {
     /// Time ranges covered by the `done` segments, adjacent ones merged.
     public static func ranges(starts: [Double], durations: [Double], done: Set<Int>) -> [ClosedRange<Double>] {
         var result: [ClosedRange<Double>] = []
-        for index in done.sorted() where index < starts.count && index < durations.count {
+        for index in done.sorted() where starts.indices.contains(index) && durations.indices.contains(index) {
             let start = starts[index], end = starts[index] + durations[index]
             if let last = result.last, start <= last.upperBound + 0.01 {
                 result[result.count - 1] = last.lowerBound...max(last.upperBound, end)

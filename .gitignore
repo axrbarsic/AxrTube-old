@@ -80,3 +80,6 @@ hs_err_pid*.log
 # Local experiments and tool logs
 .codex-yandex-poc/
 .playwright-cli/
+
+# Local phone build agent state
+Tools/.phone/

@@ -16,7 +16,7 @@
             <BuildableReference
                BuildableIdentifier = "primary"
                BlueprintIdentifier = "67E6B67A2F9535CD00CD372F"
-               BuildableName = "iPocketTube.app"
+               BuildableName = "iPocketTubeTV.app"
                BlueprintName = "iPocketTubeTV"
                ReferencedContainer = "container:iPocketTubeApp.xcodeproj">
             </BuildableReference>
@@ -57,7 +57,7 @@
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "67E6B67A2F9535CD00CD372F"
-            BuildableName = "iPocketTube.app"
+            BuildableName = "iPocketTubeTV.app"
             BlueprintName = "iPocketTubeTV"
             ReferencedContainer = "container:iPocketTubeApp.xcodeproj">
          </BuildableReference>
@@ -76,7 +76,7 @@
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "67E6B67A2F9535CD00CD372F"
-            BuildableName = "iPocketTube.app"
+            BuildableName = "iPocketTubeTV.app"
             BlueprintName = "iPocketTubeTV"
             ReferencedContainer = "container:iPocketTubeApp.xcodeproj">
          </BuildableReference>

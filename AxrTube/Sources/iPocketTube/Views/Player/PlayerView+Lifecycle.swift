@@ -807,16 +807,19 @@ extension PlayerView {
         controller.delegate = delegate
         pipDelegate = delegate
         pipController = controller
-        pipPossibleObservation = controller.observe(\.isPictureInPicturePossible, options: [.initial, .new]) { [weak controller] _, change in
+        let generation = UUID()
+        pipObservationGeneration = generation
+        pipPossibleObservation = controller.observe(\.isPictureInPicturePossible, options: [.initial, .new]) { _, change in
             let possible = change.newValue ?? false
             Task { @MainActor in
-                guard let controller, pipController === controller else { return }
+                guard pipObservationGeneration == generation else { return }
                 isPiPPossible = possible
             }
         }
     }
 
     private func releasePictureInPicture() {
+        pipObservationGeneration = nil
         pipPossibleObservation = nil
         pipController = nil
         pipDelegate = nil

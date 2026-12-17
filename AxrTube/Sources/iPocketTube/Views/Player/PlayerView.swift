@@ -55,6 +55,7 @@ public struct PlayerView: View {
     @State var isPiPActive: Bool = false
     @State var isPiPPossible = false
     @State var pipPossibleObservation: NSKeyValueObservation?
+    @State var pipObservationGeneration: UUID?
     enum WatchOrientationOverride { case portrait, landscape }
     @State var watchOrientationOverride: WatchOrientationOverride?
     @Environment(\.accessibilityReduceMotion) var reduceMotion

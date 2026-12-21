@@ -25,13 +25,13 @@ Book view and adaptive layout are shown with sample text. These screenshots are 
 
 ## Appearance and project status
 
-Verified test build **5.1 (6)** includes **Light**, **Dark** and **Matrix** themes. Matrix gives text and thumbnails a green tint without changing the video. The build was installed and launched on an iPhone 17 Pro Max. This does not verify every playback scenario, including AirPlay on a TV.
+Verified test build **5.1 (10)** includes **Light**, **Dark** and **Matrix** themes. Matrix gives text and thumbnails a green tint without changing the video. The build was installed and launched on an iPhone 17 Pro Max. This does not verify every playback scenario, including AirPlay on a TV.
 
 **The test build and the public branch may differ.** This page does not provide ready-made IPA files or promise that every feature is in the public source.
 
-### In development: AirPlay
+### AirPlay in the test build
 
-An upcoming update is designed to restore the position if a local video actually restarts on the same AirPlay route after resuming. The code compiled for iOS but was not included in the verified 5.1 (6) test build and has not been tested on a TV.
+The test build is designed to restore the position if a local video actually restarts on the same AirPlay route after resuming. The build was installed and launched on an iPhone; this scenario has not yet been tested on a TV.
 
 **Auto-pause during AirPlay** is on by default. The setting applies only during active AirPlay; turning it off does not override manual pauses or iOS system interruptions.
 

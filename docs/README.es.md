@@ -25,13 +25,13 @@ Las capturas muestran la vista de libro y el diseño adaptable con texto de ejem
 
 ## Apariencia y estado del proyecto
 
-La compilación de prueba **5.1 (6)** incluye tres temas: **Claro**, **Oscuro** y **Matrix**. Matrix tiñe de verde el texto y las miniaturas sin alterar el vídeo. La compilación se instaló y se abrió en un iPhone 17 Pro Max. No se han comprobado todos los casos de reproducción, incluido AirPlay en un televisor.
+La compilación de prueba **5.1 (10)** incluye tres temas: **Claro**, **Oscuro** y **Matrix**. Matrix tiñe de verde el texto y las miniaturas sin alterar el vídeo. La compilación se instaló y se abrió en un iPhone 17 Pro Max. No se han comprobado todos los casos de reproducción, incluido AirPlay en un televisor.
 
 **La compilación de prueba y la rama pública pueden diferir.** Esta página no ofrece archivos IPA listos para instalar ni garantiza que todas las funciones estén ya en el código público.
 
-### En desarrollo: AirPlay
+### AirPlay en la compilación de prueba
 
-Una próxima actualización busca recuperar la posición si un vídeo local realmente vuelve al principio en la misma ruta AirPlay al reanudar la reproducción. El código se ha compilado para iOS, pero no está incluido en la compilación de prueba verificada 5.1 (6) ni se ha probado en un televisor.
+La compilación de prueba busca recuperar la posición si un vídeo local realmente vuelve al principio en la misma ruta AirPlay al reanudar la reproducción. La compilación se instaló y se abrió en un iPhone; este caso aún no se ha probado en un televisor.
 
 **Pausa automática durante AirPlay** está activada por defecto. Solo se aplica mientras AirPlay está activo; desactivarla no anula las pausas manuales ni las interrupciones del sistema iOS.
 

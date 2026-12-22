@@ -34,6 +34,9 @@ jobs:
       - name: Check Swift file sizes
         run: python3 Tools/check_file_size.py
 
+      - name: Check architecture rules
+        run: python3 Tools/check_architecture.py
+
       - name: Targeted product tests
         run: >-
           swift test

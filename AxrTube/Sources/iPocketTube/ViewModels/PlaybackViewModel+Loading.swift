@@ -39,7 +39,7 @@ extension PlaybackViewModel {
         timeToHighQualityMs = 0
         cacheStatusSummary = ""
         invalidatePlaybackWork()
-        let generation = playbackGeneration
+        let session = session
         modeResumePosition = switchingAt
         mobilePath.reset()
         if switchingAt == nil { audioInterruptionState.selectedItem() }
@@ -84,7 +84,7 @@ extension PlaybackViewModel {
         endStreamCacheSession()
         // Different video or parked item expired — clear parked state and tear down old item.
         if parkedVideoId != nil {
-            player.replaceCurrentItem(with: nil)
+            engine.install(nil)
             parkedVideoId = nil
         }
 
@@ -105,7 +105,7 @@ extension PlaybackViewModel {
         // Stop and clear the current item immediately so the previous frame
         // is not visible while the next video is loading.
         player.pause()
-        player.replaceCurrentItem(with: nil)
+        engine.install(nil)
         isPlaying = false
         #if canImport(UIKit)
         audioInterruptionResumeTask?.cancel()
@@ -183,8 +183,8 @@ extension PlaybackViewModel {
             cancelControlsHide()
         }
         #endif
-        loadTask = Task { [weak self] in
-            await self?.loadAsync(video: video, generation: generation)
+        loadTask = session.run { [weak self] in
+            try await self?.loadAsync(video: video, session: session)
         }
 
         // Kick off a background prefetch for the next video in the queue
@@ -210,7 +210,7 @@ extension PlaybackViewModel {
             modeResumePosition = position > 0 ? position : modeResumePosition
         }
         invalidatePlaybackWork()
-        let generation = playbackGeneration
+        let session = session
         audioInterruptionState.selectedItem()
         parkedVideoId = nil
         videoLoadStartedAt = Date()
@@ -224,10 +224,9 @@ extension PlaybackViewModel {
         playingSource = nil
         loadTask?.cancel()
         isLoading = true
-        loadTask = Task { [weak self] in
-            guard let self else { return }
-            await VideoPreloadCache.shared.invalidatePlayerInfo(for: video.id)
-            await self.loadAsync(video: video, generation: generation)
+        loadTask = session.run { [weak self] in
+            try await session.wait { await VideoPreloadCache.shared.invalidatePlayerInfo(for: video.id) }
+            try await self?.loadAsync(video: video, session: session)
         }
     }
 
@@ -269,7 +268,7 @@ extension PlaybackViewModel {
             if player.timeControlStatus == .paused && decision == .preserveUnattributedPause {
                 // KVO may have been superseded by a route change. The next
                 // tap must be Play, not a second Pause against a silent item.
-                if isPlaying, player.rate == 0, !isLoading, !isSwappingItem,
+                if isPlaying, player.rate == 0, !isLoading,
                    !isScrubbing, pendingSeekTarget == nil {
                     performUnattributedAirPlayPause(item: item)
                 }
@@ -417,12 +416,8 @@ extension PlaybackViewModel {
         #endif
     }
 
-    func loadAsync(video: Video) async {
-        await loadAsync(video: video, generation: playbackGeneration)
-    }
-
-    private func loadAsync(video: Video, generation: UInt) async {
-        guard ownsPlayback(generation, videoID: video.id) else { return }
+    func loadAsync(video: Video, session: PlaybackSession) async throws {
+        try session.check()
         // Defensive re-establish: guarantees rateObserver is live for every load,
         // even if this view model instance went through suspend() (which
         // invalidates it) and is now loading a different video directly via
@@ -454,11 +449,9 @@ extension PlaybackViewModel {
         updateNowPlayingInfo()
         #endif
 
-        let savedPosition = await VideoStateStore.shared.restoredPosition(
-            for: video.id,
-            actualDuration: video.duration ?? 0
-        )
-        guard ownsPlayback(generation, videoID: video.id) else { return }
+        let savedPosition = try await session.wait {
+            await VideoStateStore.shared.restoredPosition(for: video.id, actualDuration: video.duration ?? 0)
+        }
         let resumePosition = modeResumePosition ?? savedPosition
         modeResumePosition = nil
         savedPositionToRestore = resumePosition > 0 ? resumePosition : nil
@@ -491,22 +484,20 @@ extension PlaybackViewModel {
         let offline = !NetworkPathObserver.shared.isAvailable
         var usesPinned = false
         if settings.combatMode, PinnedStreamLibrary.shared.entry(video.id)?.isComplete == true {
-            usesPinned = await HLSCachingProxy.shared.pinnedAudioIsOriginal(video: video.id)
+            usesPinned = try await session.wait { await HLSCachingProxy.shared.pinnedAudioIsOriginal(video: video.id) }
         }
         if offline || usesPinned,
-           await playSavedStreamIfAvailable(video, generation: generation) { return }
-        guard ownsPlayback(generation, videoID: video.id) else { return }
-
+           try await playSavedStreamIfAvailable(video, session: session) { return }
 
         if settings.combatMode {
-            await loadCombatAudio(video, generation: generation)
+            try await loadCombatAudio(video, session: session)
             return
         }
         do {
             // --- Cache-first load ---
             // Check VideoPreloadCache for all data types. Fresh hits skip the network
             // call entirely; partial hits fill only the missing pieces in parallel.
-            let cached = await VideoPreloadCache.shared.consume(videoId: video.id)
+            let cached = try await session.wait { await VideoPreloadCache.shared.consume(videoId: video.id) }
             // Log the full cache verdict as a single breadcrumb so wrong-video / prefetch-race
             // scenarios are immediately visible in Firebase reports.
             let cacheVerdict = "playerInfo=\(cached.playerInfo != nil) nextInfo=\(cached.nextInfo != nil) sponsor=\(cached.sponsorSegments != nil) endCards=\(cached.endCards != nil) tracking=\(cached.trackingURLs != nil) complete=\(cached.isComplete)"
@@ -515,7 +506,6 @@ extension PlaybackViewModel {
             } else {
                 playerLog.notice("PREFETCH_MISS: \(video.id) — \(cacheVerdict)")
             }
-            guard ownsPlayback(generation, videoID: video.id) else { return }
             self.cacheStatusSummary = "pi:\(cached.playerInfo != nil ? "HIT" : "MISS")"
 
             // Apply cached DeArrow overrides (community title / thumbnail timestamp).
@@ -547,22 +537,21 @@ extension PlaybackViewModel {
             // Заранее полученный ответ без HLS бесполезен: быстрее спросить заново.
             var known = cached.playerInfo
             if known?.hlsURL == nil {
-                known = await VideoPreloadCache.shared.inFlightPlayerFetch(videoId: video.id)?.value
+                known = try await session.wait {
+                    await VideoPreloadCache.shared.inFlightPlayerFetch(videoId: video.id)?.value
+                }
             }
-            guard ownsPlayback(generation, videoID: video.id) else { return }
             var request = sourceRequest(for: video)
             request.known = known?.hlsURL == nil ? nil : known
             // Дорожки проверит прокси; приёмник AirPlay ходит в YouTube мимо него.
             request.trustsFirstHLS = !usesAirPlayRoute
             sourceAttempts.beginSearch()
-            let source = try await sourceResolver.resolve(request)
-            guard ownsPlayback(generation, videoID: video.id) else { return }
+            let source = try await session.wait { try await self.sourceResolver.resolve(request) }
             let info = source.info
             if source.key.client == .startup {
-                await VideoPreloadCache.shared.store(playerInfo: info, for: video.id)
-                guard ownsPlayback(generation, videoID: video.id) else { return }
+                try await session.wait { await VideoPreloadCache.shared.store(playerInfo: info, for: video.id) }
             }
-            adoptSource(source, video: video, generation: generation)
+            adoptSource(source, session: session)
             autoApplyCaptionPreference(tracks: info.captionTracks)
 
             // --- SponsorBlock ---
@@ -598,8 +587,7 @@ extension PlaybackViewModel {
                 sponsorCached = true  // disabled/excluded — no fetch needed in Phase 2
             }
 
-            if !(await installSource(source, video: video, generation: generation)) {
-                guard ownsPlayback(generation, videoID: video.id) else { return }
+            if !(try await installSource(source, video: video, session: session)) {
                 startSourceSearch(video: video, error: nil)
             }
 
@@ -612,19 +600,20 @@ extension PlaybackViewModel {
             let p2AuthGeneration = trackingAuthGeneration
             let p2SponsorCached = sponsorCached
             let p2Video = video
-            phase2Task = Task(priority: .utility) { [weak self] in
-                await self?.loadAsyncPhase2(
+            phase2Task = session.run(priority: .utility) { [weak self] in
+                try await self?.loadAsyncPhase2(
                     video: p2Video,
                     cached: p2Cached,
                     info: p2Info,
                     cachedTrackingURLs: p2CachedTracking,
                     authTrackingTask: p2AuthTask,
                     authGeneration: p2AuthGeneration,
-                    sponsorCached: p2SponsorCached
+                    sponsorCached: p2SponsorCached,
+                    session: session
                 )
             }
         } catch {
-            guard ownsPlayback(generation, videoID: video.id) else { return }
+            try session.check()
             isLoading = false
             // Ignore CancellationError — it is expected when stop() or a new load()
             // cancels an in-flight loadTask. Surfacing it would show a spurious error
@@ -632,8 +621,7 @@ extension PlaybackViewModel {
             guard !(error is CancellationError) else { return }
             playerLog.error("❌ loadAsync error: \(String(describing: error))")
             // Metadata failed (flaky network): fall back to the saved stream.
-            if await playSavedStreamIfAvailable(video, generation: generation) { return }
-            guard ownsPlayback(generation, videoID: video.id) else { return }
+            if try await playSavedStreamIfAvailable(video, session: session) { return }
             self.error = error
         }
     }
@@ -657,14 +645,14 @@ extension PlaybackViewModel {
         isQualityChangePending = false
         setSleepTimer(minutes: nil)
         player.pause()
-        // fix12: Do NOT call player.replaceCurrentItem(with: nil) — keep the AVPlayerItem
+        // fix12: Do NOT call engine.install(nil) — keep the AVPlayerItem
         // alive so load() can detect and reuse it if the same video is re-opened within
         // a short window. Saves the ~1.27s load for hot same-video replays.
         // load() calls replaceCurrentItem(nil) when a different video is requested.
         parkedVideoId = discardItem ? nil : currentVideo?.id
         if discardItem {
             endStreamCacheSession()
-            player.replaceCurrentItem(with: nil)
+            engine.install(nil)
             moveWatchedOwner(to: nil)
         }
         isPlaying = false
@@ -717,10 +705,9 @@ extension PlaybackViewModel {
         cachedTrackingURLs: PlaybackTrackingURLs?,
         authTrackingTask: Task<PlaybackTrackingURLs?, Never>?,
         authGeneration: UInt64?,
-        sponsorCached: Bool
-    ) async {
-        let generation = playbackGeneration
-        guard ownsPlayback(generation, videoID: video.id) else { return }
+        sponsorCached: Bool,
+        session: PlaybackSession
+    ) async throws {
 
         // --- SponsorBlock cache miss or stale ---
         if !sponsorCached, settings.sponsorBlockEnabled {
@@ -740,9 +727,11 @@ extension PlaybackViewModel {
                     }
                 } else {
                     // Full miss — fetch now and apply.
-                    var segments = await sponsorBlock.fetchSegments(videoId: videoId, categories: cats)
-                    await VideoPreloadCache.shared.store(sponsorSegments: segments, for: videoId)
-                    guard ownsPlayback(generation, videoID: video.id) else { return }
+                    var segments = try await session.wait {
+                        let found = await self.sponsorBlock.fetchSegments(videoId: videoId, categories: cats)
+                        await VideoPreloadCache.shared.store(sponsorSegments: found, for: videoId)
+                        return found
+                    }
                     if minDur > 0 { segments = segments.filter { ($0.end - $0.start) >= minDur } }
                     sponsorSegments = segments
                     playerLog.notice("[sponsorBlock] phase2 applied \(segments.count) segments for \(videoId)")
@@ -750,7 +739,6 @@ extension PlaybackViewModel {
             }
         }
 
-        guard ownsPlayback(generation, videoID: video.id) else { return }
 
         // --- Related videos + like status ---
         // UI testing inject: bypass all network fetches for related videos.
@@ -786,11 +774,13 @@ extension PlaybackViewModel {
                 }
             }
         } else {
-            nextInfo = try? await api.fetchNextInfo(videoId: video.id)
-            if let nextInfo { await VideoPreloadCache.shared.store(nextInfo: nextInfo, for: video.id) }
+            nextInfo = try await session.wait {
+                let fresh = try? await self.api.fetchNextInfo(videoId: video.id)
+                if let fresh { await VideoPreloadCache.shared.store(nextInfo: fresh, for: video.id) }
+                return fresh
+            }
         }
 
-        guard ownsPlayback(generation, videoID: video.id) else { return }
 
         if let nextInfo, !nextInfo.relatedVideos.isEmpty {
             relatedVideos = nextInfo.relatedVideos.filter { $0.id != video.id }
@@ -798,8 +788,7 @@ extension PlaybackViewModel {
         } else {
             let fallbackQuery = video.title.isEmpty ? nil : video.title
             if let query = fallbackQuery {
-                let searched = try? await api.search(query: query)
-                guard ownsPlayback(generation, videoID: video.id) else { return }
+                let searched = try await session.wait { try? await self.api.search(query: query) }
                 relatedVideos = searched?.videos.filter { $0.id != video.id }.prefix(InnerTubeClients.maxVideoResults).map { $0 } ?? []
                 hasNext = !relatedVideos.isEmpty
             }
@@ -810,8 +799,7 @@ extension PlaybackViewModel {
         if !hasNext,
            video.playlistId == CurrentQueueStore.playlistID,
            let idx = video.playlistIndex {
-            let next = await currentQueue.videoAt(index: idx + 1)
-            guard ownsPlayback(generation, videoID: video.id) else { return }
+            let next = try await session.wait { await self.currentQueue.videoAt(index: idx + 1) }
             hasNext = next != nil
         }
         if let status = nextInfo?.likeStatus { likeDislike.setLikeStatus(status) }
@@ -833,7 +821,6 @@ extension PlaybackViewModel {
 
         } // end of non-inject related-videos branch
 
-        guard ownsPlayback(generation, videoID: video.id) else { return }
 
         // --- End cards ---
         if let cachedCards = cached.endCards, !cached.staleFields.contains(.endCards) {
@@ -851,22 +838,20 @@ extension PlaybackViewModel {
         } else if !info.endCards.isEmpty {
             endCards = info.endCards
             playerLog.notice("endCards: \(info.endCards.count) from primary response")
-            await VideoPreloadCache.shared.store(endCards: info.endCards, for: video.id)
+            try await session.wait { await VideoPreloadCache.shared.store(endCards: info.endCards, for: video.id) }
         } else {
             do {
-                let webCards = try await api.fetchEndCards(videoId: video.id)
-                guard ownsPlayback(generation, videoID: video.id) else { return }
+                let webCards = try await session.wait { try await self.api.fetchEndCards(videoId: video.id) }
                 endCards = webCards
                 playerLog.notice("endCards: \(webCards.count) from web client fallback")
-                await VideoPreloadCache.shared.store(endCards: webCards, for: video.id)
+                try await session.wait { await VideoPreloadCache.shared.store(endCards: webCards, for: video.id) }
             } catch {
-                guard ownsPlayback(generation, videoID: video.id) else { return }
+                try session.check()
                 playerLog.error("endCards fetch failed: \(error.localizedDescription)")
                 endCards = []
             }
         }
 
-        guard ownsPlayback(generation, videoID: video.id) else { return }
 
         // --- Tracking URLs ---
         guard authGeneration == authSnapshotGeneration else {
@@ -880,13 +865,13 @@ extension PlaybackViewModel {
             resolvedTrackingURLs = cachedTracking
             playerLog.notice("cache HIT: trackingURLs")
         } else {
-            resolvedTrackingURLs = await authTrackingTask?.value ?? info.trackingURLs
-            let accepted = await VideoPreloadCache.shared.store(
-                trackingURLs: resolvedTrackingURLs,
-                nextInfo: nil,
-                for: video.id,
-                authGeneration: authGeneration
-            )
+            let fresh = try await session.wait { await authTrackingTask?.value ?? info.trackingURLs }
+            resolvedTrackingURLs = fresh
+            let accepted = try await session.wait {
+                await VideoPreloadCache.shared.store(
+                    trackingURLs: fresh, nextInfo: nil, for: video.id, authGeneration: authGeneration
+                )
+            }
             guard accepted else {
                 tracker.setTrackingURLs(nil)
                 return

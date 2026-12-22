@@ -29,11 +29,6 @@ enum PlaybackTransportError: LocalizedError, Equatable {
 }
 
 extension PlaybackViewModel {
-    func ownsPlayback(_ generation: UInt, videoID: String? = nil) -> Bool {
-        !Task.isCancelled && playbackGeneration == generation
-            && (videoID == nil || currentVideo?.id == videoID)
-    }
-
     /// All deliberate pauses must revoke deferred starts, not just stop AVPlayer.
     func pausePlayback(reason: String) {
         breakWatchedContinuity()
@@ -48,18 +43,17 @@ extension PlaybackViewModel {
         #endif
     }
 
-    /// Invalidate work that may still complete after an async API ignored cancellation.
+    /// Завершает сессию ролика: её задачи отменены, поздние ответы отброшены.
     func invalidatePlaybackWork() {
         cancelVerifiedAirPlaySeek()
         airPlayReturnCoordinator.reset()
         latestExplicitSeek = nil
-        playbackGeneration &+= 1
+        engine.beginSession()
         combatRecovery.cancel()
-        isSwappingItem = false
         detachItemLifecycle()
         localTransportRepairTask?.cancel()
         localTransportRepairTask = nil
-        localTransportRepairGeneration = nil
+        localTransportRepairUsed = false
         localTransportRepairTarget = nil
         playbackSeekDeadlineTask?.cancel()
         playbackSeekDeadlineTask = nil
@@ -171,10 +165,10 @@ extension PlaybackViewModel {
         cancelPlaybackProgressWatch()
         playbackProgressItem = item
         playbackProgressIntent = intent
-        let generation = playbackGeneration
+        let session = session
         let baseline = player.currentTime().seconds
         let initialSeekSequence = seekSequence
-        playbackProgressTask = Task { @MainActor [weak self, weak item] in
+        playbackProgressTask = session.run { [weak self, weak item] in
             defer {
                 // A cancelled watch cannot clear its replacement's state.
                 if !Task.isCancelled {
@@ -190,28 +184,27 @@ extension PlaybackViewModel {
             var activeWait = Duration.zero
             var reference = baseline
             var seek = initialSeekSequence
-            while !Task.isCancelled {
-                try? await Task.sleep(for: interval)
-                guard let self, let item, self.ownsPlayback(generation),
-                      self.player.currentItem === item, self.audioInterruptionGeneration == intent,
+            while true {
+                try await session.sleep(interval)
+                guard let self, let item, self.player.currentItem === item, self.audioInterruptionGeneration == intent,
                       self.parkedVideoId == nil, !self.videoEnded,
                       self.audioInterruptionState.allowsAutomaticPlayback else { return }
                 if item.status == .failed {
-                    if self.repairLocalTransport(item, generation: generation, seekTo: self.pendingSeekTarget) { return }
-                    self.failCurrentPlaybackItem(item, generation: generation, problem: .failedWhilePlaying)
+                    if self.repairLocalTransport(item, seekTo: self.pendingSeekTarget) { return }
+                    self.failCurrentPlaybackItem(item, problem: .failedWhilePlaying)
                     return
                 }
                 let now = clock.now
                 let elapsed = lastSample.duration(to: now)
                 lastSample = now
                 let position = self.player.currentTime().seconds
-                let isSeeking = self.pendingSeekTarget != nil || self.isScrubbing || self.isSwappingItem
+                let isSeeking = self.pendingSeekTarget != nil || self.isScrubbing
                     || self.isQualityChangePending
                 if self.seekSequence != seek || isSeeking || !reference.isFinite || position < reference {
                     seek = self.seekSequence
                     reference = position
                 } else if position.isFinite, position - reference >= 0.05, self.player.timeControlStatus == .playing {
-                    self.localTransportRepairGeneration = nil
+                    self.localTransportRepairUsed = false
                     if !self.isPlaying {
                         self.isPlaying = true
                         #if canImport(UIKit)
@@ -227,8 +220,8 @@ extension PlaybackViewModel {
                    self.playbackSeekDeadlineTask != nil { continue }
                 activeWait += min(elapsed, .seconds(1))
                 if activeWait >= (self.usesAirPlayRoute ? max(timeout, .seconds(25)) : timeout) {
-                    if self.repairLocalTransport(item, generation: generation, seekTo: self.pendingSeekTarget) { return }
-                    self.failCurrentPlaybackItem(item, generation: generation, problem: timeoutError)
+                    if self.repairLocalTransport(item, seekTo: self.pendingSeekTarget) { return }
+                    self.failCurrentPlaybackItem(item, problem: timeoutError)
                     return
                 }
             }
@@ -237,8 +230,8 @@ extension PlaybackViewModel {
 
     /// Terminal item errors must revoke pending play and late seek/loader work.
     /// Keep the selection so the user can retry, but detach only the failed item.
-    func failCurrentPlaybackItem(_ item: AVPlayerItem, generation: UInt, problem: PlaybackTransportError) {
-        guard ownsPlayback(generation), player.currentItem === item, parkedVideoId == nil else { return }
+    func failCurrentPlaybackItem(_ item: AVPlayerItem, problem: PlaybackTransportError) {
+        guard !Task.isCancelled, player.currentItem === item, parkedVideoId == nil else { return }
         if recoverCombatItem(item) { return }
         // Упавший элемент ещё стоит в плеере, пока идёт поиск другого источника:
         // сторож не должен отменять поиск и показывать ошибку.
@@ -272,7 +265,7 @@ extension PlaybackViewModel {
         endStreamCacheSession()
         player.pause()
         item.cancelPendingSeeks()
-        player.replaceCurrentItem(with: nil)
+        engine.install(nil)
         moveWatchedOwner(to: nil)
         isLoading = false
         isPlaying = false

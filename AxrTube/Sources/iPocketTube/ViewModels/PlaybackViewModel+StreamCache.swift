@@ -8,20 +8,21 @@ private let playerLog = CrashlyticsLogger(category: "Player")
 extension PlaybackViewModel {
     /// Адрес для плеера: прокси с кэшем либо сам YouTube (эфир, AirPlay, файл
     /// 360p или прокси не запустился). `nil` — файлы без прокси сыграть нельзя.
-    func streamCachePlaybackURL(for video: Video, source: ResolvedStream, maxHeight: Int?, audioOnly: Bool) async -> URL? {
-        let generation = playbackGeneration
-        guard ownsPlayback(generation, videoID: video.id) else { return nil }
+    func streamCachePlaybackURL(for video: Video, source: ResolvedStream, maxHeight: Int?, audioOnly: Bool,
+                                session: PlaybackSession) async throws -> URL? {
         ensureCacheProgressUpdates()
         let origin = source.kind == .files ? nil : source.url
         if !video.isLive, usesAirPlayRoute {
             returnFromExternalVideoID = video.id
-            airPlayReturnCoordinator.rememberLocalAudioOnly(audioOnly, videoID: video.id, generation: generation)
+            airPlayReturnCoordinator.rememberLocalAudioOnly(audioOnly, videoID: video.id, generation: session.number)
         }
         endStreamCacheSession()
-        guard let local = await StreamCacheRouting.startSession(
-            source, maxHeight: maxHeight, audioOnly: audioOnly, externalPlayback: usesAirPlayRoute
-        ) else { return origin }
-        guard ownsPlayback(generation, videoID: video.id), !usesAirPlayRoute else {
+        let external = usesAirPlayRoute
+        let started = try await session.waitForProxy {
+            await StreamCacheRouting.startSession(source, maxHeight: maxHeight, audioOnly: audioOnly, externalPlayback: external)
+        }
+        guard let local = started else { return origin }
+        guard !usesAirPlayRoute else {
             await HLSCachingProxy.shared.endSession(matching: local)
             return origin
         }
@@ -127,22 +128,27 @@ extension PlaybackViewModel {
 
     /// Plays a previously cached or saved stream without YouTube metadata —
     /// used offline or when the metadata request fails.
-    func playSavedStreamIfAvailable(_ video: Video, generation: UInt,
-                                    seekTo: TimeInterval? = nil) async -> Bool {
+    func playSavedStreamIfAvailable(_ video: Video, session: PlaybackSession,
+                                    seekTo: TimeInterval? = nil) async throws -> Bool {
         let sourceItem = player.currentItem
         let seekAtRequest = seekSequence
         let anchorAtRequest = airPlayHandoffPosition()
-        guard ownsPlayback(generation, videoID: video.id), !usesAirPlayRoute,
-              let data = await StreamSegmentCache.shared.named(video: video.id, name: StreamSource.fileName),
-              ownsPlayback(generation, videoID: video.id), !usesAirPlayRoute,
+        guard !usesAirPlayRoute,
+              let data = try await session.wait({
+                  await StreamSegmentCache.shared.named(video: video.id, name: StreamSource.fileName)
+              }), !usesAirPlayRoute,
               seekTo == nil || player.currentItem === sourceItem,
               let source = try? JSONDecoder().decode(StreamSource.self, from: data) else { return false }
         let audioOnly = wantsAudioOnly(video)
-        guard let local = await HLSCachingProxy.shared.startSession(
-            videoID: video.id, masterURL: source.master, headers: source.headers,
-            preferredMaxHeight: nil, audioOnly: audioOnly, cacheOnly: settings.combatMode
-        ) else { return false }
-        guard ownsPlayback(generation, videoID: video.id), !usesAirPlayRoute,
+        let cacheOnly = settings.combatMode
+        let started = try await session.waitForProxy {
+            await HLSCachingProxy.shared.startSession(
+                videoID: video.id, masterURL: source.master, headers: source.headers,
+                preferredMaxHeight: nil, audioOnly: audioOnly, cacheOnly: cacheOnly
+            )
+        }
+        guard let local = started else { return false }
+        guard !usesAirPlayRoute,
               seekTo == nil || player.currentItem === sourceItem else {
             await HLSCachingProxy.shared.endSession(matching: local)
             return false
@@ -227,7 +233,7 @@ extension PlaybackViewModel {
         if userRequestedMode, wasReceiverSource {
             if wanted != requestedAudioOnlyMode, let id = airPlayReturnCoordinator.transition,
                modeRebuildID == id { cancelStreamTransition() }
-            airPlayReturnCoordinator.requestMode(videoID: video.id, generation: playbackGeneration,
+            airPlayReturnCoordinator.requestMode(videoID: video.id, generation: session.number,
                 from: requestedAudioOnlyMode, to: wanted, onPhone: !external && !localReturnBlocked)
         }
         requestedAudioOnlyMode = wanted
@@ -250,13 +256,13 @@ extension PlaybackViewModel {
               mustLeaveLoopback || (!isLoading && !isQualityChangePending && player.currentItem?.status == .readyToPlay)
         else { return }
         let leavingExternal = wasReceiverSource && airPlayReturnCoordinator.shouldReturnToLocal(
-            videoID: video.id, generation: playbackGeneration, audioOnly: wanted,
+            videoID: video.id, generation: session.number, audioOnly: wanted,
             external: external, interrupted: localReturnBlocked
         )
         guard mustLeaveLoopback || (receipt != nil && receipt != wanted) || leavingExternal else { return }
         if mustLeaveLoopback {
             returnFromExternalVideoID = video.id
-            airPlayReturnCoordinator.rememberLocalAudioOnly(wanted, videoID: video.id, generation: playbackGeneration)
+            airPlayReturnCoordinator.rememberLocalAudioOnly(wanted, videoID: video.id, generation: session.number)
         }
         scheduleStreamTransition(video: video, returningFromExternal: leavingExternal)
     }
@@ -275,7 +281,7 @@ extension PlaybackViewModel {
         cancelPendingStreamRecovery()
         cancelStreamTransition()
         qualityManager.cancel()
-        let generation = playbackGeneration
+        let session = session
         let id = UUID()
         modeRebuildID = id
         if returningFromExternal { airPlayReturnCoordinator.begin(id) }
@@ -283,7 +289,7 @@ extension PlaybackViewModel {
         let external = usesAirPlayRoute
         let startingSeek = seekSequence
         let startPosition = pendingSeekTarget ?? savedPositionToRestore ?? airPlayHandoffPosition() ?? currentTime
-        streamTransitionTask = Task { @MainActor [weak self] in
+        streamTransitionTask = session.run { [weak self] in
             guard let self else { return }
             defer {
                 if self.modeRebuildID == id {
@@ -293,15 +299,14 @@ extension PlaybackViewModel {
                         if installed != nil { self.returnFromExternalVideoID = nil }
                     }
                     self.modeRebuildID = nil
-                    if self.ownsPlayback(generation, videoID: video.id),
+                    if session.isActive, !Task.isCancelled,
                        (self.requestedAudioOnlyMode != requested || self.usesAirPlayRoute != external) {
                         self.applyAudioOnlyDecision()
                     }
                 }
             }
-            guard self.ownsPlayback(generation, videoID: video.id) else { return }
             if returningFromExternal, !self.airPlayReturnCoordinator.shouldReturnToLocal(videoID: video.id,
-                generation: generation, audioOnly: requested, external: self.usesAirPlayRoute,
+                generation: session.number, audioOnly: requested, external: self.usesAirPlayRoute,
                 interrupted: self.isHandlingAudioInterruption || self.audioInterruptionState.externalRouteWasLost) { return }
             // Several taps can coalesce before this task even begins. Never
             // tear down a perfectly good session if the user came back to it.
@@ -322,7 +327,7 @@ extension PlaybackViewModel {
             } else if self.reloadableSource != nil {
                 await self.reloadHLSItem(seekTo: position, quality: self.settings.preferredQuality)
             } else if !self.usesAirPlayRoute {
-                _ = await self.playSavedStreamIfAvailable(video, generation: generation, seekTo: position)
+                _ = try await self.playSavedStreamIfAvailable(video, session: session, seekTo: position)
             } else if let source = self.streamCacheDirectSource {
                 // A saved stream may not have PlayerInfo; its stored origin is
                 // the only valid alternative to a phone-local AirPlay URL.

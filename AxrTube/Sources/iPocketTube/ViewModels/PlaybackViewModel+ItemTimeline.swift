@@ -77,7 +77,6 @@ struct AirPlaySeekVerification {
 final class AirPlaySeekOwner {
     struct DeferredStart { let intent: UInt; let rate: Float? }
     weak var item: AVPlayerItem?
-    let generation: UInt
     let sequence: UInt
     let target: Double
     var holdsStart: Bool
@@ -89,9 +88,8 @@ final class AirPlaySeekOwner {
         return onVerified
     }
 
-    init(item: AVPlayerItem, generation: UInt, sequence: UInt, target: Double, holdsStart: Bool) {
+    init(item: AVPlayerItem, sequence: UInt, target: Double, holdsStart: Bool) {
         self.item = item
-        self.generation = generation
         self.sequence = sequence
         self.target = target
         self.holdsStart = holdsStart
@@ -101,7 +99,7 @@ final class AirPlaySeekOwner {
 extension PlaybackViewModel {
     func ownsAirPlaySeek(_ owner: AirPlaySeekOwner) -> Bool {
         airPlaySeekOwner === owner && owner.item != nil && player.currentItem === owner.item
-            && playbackGeneration == owner.generation && seekSequence == owner.sequence
+            && seekSequence == owner.sequence
             && pendingSeekTarget == owner.target
     }
 
@@ -109,7 +107,7 @@ extension PlaybackViewModel {
     func cancelVerifiedAirPlaySeek() {
         guard let owner = airPlaySeekOwner else { return }
         airPlaySeekOwner = nil
-        if playbackGeneration == owner.generation, seekSequence == owner.sequence {
+        if seekSequence == owner.sequence {
             playbackSeekDeadlineTask?.cancel()
             playbackSeekDeadlineTask = nil
             pendingSeekTarget = nil

@@ -205,14 +205,14 @@ extension PlaybackViewModel {
     func noteAirPlayBufferStall(for item: AVPlayerItem) {
         guard hasAirPlayAudioOutput, item.status == .readyToPlay else { return }
         recentAirPlayBufferStall = AirPlayBufferStallSignal(
-            item: ObjectIdentifier(item), playback: playbackGeneration, audio: audioInterruptionGeneration,
+            item: ObjectIdentifier(item), playback: session.number, audio: audioInterruptionGeneration,
             instant: ContinuousClock().now
         )
     }
 
     func hasRecentAirPlayBufferStall(for item: AVPlayerItem) -> Bool {
         guard hasAirPlayAudioOutput, let signal = recentAirPlayBufferStall,
-              signal.item == ObjectIdentifier(item), signal.playback == playbackGeneration,
+              signal.item == ObjectIdentifier(item), signal.playback == session.number,
               signal.audio == audioInterruptionGeneration else { return false }
         return signal.instant.duration(to: ContinuousClock().now) <= .seconds(1)
     }
@@ -224,11 +224,11 @@ extension PlaybackViewModel {
 
     private func airPlayTimelineOwner(_ item: AVPlayerItem) -> AirPlayVODTimeline.Owner? {
         guard player.currentItem === item, item.status == .readyToPlay,
-              !isLoading, !isSwappingItem, !isQualityChangePending, !isScrubbing,
+              !isLoading, !isQualityChangePending, !isScrubbing,
               pendingSeekTarget == nil, !videoEnded, !loopsCurrentItem, !settings.loopEnabled,
               let video = currentVideo, parkedVideoId == nil,
               AirPlayVODTimeline.supportsVOD(isLive: video.isLive, duration: item.duration.seconds) else { return nil }
-        return .init(video: video.id, item: ObjectIdentifier(item), playback: playbackGeneration, seek: seekSequence)
+        return .init(video: video.id, item: ObjectIdentifier(item), playback: session.number, seek: seekSequence)
     }
 
     /// Stage the last actual clock on a real external-output episode only.

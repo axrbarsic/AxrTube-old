@@ -22,10 +22,10 @@ extension PlaybackViewModel {
         if settings.combatMode { scheduleCombatRecovery(); return }
         if sourceFailed { noteSourceFailure() }
         sourceSearchTask?.cancel()
-        let generation = playbackGeneration
+        let session = session
         let id = UUID()
         sourceSearchID = id
-        sourceSearchTask = Task { @MainActor [weak self] in
+        sourceSearchTask = session.run { [weak self] in
             guard let self else { return }
             defer {
                 if self.sourceSearchID == id {
@@ -33,8 +33,7 @@ extension PlaybackViewModel {
                     self.sourceSearchTask = nil
                 }
             }
-            guard self.ownsPlayback(generation, videoID: video.id) else { return }
-            await self.searchSource(video: video, error: error, generation: generation)
+            try await self.searchSource(video: video, error: error, session: session)
         }
     }
 
@@ -47,7 +46,7 @@ extension PlaybackViewModel {
         playerLog.notice("[source] отказал \(source.key), сыграно \(Int(watched)) с")
     }
 
-    private func searchSource(video: Video, error original: Error?, generation: UInt) async {
+    private func searchSource(video: Video, error original: Error?, session: PlaybackSession) async throws {
         let position = pendingSeekTarget ?? savedPositionToRestore
             ?? (usesAirPlayRoute ? airPlayHandoffPosition() : nil) ?? currentTime
         if position > 0 { savedPositionToRestore = position }
@@ -58,21 +57,19 @@ extension PlaybackViewModel {
         do {
             while sourceAttempts.canSearch {
                 sourceAttempts.beginSearch()
-                let source = try await sourceResolver.resolve(sourceRequest(for: video))
-                guard ownsPlayback(generation, videoID: video.id) else { return }
+                let request = sourceRequest(for: video)
+                let source = try await session.wait { try await self.sourceResolver.resolve(request) }
                 let isFirstAnswer = playerInfo == nil
-                adoptSource(source, video: video, generation: generation)
+                adoptSource(source, session: session)
                 if isFirstAnswer { autoApplyCaptionPreference(tracks: source.info.captionTracks) }
-                if await installSource(source, video: video, generation: generation) { return }
-                guard ownsPlayback(generation, videoID: video.id) else { return }
+                if try await installSource(source, video: video, session: session) { return }
                 noteSourceFailure()
             }
             failSourceSearch(original ?? PlaybackTransportError.failedWhilePlaying)
         } catch {
-            guard ownsPlayback(generation, videoID: video.id), !(error is CancellationError) else { return }
+            guard !(error is CancellationError) else { throw error }
             playerLog.error("[source] поиск не удался: \(String(describing: error))")
-            if await playSavedStreamIfAvailable(video, generation: generation) { return }
-            guard ownsPlayback(generation, videoID: video.id) else { return }
+            if try await playSavedStreamIfAvailable(video, session: session) { return }
             failSourceSearch(error)
         }
     }

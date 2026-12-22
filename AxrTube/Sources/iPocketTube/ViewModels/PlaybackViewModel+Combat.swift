@@ -36,7 +36,7 @@ struct CombatResolution: Sendable {
     }
 }
 
-private enum CombatStart { case started, unusable, noData, superseded }
+private enum CombatStart { case started, unusable, noData }
 
 extension PlaybackViewModel {
     /// Запас самого AVPlayer. Основной запас на случай обрыва лежит на диске.
@@ -53,35 +53,38 @@ extension PlaybackViewModel {
         #endif
     }
 
-    func loadCombatAudio(_ video: Video, generation: UInt) async {
+    func loadCombatAudio(_ video: Video, session: PlaybackSession) async throws {
         availableFormats = []
         selectedFormat = nil
-        loadCombatSponsorSegments(video, generation: generation)
+        loadCombatSponsorSegments(video, session: session)
         if playCompletedDownload(video) { return }
         let preferred = settings.preferredAudioLanguage
         let offline = !NetworkPathObserver.shared.isAvailable
-        if let saved = await HLSCachingProxy.shared.savedCombatTrack(
-            video: video.id, preferredLanguage: preferred, requireComplete: !offline
-        ) {
-            guard ownsPlayback(generation, videoID: video.id), settings.combatMode else { return }
+        let saved = try await session.wait {
+            await HLSCachingProxy.shared.savedCombatTrack(
+                video: video.id, preferredLanguage: preferred, requireComplete: !offline
+            )
+        }
+        if let saved {
             if let known = video.duration, known > 0 { duration = known }
-            switch await startCombat(saved, isHLS: true, video: video, generation: generation, cacheOnly: !offline) {
-            case .started, .superseded: return
+            switch try await startCombat(saved, isHLS: true, video: video, session: session, cacheOnly: !offline) {
+            case .started: return
             case .unusable, .noData: break
             }
         }
         do {
-            let resolved = try await CombatResolution.resolve(api: api, videoID: video.id, preferred: preferred)
-            guard ownsPlayback(generation, videoID: video.id), settings.combatMode else { return }
+            let resolved = try await session.wait {
+                try await CombatResolution.resolve(api: self.api, videoID: video.id, preferred: preferred)
+            }
             playerInfo = resolved.info
             // Только список: сам текст загрузится, когда откроют стенограмму.
             availableCaptions = resolved.info.captionTracks
             // Источника нет вообще: повторять бессмысленно.
             guard !resolved.tracks.isEmpty else { failCombatAudio(); return }
             for source in resolved.tracks {
-                switch await startCombat(source.track, isHLS: source.isHLS, video: resolved.info.video,
-                                         generation: generation, cacheOnly: false) {
-                case .started, .superseded: return
+                switch try await startCombat(source.track, isHLS: source.isHLS, video: resolved.info.video,
+                                             session: session, cacheOnly: false) {
+                case .started: return
                 case .unusable: continue
                 // Медленная сеть не повод брать дорожку тяжелее.
                 case .noData: scheduleCombatRecovery(); return
@@ -89,7 +92,7 @@ extension PlaybackViewModel {
             }
             scheduleCombatRecovery()
         } catch {
-            guard !(error is CancellationError), ownsPlayback(generation, videoID: video.id), settings.combatMode else { return }
+            guard !(error is CancellationError) else { throw error }
             if error is URLError || (error as NSError).domain == NSURLErrorDomain { scheduleCombatRecovery() } else { failCombatAudio() }
         }
     }
@@ -107,36 +110,35 @@ extension PlaybackViewModel {
         return true
     }
 
-    private func loadCombatSponsorSegments(_ video: Video, generation: UInt) {
+    private func loadCombatSponsorSegments(_ video: Video, session: PlaybackSession) {
         guard settings.sponsorBlockEnabled, sponsorSegments.isEmpty || phase2Task == nil,
               video.channelId.map({ settings.sponsorBlockExcludedChannels.keys.contains($0) }) != true else { return }
         sponsorSegments = []
-        phase2Task = Task { [weak self] in
+        phase2Task = session.run { [weak self] in
             guard let self else { return }
-            let segments = await sponsorBlock.fetchSegments(videoId: video.id, categories: settings.activeSponsorCategories)
-            guard ownsPlayback(generation, videoID: video.id), settings.combatMode else { return }
+            let segments = try await session.wait {
+                await self.sponsorBlock.fetchSegments(videoId: video.id, categories: self.settings.activeSponsorCategories)
+            }
             sponsorSegments = segments.filter { $0.end - $0.start >= settings.sponsorBlockMinSegmentDuration }
         }
     }
 
-    private func startCombat(_ track: CombatAudioTrack, isHLS: Bool, video: Video, generation: UInt,
-                             cacheOnly: Bool) async -> CombatStart {
+    private func startCombat(_ track: CombatAudioTrack, isHLS: Bool, video: Video, session: PlaybackSession,
+                             cacheOnly: Bool) async throws -> CombatStart {
         let api = api, preferred = settings.preferredAudioLanguage, videoID = video.id, key = track.key
         var local: URL?
         if isHLS || DirectFileHLS.isFile(track.url) {
-            local = await HLSCachingProxy.shared.startSession(
-                videoID: videoID, masterURL: track.url, headers: CombatResolution.headers, preferredMaxHeight: nil,
-                audioOnly: true, cacheOnly: cacheOnly, direct: track, isLive: video.isLive,
-                startAt: video.isLive ? 0 : (savedPositionToRestore ?? 0),
-                refresh: {
-                    try? await CombatResolution.resolve(api: api, videoID: videoID, preferred: preferred)
-                        .tracks.first { $0.track.key == key }?.track.url
-                }
-            )
-        }
-        guard ownsPlayback(generation, videoID: videoID), settings.combatMode else {
-            if let local { await HLSCachingProxy.shared.endSession(matching: local) }
-            return .superseded
+            let startAt = video.isLive ? 0 : (savedPositionToRestore ?? 0)
+            local = try await session.waitForProxy {
+                await HLSCachingProxy.shared.startSession(
+                    videoID: videoID, masterURL: track.url, headers: CombatResolution.headers, preferredMaxHeight: nil,
+                    audioOnly: true, cacheOnly: cacheOnly, direct: track, isLive: video.isLive, startAt: startAt,
+                    refresh: {
+                        try? await CombatResolution.resolve(api: api, videoID: videoID, preferred: preferred)
+                            .tracks.first { $0.track.key == key }?.track.url
+                    }
+                )
+            }
         }
         let asset = local.map { AVURLAsset(url: $0) }
             ?? AVURLAsset(url: track.url, options: ["AVURLAssetHTTPHeaderFieldsKey": CombatResolution.headers])
@@ -145,11 +147,13 @@ extension PlaybackViewModel {
         item.canUseNetworkResourcesForLiveStreamingWhilePaused = false
         item.audioTimePitchAlgorithm = .spectral
         ensureCacheProgressUpdates()
-        player.replaceCurrentItem(with: item)
-        let status = await Self.waitForPlaybackItemStatus(item, timeout: .seconds(cacheOnly ? 8 : 40))
-        guard ownsPlayback(generation, videoID: videoID), settings.combatMode, player.currentItem === item else { return .superseded }
+        engine.install(item)
+        let status = try await session.wait {
+            await Self.waitForPlaybackItemStatus(item, timeout: .seconds(cacheOnly ? 8 : 40))
+        }
+        guard player.currentItem === item else { throw CancellationError() }
         guard status == .readyToPlay else {
-            player.replaceCurrentItem(with: nil)
+            engine.install(nil)
             return status == .failed && NetworkPathObserver.shared.isAvailable ? .unusable : .noData
         }
         observeItemLifecycle(item)
@@ -169,22 +173,22 @@ extension PlaybackViewModel {
     func loadCombatTranscriptIfNeeded() async {
         guard settings.combatMode, let video = currentVideo, captionsManager.captionCues.isEmpty,
               captionsManager.selectedCaption == nil else { return }
-        let generation = playbackGeneration
+        let session = session
         if availableCaptions.isEmpty,
-           let info = try? await api.fetchStartupPlayerInfo(videoId: video.id) {
-            guard ownsPlayback(generation, videoID: video.id) else { return }
+           let info = try? await session.wait({ try await self.api.fetchStartupPlayerInfo(videoId: video.id) }) {
             availableCaptions = info.captionTracks
         }
+        guard session.isActive else { return }
         autoApplyCaptionPreference(tracks: availableCaptions)
     }
 
     /// Рекомендации (~100–250 КБ) запрашиваются, только когда они понадобились.
     func loadCombatRecommendations() async {
         guard settings.combatMode, relatedVideos.isEmpty, let video = currentVideo else { return }
-        let generation = playbackGeneration
+        let session = session
         var found = (try? await api.fetchNextInfo(videoId: video.id))?.relatedVideos ?? []
         if found.isEmpty, !video.title.isEmpty { found = (try? await api.search(query: video.title))?.videos ?? [] }
-        guard ownsPlayback(generation, videoID: video.id) else { return }
+        guard session.isActive, !Task.isCancelled else { return }
         relatedVideos = found.filter { $0.id != video.id }
         hasNext = !relatedVideos.isEmpty
     }

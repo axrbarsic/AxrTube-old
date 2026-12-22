@@ -269,7 +269,7 @@ extension PlaybackViewModel {
         }
 
         let token = audioInterruptionGeneration
-        let playback = playbackGeneration
+        let session = session
         let position = max(0, pendingSeekTarget ?? savedPositionToRestore ?? airPlayHandoffPosition() ?? currentTime)
         let replacement: AVPlayerItem
         if useFreshItem {
@@ -286,12 +286,7 @@ extension PlaybackViewModel {
         audioRecoveryVerificationTask?.cancel()
         player.pause()
         isPlaying = false
-        isSwappingItem = true
-        player.replaceCurrentItem(with: nil)
-        player.replaceCurrentItem(with: replacement)
-        // This flag covers the synchronous graph swap, not its asynchronous
-        // seek. A cancelled seek or a new selection must not strand the flag.
-        isSwappingItem = false
+        engine.reinstall(replacement)
         observeItemLifecycle(replacement)
         AudioDiagnostics.shared.record(
             event: "recovery.graph.rebuilt",
@@ -303,7 +298,7 @@ extension PlaybackViewModel {
         let finish: @Sendable () -> Void = { [weak self, weak replacement] in
             Task { @MainActor [weak self, weak replacement] in
                 guard let self, let replacement, self.player.currentItem === replacement,
-                      self.ownsPlayback(playback) else { return }
+                      session.isActive else { return }
                 guard self.audioInterruptionGeneration == token else {
                     AudioDiagnostics.shared.record(
                         event: "recovery.graph.staleCompletion",

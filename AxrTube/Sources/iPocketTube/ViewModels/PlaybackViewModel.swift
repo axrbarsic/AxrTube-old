@@ -250,8 +250,6 @@ public final class PlaybackViewModel {
     var history: [Video] = []
     /// The video currently loaded (nil before first load).
     var currentVideo: Video? = nil
-    /// A→B→A must not let the first A publish into the last A's session.
-    @ObservationIgnored var playbackGeneration: UInt = 0
     /// Источник, который сейчас в плеере; `nil` у загруженных и сохранённых роликов.
     @ObservationIgnored var playingSource: ResolvedStream?
     @ObservationIgnored var sourceAttempts = StreamAttempts()
@@ -262,7 +260,10 @@ public final class PlaybackViewModel {
 
     // MARK: - AVPlayer
 
-    public let player = AVPlayer()
+    @ObservationIgnored let engine = PlaybackEngine()
+    public var player: AVPlayer { engine.player }
+    /// Работа над текущим выбором ролика; см. `PlaybackSession`.
+    var session: PlaybackSession { engine.session }
     @ObservationIgnored nonisolated(unsafe) var timeObserver: Any?
     @ObservationIgnored nonisolated(unsafe) var durationItemObservation: NSKeyValueObservation?
     @ObservationIgnored nonisolated(unsafe) var audioSessionObserver: Any?
@@ -306,7 +307,7 @@ public final class PlaybackViewModel {
     @ObservationIgnored weak var playbackProgressItem: AVPlayerItem?
     @ObservationIgnored var playbackProgressIntent: UInt?
     @ObservationIgnored nonisolated(unsafe) var localTransportRepairTask: Task<Void, Never>?
-    @ObservationIgnored var localTransportRepairGeneration: UInt?
+    @ObservationIgnored var localTransportRepairUsed = false
     @ObservationIgnored var localTransportRepairTarget: (position: TimeInterval, sequence: UInt)?
     @ObservationIgnored nonisolated(unsafe) var playbackSeekDeadlineTask: Task<Void, Never>?
     @ObservationIgnored var airPlaySeekOwner: AirPlaySeekOwner?
@@ -364,9 +365,6 @@ public final class PlaybackViewModel {
         get { qualityManager.qualityTask }
         set { qualityManager.qualityTask = newValue }
     }
-    /// True while `replaceCurrentItem` is executing; guards the rate observer from
-    /// treating the transient rate-drop as an unexpected external pause.
-    var isSwappingItem: Bool = false
     @ObservationIgnored var audioInterruptionState = AudioInterruptionStateMachine()
     /// True while an AVAudioSession interruption owns the route. Suppresses stall
     /// recovery so an intentional pause is never turned into ghost playback.
@@ -542,8 +540,8 @@ public final class PlaybackViewModel {
         #else
         let cam = CaptionsManager()
         #endif
-        let aqm = PlaybackQualityManager(player: player)
-        let atm = AudioTrackManager(player: player)
+        let aqm = PlaybackQualityManager(host: engine)
+        let atm = AudioTrackManager(player: engine.player)
         self.sponsorBlockManager = sbm
         self.captionsManager = cam
         #if os(iOS)
@@ -595,7 +593,7 @@ public final class PlaybackViewModel {
     }
 
     deinit {
-        if let obs = timeObserver { player.removeTimeObserver(obs) }
+        if let obs = timeObserver { engine.player.removeTimeObserver(obs) }
         durationItemObservation?.invalidate()
         durationObserverTask?.cancel()
         itemLifecycleTask?.cancel()
@@ -658,7 +656,7 @@ public final class PlaybackViewModel {
             }
             if parkedVideoId != nil {
                 endStreamCacheSession()
-                player.replaceCurrentItem(with: nil)
+                engine.install(nil)
                 parkedVideoId = nil
             }
         }

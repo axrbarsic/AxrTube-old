@@ -154,18 +154,17 @@ struct PlaybackTransportLifecycleTests {
         let url = try #require(video.localFileURL)
         let item = AVPlayerItem(url: url)
         vm.player.replaceCurrentItem(with: item)
-        let generation = vm.playbackGeneration
 
-        #expect(!vm.recoverInstalledFileAtStartup(item, generation: generation &+ 1))
+        #expect(!vm.recoverInstalledFileAtStartup(AVPlayerItem(url: url)))
         vm.pausePlayback(reason: "test pause")
-        #expect(!vm.recoverInstalledFileAtStartup(item, generation: generation))
+        #expect(!vm.recoverInstalledFileAtStartup(item))
         vm.audioInterruptionState.selectedItem()
-        #expect(vm.recoverInstalledFileAtStartup(item, generation: generation))
-        #expect(vm.recoverInstalledFileAtStartup(item, generation: generation))
+        #expect(vm.recoverInstalledFileAtStartup(item))
+        #expect(vm.recoverInstalledFileAtStartup(item))
         try await waitUntil { vm.player.currentItem !== item && vm.localTransportRepairTask == nil }
         let replacement = try #require(vm.player.currentItem)
         #expect((replacement.asset as? AVURLAsset)?.url == url)
-        #expect(!vm.recoverInstalledFileAtStartup(replacement, generation: generation))
+        #expect(!vm.recoverInstalledFileAtStartup(replacement))
         #expect(vm.sourceSearchTask == nil)
     }
 
@@ -177,7 +176,7 @@ struct PlaybackTransportLifecycleTests {
             .appendingPathComponent("different.m4a")
         let item = AVPlayerItem(url: try fixtureURL())
         vm.player.replaceCurrentItem(with: item)
-        #expect(!vm.recoverInstalledFileAtStartup(item, generation: vm.playbackGeneration))
+        #expect(!vm.recoverInstalledFileAtStartup(item))
         #expect(vm.localTransportRepairTask == nil)
         #expect(vm.sourceSearchTask == nil)
     }
@@ -257,12 +256,11 @@ struct PlaybackTransportLifecycleTests {
         try await waitUntil { item.status == .readyToPlay }
         vm.pausePlayback(reason: "test pause")
         vm.currentTime = 4.25
-        let generation = vm.playbackGeneration
         // Inject two genuine failures for the same graph before its repair runs.
         for target in [10.0, 25.0] {
             vm.seekSequence &+= 1
             vm.pendingSeekTarget = target
-            vm.finishPlaybackSeek(item, generation: generation, sequence: vm.seekSequence, target: target, finished: false)
+            vm.finishPlaybackSeek(item, sequence: vm.seekSequence, target: target, finished: false)
         }
         #expect(vm.localTransportRepairTask != nil)
         try await waitUntil { vm.player.currentItem !== item && vm.pendingSeekTarget == nil && abs(vm.currentTime - 25) < 0.1 }
@@ -283,7 +281,7 @@ struct PlaybackTransportLifecycleTests {
         try await waitUntil { vm.pendingSeekTarget == nil && abs(vm.currentTime - 20) < 0.1 }
         let stale = vm.seekSequence
         vm.seek(to: 0)
-        vm.finishPlaybackSeek(item, generation: vm.playbackGeneration, sequence: stale, target: 20, finished: false)
+        vm.finishPlaybackSeek(item, sequence: stale, target: 20, finished: false)
         try await waitUntil { vm.pendingSeekTarget == nil && vm.currentTime < 0.1 }
         #expect(vm.localTransportRepairTask == nil)
     }
@@ -307,16 +305,6 @@ struct PlaybackTransportLifecycleTests {
         #expect(vm.player.rate == 0)
         #expect(vm.playbackProgressTask == nil)
         #expect(!vm.isPlaying)
-    }
-
-    @Test func generationInvalidationReleasesAnAbandonedSwap() {
-        let vm = makePlayer()
-        defer { vm.stop(discardItem: true) }
-        let old = vm.playbackGeneration
-        vm.isSwappingItem = true
-        vm.invalidatePlaybackWork()
-        #expect(!vm.isSwappingItem)
-        #expect(!vm.ownsPlayback(old))
     }
 
     private func fixtureURL() throws -> URL {

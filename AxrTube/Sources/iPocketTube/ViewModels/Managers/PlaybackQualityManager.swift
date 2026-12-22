@@ -4,17 +4,6 @@ import iPocketTubeCore
 
 private let playerLog = CrashlyticsLogger(category: "Player")
 
-// MARK: - Player Abstraction
-
-/// Abstracts `AVPlayer.replaceCurrentItem(with:)` so `PlaybackQualityManager` can be
-/// tested without real network or playback. `AVPlayer` satisfies this via the extension
-/// below; tests supply a `MockPlayer`.
-protocol PlayerItemSwappable: AnyObject {
-    var rate: Float { get set }
-    func replaceCurrentItem(with item: AVPlayerItem?)
-}
-extension AVPlayer: PlayerItemSwappable {}
-
 // MARK: - QualityContext
 
 /// Read-only (and narrowly write-accessible) context that `PlaybackQualityManager` pulls
@@ -56,10 +45,7 @@ protocol QualityEventHandler: AnyObject {
         quality: AppSettings.VideoQuality,
         hasAppliedH264Cap: Bool  // snapshot: avoid race with qualityManager.hasAppliedH264Cap
     ) async
-    /// Written by `reloadHLSItem` around `player.replaceCurrentItem` to suppress
-    /// rate-observer false positives during the item swap.
-    var isSwappingItem: Bool { get set }
-    /// True from the moment `replaceCurrentItem` is called for a quality switch until
+    /// True from the moment the new item is installed for a quality switch until
     /// `qualityItemDidBecomeReady` handles the new item. The periodic time observer
     /// suspends `currentTime` updates while this is true, preserving the last known
     /// position so that a user seek during the transition is not overwritten by a
@@ -110,13 +96,14 @@ final class PlaybackQualityManager {
     // MARK: - Dependencies
 
     @ObservationIgnored weak var delegate: (any QualityDelegate)?
-    let player: any PlayerItemSwappable
+    @ObservationIgnored let host: any PlaybackItemHost
+    private var player: AVPlayer { host.player }
     @ObservationIgnored let session: URLSession
 
     // MARK: - Init
 
-    init(player: any PlayerItemSwappable, session: URLSession = .shared) {
-        self.player = player
+    init(host: any PlaybackItemHost, session: URLSession = .shared) {
+        self.host = host
         self.session = session
     }
 
@@ -156,12 +143,10 @@ final class PlaybackQualityManager {
     private func install(_ item: AVPlayerItem, at time: TimeInterval,
                          quality: AppSettings.VideoQuality, generation: UInt) {
         guard ownsTransition(generation) else { return }
-        let previousProxyURL = ((player as? AVPlayer)?.currentItem?.asset as? AVURLAsset)?.url
+        let previousProxyURL = (player.currentItem?.asset as? AVURLAsset)?.url
         let nextURL = (item.asset as? AVURLAsset)?.url
         delegate?.isQualityChangePending = true
-        delegate?.isSwappingItem = true
-        player.replaceCurrentItem(with: item)
-        delegate?.isSwappingItem = false
+        host.install(item)
         if let previousProxyURL, previousProxyURL.host == "127.0.0.1", previousProxyURL != nextURL {
             Task { await HLSCachingProxy.shared.endSession(matching: previousProxyURL) }
         }
@@ -170,7 +155,7 @@ final class PlaybackQualityManager {
             guard let item else { return }
             let status = await PlaybackViewModel.waitForPlaybackItemStatus(item)
             guard let self, self.ownsTransition(generation) else { return }
-            if let av = self.player as? AVPlayer, av.currentItem !== item { return }
+            guard self.player.currentItem === item else { return }
             if status == .readyToPlay {
                 // A user seek may already have completed on the old stream
                 // while this replacement was being prepared. Zero is a valid target.
@@ -241,7 +226,7 @@ final class PlaybackQualityManager {
         let audioOnly = delegate?.streamsAudioOnlyNow ?? false
         let local = await StreamCacheRouting.startSession(
             source, maxHeight: quality.maxHeight, audioOnly: audioOnly,
-            externalPlayback: AirPlayRouting.isSelected(player as? AVPlayer)
+            externalPlayback: AirPlayRouting.isSelected(player)
         )
         // Файлы без прокси сыграть нельзя: пусть работает прежний элемент.
         guard var playURL = local ?? (source.kind == .files ? nil : source.url) else { return }
@@ -251,7 +236,7 @@ final class PlaybackQualityManager {
             }
             return
         }
-        if playURL.host == "127.0.0.1", AirPlayRouting.isSelected(player as? AVPlayer) {
+        if playURL.host == "127.0.0.1", AirPlayRouting.isSelected(player) {
             await HLSCachingProxy.shared.endSession(matching: playURL)
             guard ownsTransition(transition), source.kind != .files else { return }
             playURL = source.url

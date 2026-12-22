@@ -6,9 +6,9 @@
 587 AxrTube/Sources/iPocketTube/Services/TranscriptExportService.swift
 755 AxrTube/Sources/iPocketTube/Services/TranscriptSummaryService.swift
 592 AxrTube/Sources/iPocketTube/Services/VideoDownloadService.swift
-920 AxrTube/Sources/iPocketTube/ViewModels/PlaybackViewModel+Loading.swift
-1412 AxrTube/Sources/iPocketTube/ViewModels/PlaybackViewModel+NowPlaying.swift
-806 AxrTube/Sources/iPocketTube/ViewModels/PlaybackViewModel.swift
+905 AxrTube/Sources/iPocketTube/ViewModels/PlaybackViewModel+Loading.swift
+1407 AxrTube/Sources/iPocketTube/ViewModels/PlaybackViewModel+NowPlaying.swift
+804 AxrTube/Sources/iPocketTube/ViewModels/PlaybackViewModel.swift
 1088 AxrTube/Sources/iPocketTube/Views/Browse/VideoCardView.swift
 442 AxrTube/Sources/iPocketTube/Views/Channel/ChannelView.swift
 452 AxrTube/Sources/iPocketTube/Views/Common/AudioWaveformView.swift
@@ -42,7 +42,7 @@
 1035 AxrTube/Sources/iPocketTubeCore/InnerTubeAPI+VideoRenderers.swift
 444 AxrTube/Sources/iPocketTubeCore/InnerTubeAPI.swift
 886 AxrTube/Sources/iPocketTubeCore/LocalDubbing.swift
-735 AxrTube/Sources/iPocketTubeCore/SparseByteRangeCache.swift
+734 AxrTube/Sources/iPocketTubeCore/SparseByteRangeCache.swift
 429 AxrTube/Sources/iPocketTubeCore/StreamCache/HLSCachingProxy.swift
 669 AxrTube/Sources/iPocketTubeCore/TranscriptBook.swift
 525 AxrTube/Sources/iPocketTubeCore/TranscriptSummary.swift

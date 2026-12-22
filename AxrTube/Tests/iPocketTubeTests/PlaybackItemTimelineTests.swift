@@ -33,11 +33,12 @@ struct PlaybackItemTimelineTests {
         vm.load(video: first)
         try await waitUntil { vm.duration > 0 && vm.currentTime > 0.1 }
         vm.isQualityChangePending = true
+        let stale = vm.session
         vm.load(video: second)
         #expect(!vm.isQualityChangePending)
         try await waitUntil { vm.duration > 0 && vm.currentTime > 0.1 }
         let current = try #require(vm.player.currentItem)
-        await vm.loadAsync(video: first)
+        await #expect(throws: CancellationError.self) { try await vm.loadAsync(video: first, session: stale) }
         #expect(vm.player.currentItem === current)
         #expect(vm.currentVideoId == second.id)
 
@@ -80,7 +81,7 @@ struct PlaybackItemTimelineTests {
             vm.load(video: Video(id: id, title: id, channelTitle: "Fixture"))
             vm.loadTask?.cancel()
         }
-        let stale = vm.playbackGeneration
+        let stale = vm.session
         vm.playPrevious()
         vm.loadTask?.cancel()
         #expect(vm.currentVideoId == "B")
@@ -91,8 +92,8 @@ struct PlaybackItemTimelineTests {
 
         vm.load(video: Video(id: "C", title: "C", channelTitle: "Fixture"))
         vm.loadTask?.cancel()
-        #expect(!vm.ownsPlayback(stale, videoID: "C"))
-        #expect(vm.ownsPlayback(vm.playbackGeneration, videoID: "C"))
+        #expect(!stale.isActive)
+        #expect(vm.session.isActive && vm.session !== stale)
     }
 
     @Test func endedPlaybackDoesNotRestartWhenAppBecomesActive() {

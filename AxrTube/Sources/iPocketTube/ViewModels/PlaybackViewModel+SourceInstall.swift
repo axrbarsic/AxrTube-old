@@ -12,7 +12,7 @@ private let playerLog = CrashlyticsLogger(category: "Player")
 /// запуске, и после отказа. Откуда он взялся, решает `SourceResolver`.
 extension PlaybackViewModel {
     /// Показывает в интерфейсе то, что умеет источник: качества и описание.
-    func adoptSource(_ source: ResolvedStream, video: Video, generation: UInt) {
+    func adoptSource(_ source: ResolvedStream, session: PlaybackSession) {
         playingSource = source
         playerInfo = source.info
         selectedFormat = nil
@@ -22,10 +22,9 @@ extension PlaybackViewModel {
         case .hls:
             availableFormats = formats
             // Ответ плеера обещает больше качеств, чем есть в манифесте.
-            Task { [weak self] in
-                let variants = await self?.fetchHLSVariantURLs(url: source.url) ?? [:]
-                guard let self, self.ownsPlayback(generation, videoID: video.id),
-                      self.playingSource?.key == source.key, !variants.isEmpty else { return }
+            session.run { [weak self] in
+                let variants = try await session.wait { await self?.fetchHLSVariantURLs(url: source.url) ?? [:] }
+                guard let self, self.playingSource?.key == source.key, !variants.isEmpty else { return }
                 self.hlsVariantURLs = variants
                 self.availableFormats = self.availableFormats.filter { variants.keys.contains($0.height) }
                 if let selected = self.selectedFormat, variants[selected.height] == nil { self.selectedFormat = nil }
@@ -38,18 +37,15 @@ extension PlaybackViewModel {
         playerLog.notice("[source] \(source.key) formats=\(availableFormats.count) url=\(PlaybackURLDiagnostics.safeSummary(source.url))")
     }
 
-    /// `false`: источник некому отдать (файлам нужен прокси) либо ролик сменился.
-    func installSource(_ source: ResolvedStream, video: Video, generation: UInt) async -> Bool {
+    /// `false`: источник некому отдать (файлам нужен прокси).
+    func installSource(_ source: ResolvedStream, video: Video, session: PlaybackSession) async throws -> Bool {
         let maxHeight = settings.preferredQuality == .auto ? nil : settings.preferredQuality.maxHeight
         if let maxHeight { selectedFormat = availableFormats.first { $0.height <= maxHeight } }
         lastAttemptedStreamURL = source.url
         let audioOnly = wantsAudioOnly(video)
-        let url = await streamCachePlaybackURL(for: video, source: source, maxHeight: maxHeight, audioOnly: audioOnly)
-        guard ownsPlayback(generation, videoID: video.id) else {
-            if let url, url.host == "127.0.0.1" { await HLSCachingProxy.shared.endSession(matching: url) }
-            return false
-        }
-        guard let url else { return false }
+        guard let url = try await streamCachePlaybackURL(
+            for: video, source: source, maxHeight: maxHeight, audioOnly: audioOnly, session: session
+        ) else { return false }
 
         let item = AVPlayerItem(asset: AVURLAsset(
             url: url, options: ["AVURLAssetHTTPHeaderFieldsKey": source.headers]
@@ -63,13 +59,11 @@ extension PlaybackViewModel {
         }
         noteConfiguredProxy(url, audioOnly: audioOnly)
         isQualityChangePending = false
-        isSwappingItem = true
-        player.replaceCurrentItem(with: item)
-        isSwappingItem = false
+        engine.install(item)
         duration = source.info.video.duration ?? 0
         // Приёмнику нельзя начинать с нуля, если есть сохранённое место.
         let startsWhenReady = usesAirPlayRoute && !video.isLive && (savedPositionToRestore ?? 0) > 2
-        observeSourceReadiness(item, source: source, video: video, generation: generation, startsWhenReady: startsWhenReady)
+        observeSourceReadiness(item, source: source, video: video, session: session, startsWhenReady: startsWhenReady)
         observeItemLifecycle(item)
         #if canImport(UIKit)
         setupRemoteCommandCenter()
@@ -85,11 +79,11 @@ extension PlaybackViewModel {
     }
 
     private func observeSourceReadiness(_ item: AVPlayerItem, source: ResolvedStream, video: Video,
-                                        generation: UInt, startsWhenReady: Bool) {
+                                        session: PlaybackSession, startsWhenReady: Bool) {
         itemObserverTask?.cancel()
-        itemObserverTask = Task { [weak self] in
-            let status = await Self.waitForPlaybackItemStatus(item, timeout: .seconds(20))
-            guard let self, self.ownsPlayback(generation, videoID: video.id), self.player.currentItem === item else { return }
+        itemObserverTask = session.run { [weak self] in
+            let status = try await session.wait { await Self.waitForPlaybackItemStatus(item, timeout: .seconds(20)) }
+            guard let self, self.player.currentItem === item else { return }
             guard status == .readyToPlay else {
                 playerLog.error("[source] \(source.key) не открылся: \(String(describing: (item.error as NSError?)?.code))")
                 // Сторож воспроизведения мог заметить отказ раньше.
@@ -102,7 +96,7 @@ extension PlaybackViewModel {
             self.loadAudioTracks(from: item)
             self.isLoading = false
             self.applyAudioOnlyDecision()
-            await self.raiseQuality(of: item, source: source, video: video, generation: generation)
+            try await self.raiseQuality(of: item, source: source, session: session)
         }
     }
 
@@ -125,9 +119,9 @@ extension PlaybackViewModel {
     }
 
     /// Подсказка меняется на том же элементе, поэтому картинка не прерывается.
-    private func raiseQuality(of item: AVPlayerItem, source: ResolvedStream, video: Video, generation: UInt) async {
-        try? await Task.sleep(for: .milliseconds(800))
-        guard ownsPlayback(generation, videoID: video.id), player.currentItem === item else { return }
+    private func raiseQuality(of item: AVPlayerItem, source: ResolvedStream, session: PlaybackSession) async throws {
+        try await session.sleep(.milliseconds(800))
+        guard player.currentItem === item else { return }
         if timeToHighQualityMs == 0 { timeToHighQualityMs = Int(Date().timeIntervalSince(videoLoadStartedAt) * 1000) }
         // Большой запас вперёд: слабая сеть играет из буфера.
         item.preferredForwardBufferDuration = PlaybackBufferPolicy.videoForwardBuffer

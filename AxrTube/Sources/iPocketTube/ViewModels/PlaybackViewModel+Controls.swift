@@ -104,25 +104,24 @@ extension PlaybackViewModel {
         if !restoring { latestExplicitSeek = (seekSequence, target) }
         if isQualityChangePending { return }
         let sequence = seekSequence
-        let generation = playbackGeneration
         if usesAirPlayRoute {
             let hold = deferred != nil || (target > 2 && (restoring || transfer?.holdsStart == true))
-            let owner = AirPlaySeekOwner(item: item, generation: generation, sequence: sequence,
+            let owner = AirPlaySeekOwner(item: item, sequence: sequence,
                                          target: target, holdsStart: hold)
             owner.deferredStart = deferred
             owner.onVerified = systemCallback
             beginVerifiedAirPlaySeek(owner)
         } else {
-            issuePlaybackSeek(item, generation: generation, sequence: sequence, target: target)
+            issuePlaybackSeek(item, sequence: sequence, target: target)
         }
     }
 
     /// Only local seeks use AVFoundation completion as their success boundary.
-    private func issuePlaybackSeek(_ item: AVPlayerItem, generation: UInt, sequence: UInt, target: TimeInterval) {
+    private func issuePlaybackSeek(_ item: AVPlayerItem, sequence: UInt, target: TimeInterval) {
         playbackSeekDeadlineTask = Task { @MainActor [weak self, weak item] in
             try? await Task.sleep(for: .seconds(6))
             guard let self, let item, !Task.isCancelled else { return }
-            self.finishPlaybackSeek(item, generation: generation, sequence: sequence, target: target, finished: false,
+            self.finishPlaybackSeek(item, sequence: sequence, target: target, finished: false,
                                     cancelPending: true)
         }
         player.seek(
@@ -131,20 +130,20 @@ extension PlaybackViewModel {
         ) { [weak self, weak item] finished in
             Task { @MainActor [weak self, weak item] in
                 guard let self, let item else { return }
-                self.finishPlaybackSeek(item, generation: generation, sequence: sequence, target: target, finished: finished)
+                self.finishPlaybackSeek(item, sequence: sequence, target: target, finished: finished)
             }
         }
     }
 
-    func finishPlaybackSeek(_ item: AVPlayerItem, generation: UInt, sequence: UInt, target: TimeInterval,
+    func finishPlaybackSeek(_ item: AVPlayerItem, sequence: UInt, target: TimeInterval,
                             finished: Bool, cancelPending: Bool = false) {
-        guard ownsPlayback(generation), seekSequence == sequence, player.currentItem === item,
+        guard !Task.isCancelled, seekSequence == sequence, player.currentItem === item,
               pendingSeekTarget != nil, airPlaySeekOwner == nil else { return }
         // A local seek may have been submitted immediately before route handoff.
         // Do not accept its late success or repair a different transport underneath it.
         if usesAirPlayRoute, !isQualityChangePending {
             playbackSeekDeadlineTask?.cancel()
-            let owner = AirPlaySeekOwner(item: item, generation: generation, sequence: sequence,
+            let owner = AirPlaySeekOwner(item: item, sequence: sequence,
                                          target: target, holdsStart: false)
             beginVerifiedAirPlaySeek(owner)
             return
@@ -159,7 +158,7 @@ extension PlaybackViewModel {
             currentTime = PlaybackPositionPolicy.displayedPosition(observed: seconds.isFinite ? seconds : target,
                                                                   duration: duration)
             synchronizePlaybackTimeFromPlayer(reason: "seek completed")
-        } else if !repairLocalTransport(item, generation: generation, seekTo: target), playbackSceneState == .active {
+        } else if !repairLocalTransport(item, seekTo: target), playbackSceneState == .active {
             toastMessage = String(localized: "Couldn’t jump to that position. Try again.", bundle: .module)
         }
     }

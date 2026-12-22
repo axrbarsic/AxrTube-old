@@ -12,8 +12,8 @@ extension PlaybackViewModel {
     /// the partly downloaded segment and the forward buffer are kept.
     /// Single-flight: a new stall on the same item reuses the running watcher.
     func beginStallRecovery(item: AVPlayerItem, source: String) {
-        let generation = playbackGeneration
-        guard item.status == .readyToPlay, canRecoverStall(item, generation: generation) else { return }
+        let session = session
+        guard item.status == .readyToPlay, canRecoverStall(item) else { return }
         // A real download (not a loopback URL that can still fetch remote
         // segments) must never enter network-based recovery.
         if currentVideo?.localFileURL?.isFileURL == true, (item.asset as? AVURLAsset)?.url.isFileURL == true {
@@ -28,10 +28,10 @@ extension PlaybackViewModel {
         stallRecoveryItem = item
         let id = UUID()
         stallRecoveryID = id
-        stallRecoveryTask = Task { @MainActor [weak self, weak item] in
+        stallRecoveryTask = session.run { [weak self, weak item] in
             defer { self?.finishStallRecovery(id: id) }
             guard let item else { return }
-            await self?.runStallRecovery(item: item, generation: generation, source: source)
+            try await self?.runStallRecovery(item: item, session: session, source: source)
         }
     }
 
@@ -49,7 +49,7 @@ extension PlaybackViewModel {
         stallRecoveryID = nil
     }
 
-    private func runStallRecovery(item: AVPlayerItem, generation: UInt, source: String) async {
+    private func runStallRecovery(item: AVPlayerItem, session: PlaybackSession, source: String) async throws {
         let started = Date()
         var lastEnd = Self.bufferedEnd(of: item, at: currentTime)
         var lastGrowth = started
@@ -58,9 +58,9 @@ extension PlaybackViewModel {
         var lastResumeAhead: TimeInterval = -1
         // Let AVPlayer keep partial data during a long outage, but do not
         // leave a foreground session silently waiting when the budget ends.
-        while !Task.isCancelled, Date().timeIntervalSince(started) < 900 {
-            try? await Task.sleep(for: .seconds(1))
-            guard canRecoverStall(item, generation: generation) else { return }
+        while Date().timeIntervalSince(started) < 900 {
+            try await session.sleep(.seconds(1))
+            guard canRecoverStall(item) else { return }
             if player.timeControlStatus == .playing { return }
             if isScrubbing || pendingSeekTarget != nil { continue }
 
@@ -92,12 +92,11 @@ extension PlaybackViewModel {
                 lastGrowth = now
                 let t = currentTime
                 playerLog.notice("[stall] \(source): no data for \(StallRecoveryPolicy.progressWindow)s online — nudge#\(nudges) seek \(Int(t))s")
-                await player.seek(
-                    to: CMTime(seconds: t, preferredTimescale: 600),
-                    toleranceBefore: .zero,
-                    toleranceAfter: CMTime(seconds: 1, preferredTimescale: 600)
-                )
-                guard canRecoverStall(item, generation: generation) else { return }
+                _ = try await session.wait {
+                    await self.player.seek(to: CMTime(seconds: t, preferredTimescale: 600), toleranceBefore: .zero,
+                                           toleranceAfter: CMTime(seconds: 1, preferredTimescale: 600))
+                }
+                guard canRecoverStall(item) else { return }
                 requestPlaybackStart(expectedItem: item, reason: "\(source) nudge")
             case .escalate:
                 // Перезагрузка выбросила бы недокачанный сегмент.
@@ -112,15 +111,15 @@ extension PlaybackViewModel {
                 return
             }
         }
-        if canRecoverStall(item, generation: generation), playbackSceneState == .active,
+        if canRecoverStall(item), playbackSceneState == .active,
            player.timeControlStatus != .playing, !isScrubbing, pendingSeekTarget == nil {
-            failCurrentPlaybackItem(item, generation: generation, problem: .streamStalled)
+            failCurrentPlaybackItem(item, problem: .streamStalled)
         }
     }
 
-    private func canRecoverStall(_ item: AVPlayerItem, generation: UInt) -> Bool {
-        ownsPlayback(generation) && player.currentItem === item && !isQualityChangePending
-            && !isSwappingItem && !videoEnded && audioInterruptionState.allowsAutomaticPlayback
+    private func canRecoverStall(_ item: AVPlayerItem) -> Bool {
+        player.currentItem === item && !isQualityChangePending
+            && !videoEnded && audioInterruptionState.allowsAutomaticPlayback
             && (playbackSceneState != .background || settings.backgroundPlaybackEnabled)
     }
 

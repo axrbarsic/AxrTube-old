@@ -46,14 +46,14 @@ struct AirPlaySeekOwnershipTests {
         vm.player.replaceCurrentItem(with: item)
         defer { vm.cancelVerifiedAirPlaySeek(); vm.player.replaceCurrentItem(with: nil) }
         let owner = installOwner(vm, item: item, at: 412)
-        vm.finishPlaybackSeek(item, generation: owner.generation, sequence: owner.sequence,
+        vm.finishPlaybackSeek(item, sequence: owner.sequence,
                               target: 412, finished: true)
         #expect(vm.ownsAirPlaySeek(owner))
         #expect(vm.pendingSeekTarget == 412)
         vm.isQualityChangePending = true
         vm.seek(to: 35) // owned by the next graph; no actual player seek needed in this test
         #expect(!vm.ownsAirPlaySeek(owner))
-        vm.finishPlaybackSeek(item, generation: owner.generation, sequence: owner.sequence,
+        vm.finishPlaybackSeek(item, sequence: owner.sequence,
                               target: 412, finished: true)
         #expect(vm.pendingSeekTarget == 35)
     }
@@ -105,7 +105,7 @@ struct AirPlaySeekOwnershipTests {
     @MainActor private func installOwner(_ vm: PlaybackViewModel, item: AVPlayerItem, at target: Double) -> AirPlaySeekOwner {
         vm.pendingSeekTarget = target
         vm.seekSequence &+= 1
-        let owner = AirPlaySeekOwner(item: item, generation: vm.playbackGeneration, sequence: vm.seekSequence, target: target, holdsStart: true)
+        let owner = AirPlaySeekOwner(item: item, sequence: vm.seekSequence, target: target, holdsStart: true)
         vm.airPlaySeekOwner = owner
         return owner
     }

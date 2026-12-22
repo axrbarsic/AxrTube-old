@@ -19,13 +19,13 @@ extension PlaybackViewModel {
     /// timestamp nor the UI's projected scrub position or metadata duration.
     func sampleWatchedPlayback() {
         guard let item = watchedPlayerItem, player.currentItem === item,
-              watchedGeneration == playbackGeneration, let id = currentVideo?.id,
+              watchedGeneration == session.number, let id = currentVideo?.id,
               watchedVideoID == id, item.status == .readyToPlay else { return }
         let isPlaying = player.timeControlStatus == .playing && !isScrubbing
             && pendingSeekTarget == nil && !isLoading && !isQualityChangePending && parkedVideoId == nil
         SavedStreamService.shared.playbackProgress(
             videoID: id, time: item.currentTime().seconds, duration: item.duration.seconds,
-            rate: Double(player.rate), transport: playbackGeneration, isPlaying: isPlaying
+            rate: Double(player.rate), transport: session.number, isPlaying: isPlaying
         )
     }
 }

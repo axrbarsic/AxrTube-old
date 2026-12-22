@@ -64,17 +64,17 @@ extension PlaybackViewModel {
     /// whether it came from a local file, quality switch or a fallback.
     func observeItemLifecycle(_ item: AVPlayerItem) {
         detachItemLifecycle()
-        let generation = playbackGeneration
+        let session = session
         if player.currentItem === item {
             moveWatchedOwner(to: currentVideo?.id)
             watchedPlayerItem = item
-            watchedGeneration = generation
+            watchedGeneration = session.number
         }
         let events = playbackItemEvents(item)
-        itemLifecycleTask = Task { @MainActor [weak self, weak item] in
+        itemLifecycleTask = session.run { [weak self, weak item] in
             for await event in events {
-                guard let self, let item, self.ownsPlayback(generation),
-                      self.player.currentItem === item else { return }
+                try session.check()
+                guard let self, let item, self.player.currentItem === item else { return }
                 switch event {
                 case .ended:
                     self.handlePlaybackEnd()
@@ -92,8 +92,8 @@ extension PlaybackViewModel {
                     self.beginStallRecovery(item: item, source: "item stalled")
                 case .failed(let domain, let code):
                     playerLog.error("AVPlayerItem failed before end (\(domain): \(code))")
-                    if self.repairLocalTransport(item, generation: generation, seekTo: self.pendingSeekTarget) { continue }
-                    self.failCurrentPlaybackItem(item, generation: generation, problem: .failedWhilePlaying)
+                    if self.repairLocalTransport(item, seekTo: self.pendingSeekTarget) { continue }
+                    self.failCurrentPlaybackItem(item, problem: .failedWhilePlaying)
                     return
                 }
             }
@@ -207,7 +207,7 @@ extension PlaybackViewModel {
                 // blocking the end-of-video / autoplay-next flow (crash log confirmed
                 // via Crashlytics: stall #1–4 at t=15s for a 15.3 s video).
                 let nearEnd = self.duration > 0 && self.currentTime >= self.duration - 1.0
-                let playerWentSilent = newRate == 0 && self.isPlaying && !self.isLoading && !self.isSwappingItem
+                let playerWentSilent = newRate == 0 && self.isPlaying && !self.isLoading
                     && !self.isQualityChangePending && !self.isHandlingAudioInterruption && !nearEnd
                 if playerWentSilent {
                     // AVPlayer is allowed to publish rate=0 before iOS delivers the
@@ -217,7 +217,7 @@ extension PlaybackViewModel {
                     // short main-run-loop window; a began/reset/route event increments
                     // generation and cancels this classification causally.
                     let classificationGeneration = self.audioInterruptionGeneration
-                    let playbackGeneration = self.playbackGeneration
+                    let session = self.session
                     let observedItem = self.player.currentItem
                     #if canImport(UIKit)
                     let startingOnAirPlay = self.hasAirPlayAudioOutput
@@ -231,10 +231,10 @@ extension PlaybackViewModel {
                     #endif
                     try? await Task.sleep(for: .milliseconds(150))
                     guard self.audioInterruptionGeneration == classificationGeneration,
-                          self.ownsPlayback(playbackGeneration), self.player.currentItem === observedItem,
+                          session.isActive, self.player.currentItem === observedItem,
                           self.isPlaying,
                           self.player.rate == 0,
-                          !self.isSwappingItem, !self.isQualityChangePending,
+                          !self.isQualityChangePending,
                           !self.isHandlingAudioInterruption else {
                         #if canImport(UIKit)
                         AudioDiagnostics.shared.record(
@@ -280,8 +280,7 @@ extension PlaybackViewModel {
                     #endif
                     if !PlaybackLifecyclePolicy.shouldRunStallRecovery(
                         scene: self.playbackSceneState,
-                        hasTrueAudioInterruption: self.isHandlingAudioInterruption,
-                        isReplacingItem: self.isSwappingItem
+                        hasTrueAudioInterruption: self.isHandlingAudioInterruption
                     ) {
                         // Side-button lock is a scene transition, not proof that the
                         // AVPlayerItem or output graph is corrupt. Keep the same item,

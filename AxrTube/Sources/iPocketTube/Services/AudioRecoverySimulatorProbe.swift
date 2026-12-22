@@ -43,7 +43,7 @@ public enum AudioRecoverySimulatorProbe {
         let vm = PlaybackViewModel()
         let inertURL = URL(fileURLWithPath: NSTemporaryDirectory())
             .appendingPathComponent("ipockettube-audio-probe.m4a")
-        vm.player.replaceCurrentItem(with: AVPlayerItem(url: inertURL))
+        vm.engine.install(AVPlayerItem(url: inertURL))
         vm.isPlaying = true
         let startingResumeCount = vm.audioInterruptionResumeCount
 

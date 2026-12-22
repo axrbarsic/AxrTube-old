@@ -63,10 +63,9 @@ public enum PlaybackSceneState: String, Codable, Sendable {
 public enum PlaybackLifecyclePolicy {
     public static func shouldRunStallRecovery(
         scene: PlaybackSceneState,
-        hasTrueAudioInterruption: Bool,
-        isReplacingItem: Bool
+        hasTrueAudioInterruption: Bool
     ) -> Bool {
-        scene == .active && !hasTrueAudioInterruption && !isReplacingItem
+        scene == .active && !hasTrueAudioInterruption
     }
 }
 

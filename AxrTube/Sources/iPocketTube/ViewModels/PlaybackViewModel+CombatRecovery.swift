@@ -79,18 +79,18 @@ extension PlaybackViewModel {
             return
         }
         playerLog.notice("[combat] recovery #\(attempt) at \(Int(position))s")
-        let generation = playbackGeneration
+        let session = session
         isLoading = true
         isPlaying = false
         state.beginBackground()
-        state.task = Task { @MainActor [weak self] in
+        state.task = session.run { [weak self] in
             defer { if !Task.isCancelled { state.endBackground() } }
-            try? await Task.sleep(for: .seconds(CombatRetryPolicy.delay(attempt: attempt)))
-            while !Task.isCancelled, !NetworkPathObserver.shared.isAvailable {
+            try await session.sleep(.seconds(CombatRetryPolicy.delay(attempt: attempt)))
+            while !NetworkPathObserver.shared.isAvailable {
                 self?.retryStatusMessage = "Ждём сеть…"
-                try? await Task.sleep(for: .seconds(1))
+                try await session.sleep(.seconds(1))
             }
-            guard let self, self.ownsPlayback(generation, videoID: video.id), self.settings.combatMode else { return }
+            guard let self else { return }
             self.retryStatusMessage = nil
             let target = self.pendingSeekTarget ?? position
             self.detachCombatItem()
@@ -98,7 +98,7 @@ extension PlaybackViewModel {
             // Освобождаем место до загрузки: её неудача ставит следующую попытку.
             state.task = nil
             self.loadTask?.cancel()
-            self.loadTask = Task { [weak self] in await self?.loadCombatAudio(video, generation: generation) }
+            self.loadTask = session.run { [weak self] in try await self?.loadCombatAudio(video, session: session) }
         }
     }
 
@@ -110,7 +110,7 @@ extension PlaybackViewModel {
         pendingSeekTarget = nil
         seekSequence &+= 1
         endStreamCacheSession()
-        player.replaceCurrentItem(with: nil)
+        engine.install(nil)
     }
 
     /// Возврат на экран или кнопка Play после исчерпанных попыток.

@@ -14,26 +14,25 @@ extension PlaybackViewModel {
     func playLocalItem(_ item: AVPlayerItem, video: Video, label: String,
                        readinessTimeout: Duration = .seconds(10), resetRecommendations: Bool = true) {
         item.audioTimePitchAlgorithm = .spectral
-        let generation = playbackGeneration
+        let session = session
         itemObserverTask?.cancel()
         player.pause()
         isPlaying = false
         isLoading = true
-        player.replaceCurrentItem(with: item)
+        engine.install(item)
         observeItemLifecycle(item)
         #if canImport(UIKit)
         setupRemoteCommandCenter()
         #endif
-        itemObserverTask = Task { [weak self] in
-            let status = await Self.waitForPlaybackItemStatus(item, timeout: readinessTimeout)
-            guard let self, self.ownsPlayback(generation, videoID: video.id),
-                  self.player.currentItem === item else { return }
+        itemObserverTask = session.run { [weak self] in
+            let status = try await session.wait { await Self.waitForPlaybackItemStatus(item, timeout: readinessTimeout) }
+            guard let self, self.player.currentItem === item else { return }
             guard status == .readyToPlay else {
-                if status == .failed, self.recoverInstalledFileAtStartup(item, generation: generation) {
+                if status == .failed, self.recoverInstalledFileAtStartup(item) {
                     return
                 }
                 let problem: PlaybackTransportError = status == nil ? .localPreparationTimedOut : .localCannotOpen
-                self.failCurrentPlaybackItem(item, generation: generation, problem: problem)
+                self.failCurrentPlaybackItem(item, problem: problem)
                 return
             }
             playerLog.notice("[benchmark] readyToPlay — local asset")
@@ -65,22 +64,22 @@ extension PlaybackViewModel {
     /// Reopen only the very same readable file selected for offline playback.
     /// Do not route an early failure for a cache proxy or online asset here.
     @discardableResult
-    func recoverInstalledFileAtStartup(_ item: AVPlayerItem, generation: UInt) -> Bool {
-        guard player.currentItem === item, ownsPlayback(generation),
+    func recoverInstalledFileAtStartup(_ item: AVPlayerItem) -> Bool {
+        guard player.currentItem === item,
               audioInterruptionState.allowsAutomaticPlayback, !currentItemIsProxied,
               let assetURL = (item.asset as? AVURLAsset)?.url, assetURL.isFileURL,
               let installedURL = currentVideo?.localFileURL, installedURL.isFileURL,
               assetURL.standardizedFileURL == installedURL.standardizedFileURL,
               FileManager.default.isReadableFile(atPath: installedURL.path) else { return false }
-        return repairLocalTransport(item, generation: generation, seekTo: pendingSeekTarget)
+        return repairLocalTransport(item, seekTo: pendingSeekTarget)
     }
 
     /// One graph rebuild per stalled playback attempt. This reopens only the
     /// installed file or the same fully cached loopback session. It does not
     /// select a different source or cause a deliberately paused item to play.
     @discardableResult
-    func repairLocalTransport(_ item: AVPlayerItem, generation: UInt, seekTo requestedPosition: TimeInterval?) -> Bool {
-        guard ownsPlayback(generation), player.currentItem === item,
+    func repairLocalTransport(_ item: AVPlayerItem, seekTo requestedPosition: TimeInterval?) -> Bool {
+        guard player.currentItem === item,
               playbackSceneState == .active, !isQualityChangePending, !videoEnded,
               parkedVideoId == nil, let video = currentVideo, let url = (item.asset as? AVURLAsset)?.url else { return false }
         let downloadedFile = url.isFileURL && video.localFileURL?.isFileURL == true
@@ -92,23 +91,26 @@ extension PlaybackViewModel {
             }
             return true
         }
-        guard localTransportRepairGeneration != generation else { return false }
-        localTransportRepairGeneration = generation
+        guard !localTransportRepairUsed else { return false }
+        localTransportRepairUsed = true
+        let session = session
         localTransportRepairTarget = requestedPosition.map { ($0, seekSequence) }
-        localTransportRepairTask = Task { @MainActor [weak self, weak item] in
+        localTransportRepairTask = session.run { [weak self, weak item] in
             var replacedItem = false
             defer {
                 if !Task.isCancelled {
                     self?.localTransportRepairTask = nil
                     self?.localTransportRepairTarget = nil
-                    if !replacedItem { self?.localTransportRepairGeneration = nil }
+                    if !replacedItem { self?.localTransportRepairUsed = false }
                 }
             }
-            let repairedURL = downloadedFile ? url : await HLSCachingProxy.shared.checkedLocalPlaybackURL(for: url)
-            guard let self, let item, self.ownsPlayback(generation, videoID: video.id), self.player.currentItem === item,
+            let repairedURL: URL? = downloadedFile ? url : try await session.wait {
+                await HLSCachingProxy.shared.checkedLocalPlaybackURL(for: url)
+            }
+            guard let self, let item, self.player.currentItem === item,
                   !self.isQualityChangePending, self.playbackSceneState == .active else { return }
             guard let repairedURL else {
-                self.failCurrentPlaybackItem(item, generation: generation, problem: .streamStalled)
+                self.failCurrentPlaybackItem(item, problem: .streamStalled)
                 return
             }
             // A newer seek wins even if it already finished while the listener

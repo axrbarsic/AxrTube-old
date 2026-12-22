@@ -24,7 +24,7 @@ extension PlaybackViewModel {
         observeAirPlayAudioRouteEvidence()
         if let id = currentVideo?.id {
             let port = AVAudioSession.sharedInstance().currentRoute.outputs.first { $0.portType == .airPlay }?.uid
-            physical = airPlayReturnCoordinator.observeReceiver(videoID: id, generation: playbackGeneration, port: port)
+            physical = airPlayReturnCoordinator.observeReceiver(videoID: id, generation: session.number, port: port)
         }
         #endif
         if selected != isAirPlaying || physical != .unchanged {
@@ -55,7 +55,7 @@ extension PlaybackViewModel {
     func applyAirPlayLocalPlayIntent() {
         guard !usesAirPlayRoute, !isHandlingAudioInterruption, !audioInterruptionState.externalRouteWasLost,
               let id = currentVideo?.id, returnFromExternalVideoID == id else { return }
-        airPlayReturnCoordinator.userChosePhone(videoID: id, generation: playbackGeneration)
+        airPlayReturnCoordinator.userChosePhone(videoID: id, generation: session.number)
         applyAudioOnlyDecision()
     }
 

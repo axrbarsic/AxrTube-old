@@ -92,3 +92,7 @@ hs_err_pid*.log
 
 # Local phone build agent state
 Tools/.phone/
+
+# Отдельный репозиторий и локальные данные инструментов
+experiments/
+.freebuff/

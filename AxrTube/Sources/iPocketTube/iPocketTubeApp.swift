@@ -13,9 +13,6 @@ struct iPocketTubeApp: App {
     @Environment(\.scenePhase) private var scenePhase
 
     init() {
-        #if DEBUG && os(iOS)
-        AudioRecoverySimulatorProbe.runIfRequested()
-        #endif
         let api = InnerTubeAPI()
         _api = State(initialValue: api)
         _authService = State(initialValue: AuthService())

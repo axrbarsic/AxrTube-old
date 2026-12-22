@@ -158,7 +158,7 @@ struct PlaybackTransportLifecycleTests {
         #expect(!vm.recoverInstalledFileAtStartup(AVPlayerItem(url: url)))
         vm.pausePlayback(reason: "test pause")
         #expect(!vm.recoverInstalledFileAtStartup(item))
-        vm.audioInterruptionState.selectedItem()
+        vm.route.interruption.selectedItem()
         #expect(vm.recoverInstalledFileAtStartup(item))
         #expect(vm.recoverInstalledFileAtStartup(item))
         try await waitUntil { vm.player.currentItem !== item && vm.localTransportRepairTask == nil }
@@ -239,7 +239,7 @@ struct PlaybackTransportLifecycleTests {
         #expect(vm.error == nil)
         #expect(vm.player.currentItem === item)
 
-        vm.audioInterruptionState.selectedItem()
+        vm.route.interruption.selectedItem()
         vm.watchPlaybackProgress(of: item, timeout: .milliseconds(50))
         try await waitUntil { vm.error != nil }
         #expect((vm.error as? PlaybackTransportError) == .startupDidNotAdvance)
@@ -324,7 +324,7 @@ struct PlaybackTransportLifecycleTests {
         video.localFileURL = try fixtureURL()
         video.localMediaKind = .audio
         vm.currentVideo = video
-        vm.audioInterruptionState.selectedItem()
+        vm.route.interruption.selectedItem()
         return video
     }
 

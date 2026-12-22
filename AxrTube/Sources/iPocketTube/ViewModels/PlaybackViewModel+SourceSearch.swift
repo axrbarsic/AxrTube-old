@@ -77,8 +77,6 @@ extension PlaybackViewModel {
     /// Крутилка не должна пережить поиск: иначе она закрывает сообщение об ошибке.
     private func failSourceSearch(_ problem: Error) {
         engine.fail(problem)
-        #if canImport(UIKit)
         updateNowPlayingPlayback()
-        #endif
     }
 }

@@ -16,7 +16,7 @@ import MediaPlayer
 struct NowPlayingCommandsTests {
 
     @Test func playbackSessionActivationRestoresCategoryAndMode() {
-        #expect(PlaybackViewModel.activatePlaybackAudioSession(reason: "unit test"))
+        #expect(DeviceAudioSystem.activate(reason: "unit test"))
         let session = AVAudioSession.sharedInstance()
         #expect(session.category == .playback)
         #expect(session.mode == .spokenAudio)
@@ -93,7 +93,7 @@ struct NowPlayingCommandsTests {
         vm.updateNowPlayingInfo()
 
         // cachedArtworkVideoID should be set after the first updateNowPlayingInfo call.
-        #expect(vm.cachedArtworkVideoID == "artworkVideo")
+        #expect(vm.nowPlaying.artworkVideoID == "artworkVideo")
     }
 
     /// Calling updateNowPlayingInfo() again for the same video must NOT reset
@@ -108,12 +108,12 @@ struct NowPlayingCommandsTests {
 
         vm.updateNowPlayingInfo()
         // Simulate the fetch completing and setting cachedArtwork.
-        vm.cachedArtwork = UIImage()
+        vm.nowPlaying.artwork = UIImage()
 
         vm.updateNowPlayingInfo()
         // cachedArtwork must still be non-nil (was not reset to nil on the second call).
-        #expect(vm.cachedArtwork != nil)
-        #expect(vm.cachedArtworkVideoID == "sameVideo")
+        #expect(vm.nowPlaying.artwork != nil)
+        #expect(vm.nowPlaying.artworkVideoID == "sameVideo")
     }
 }
 #endif

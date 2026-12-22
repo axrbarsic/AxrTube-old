@@ -31,15 +31,7 @@ enum PlaybackTransportError: LocalizedError, Equatable {
 extension PlaybackViewModel {
     /// All deliberate pauses must revoke deferred starts, not just stop AVPlayer.
     func pausePlayback(reason: String) {
-        breakWatchedContinuity()
-        #if canImport(UIKit)
-        performUserPause(reason: reason)
-        #else
-        cancelPlaybackProgressWatch()
-        audioInterruptionState.userPaused()
-        cancelStallRecovery()
-        engine.pause()
-        #endif
+        route.userPause(reason: reason)
     }
 
     /// Завершает сессию ролика: её задачи отменены, поздние ответы отброшены.
@@ -101,10 +93,8 @@ extension PlaybackViewModel {
                               sessionAlreadyActivated: Bool = false) -> Bool {
         guard !Task.isCancelled else { return false }
         if let expectedItem, player.currentItem !== expectedItem { return false }
-        #if canImport(UIKit)
-        observeAirPlayAudioRouteEvidence()
-        #endif
-        guard let item = player.currentItem, audioInterruptionState.allowsAutomaticPlayback,
+        route.observeOutput()
+        guard let item = player.currentItem, route.allowsPlayback,
               playbackSceneState != .background || settings.backgroundPlaybackEnabled else {
             engine.pause()
             return false
@@ -115,16 +105,14 @@ extension PlaybackViewModel {
             return false
         }
         #endif
-        #if canImport(UIKit)
         // Remote pause remains authoritative during its short classification
         // window, while we wait to distinguish it from a true interruption.
-        guard remotePauseClassificationID == nil,
-              (sessionAlreadyActivated || activateCurrentPlaybackAudioSession(reason: reason)),
-              audioInterruptionState.allowsAutomaticPlayback else {
+        guard !route.isClassifyingPause,
+              sessionAlreadyActivated || route.activateSession(reason: reason),
+              route.allowsPlayback else {
             engine.pause()
             return false
         }
-        #endif
         if usesAirPlayRoute {
             if handOffPrivateAsset(item) { return true }
             if deferStartUntilAirPlaySeek(item, rate: rate) { return false }
@@ -153,7 +141,7 @@ extension PlaybackViewModel {
     func watchPlaybackProgress(of item: AVPlayerItem, timeout: Duration = .seconds(15),
                                timeoutError: PlaybackTransportError = .startupDidNotAdvance) {
         guard player.currentItem === item else { return }
-        let intent = audioInterruptionGeneration
+        let intent = route.generation
         if playbackProgressTask != nil, playbackProgressItem === item, playbackProgressIntent == intent { return }
         cancelPlaybackProgressWatch()
         playbackProgressItem = item
@@ -179,9 +167,9 @@ extension PlaybackViewModel {
             var seek = initialSeekSequence
             while true {
                 try await session.sleep(interval)
-                guard let self, let item, self.player.currentItem === item, self.audioInterruptionGeneration == intent,
+                guard let self, let item, self.player.currentItem === item, self.route.generation == intent,
                       self.parkedVideoId == nil, !self.videoEnded,
-                      self.audioInterruptionState.allowsAutomaticPlayback else { return }
+                      self.route.allowsPlayback else { return }
                 if item.status == .failed {
                     if self.repairLocalTransport(item, seekTo: self.pendingSeekTarget) { return }
                     self.failCurrentPlaybackItem(item, problem: .failedWhilePlaying)
@@ -200,9 +188,7 @@ extension PlaybackViewModel {
                     self.localTransportRepairUsed = false
                     if !self.isPlaying {
                         self.engine.noteAdvancing()
-                        #if canImport(UIKit)
                         self.updateNowPlayingPlayback()
-                        #endif
                     }
                     playerLog.debug("Media clock advanced; not a first-frame measurement (\(started.duration(to: now)))")
                     return
@@ -271,7 +257,7 @@ extension PlaybackViewModel {
     /// infer silence from quiet media, nor invent a new playback intent.
     @discardableResult
     func enforcePlaybackAuthority() -> Bool {
-        guard !audioInterruptionState.allowsAutomaticPlayback else { return false }
+        guard !route.allowsPlayback else { return false }
         engine.pause()
         return true
     }

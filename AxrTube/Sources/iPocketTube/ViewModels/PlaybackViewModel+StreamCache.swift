@@ -228,7 +228,7 @@ extension PlaybackViewModel {
         let wanted = video.localMediaKind == .audio || wantsAudioOnly(video)
         let external = usesAirPlayRoute
         let wasReceiverSource = returnFromExternalVideoID == video.id
-        let localReturnBlocked = isHandlingAudioInterruption || audioInterruptionState.externalRouteWasLost
+        let localReturnBlocked = route.isInterrupted || route.interruption.externalRouteWasLost
         if userRequestedMode, wasReceiverSource {
             if wanted != requestedAudioOnlyMode, let id = airPlayReturnCoordinator.transition,
                modeRebuildID == id { cancelStreamTransition() }
@@ -247,7 +247,7 @@ extension PlaybackViewModel {
         // A receiver cannot make a loopback item ready. Escape immediately;
         // ordinary audio/video changes instead wait for the owning item.
         let mustLeaveLoopback = external && currentItemIsProxied
-        if isHandlingAudioInterruption, external || wasReceiverSource {
+        if route.isInterrupted, external || wasReceiverSource {
             suspendAirPlayLocalReturn()
             return
         }
@@ -306,7 +306,7 @@ extension PlaybackViewModel {
             }
             if returningFromExternal, !self.airPlayReturnCoordinator.shouldReturnToLocal(videoID: video.id,
                 generation: session.number, audioOnly: requested, external: self.usesAirPlayRoute,
-                interrupted: self.isHandlingAudioInterruption || self.audioInterruptionState.externalRouteWasLost) { return }
+                interrupted: self.route.isInterrupted || self.route.interruption.externalRouteWasLost) { return }
             // Several taps can coalesce before this task even begins. Never
             // tear down a perfectly good session if the user came back to it.
             if !returningFromExternal, !self.usesAirPlayRoute,

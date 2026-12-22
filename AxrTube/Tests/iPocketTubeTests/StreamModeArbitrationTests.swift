@@ -39,7 +39,7 @@ struct StreamModeArbitrationTests {
         vm.applyAudioOnlyDecision()
         #expect(vm.modeRebuildID == request)
         #expect(vm.player.rate == 0)
-        #expect(!vm.audioInterruptionState.allowsAutomaticPlayback)
+        #expect(!vm.route.allowsPlayback)
 
         // Selecting the next video synchronously revokes the queued rebuild.
         let rebuild = try #require(vm.streamTransitionTask)
@@ -57,7 +57,7 @@ struct StreamModeArbitrationTests {
         defer { vm.invalidatePlaybackWork(); vm.player.replaceCurrentItem(with: nil) }
         let video = Video(id: "fixture-mode-\(UUID())", title: "Saved", channelTitle: "fixture")
         vm.currentVideo = video
-        vm.audioInterruptionState.selectedItem()
+        vm.route.interruption.selectedItem()
         vm.player.isMuted = true
         vm.setVideoWanted(false)
         let file = try #require(Bundle.module.url(forResource: "progressive-audio", withExtension: "m4a"))
@@ -94,14 +94,14 @@ struct StreamModeArbitrationTests {
         vm.player.replaceCurrentItem(with: item)
         let status = await PlaybackViewModel.waitForPlaybackItemStatus(item)
         try #require(status == .readyToPlay)
-        vm.audioInterruptionState.selectedItem()
+        vm.route.interruption.selectedItem()
         vm.pausePlayback(reason: "test explicit pause")
         store.playAudio(video: video)
         #expect(vm.requestedAudioOnlyMode && vm.player.rate == 0)
         store.playVideo(video: video)
         #expect(store.presentation == .fullScreen)
         #expect(!vm.requestedAudioOnlyMode && vm.player.rate == 0)
-        #expect(!vm.audioInterruptionState.allowsAutomaticPlayback)
+        #expect(!vm.route.allowsPlayback)
         #expect(vm.player.currentItem === item)
     }
     #endif

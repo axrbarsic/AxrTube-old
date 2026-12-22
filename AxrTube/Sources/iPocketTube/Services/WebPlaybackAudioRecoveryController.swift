@@ -104,7 +104,7 @@ final class WebPlaybackAudioRecoveryController {
         }
         let wasRecoveringMissingEnded = state.isHandling
         _ = state.userRequestedPlay()
-        let activated = PlaybackViewModel.activatePlaybackAudioSession(reason: reason)
+        let activated = DeviceAudioSystem.activate(reason: reason)
         AudioDiagnostics.shared.record(
             source: source,
             event: "user.play.session",
@@ -244,7 +244,7 @@ final class WebPlaybackAudioRecoveryController {
     private func handleMediaServicesReset() {
         guard delegate?.webAudioPlaybackCanOwnSession == true else { return }
         let action = state.mediaServicesReset()
-        let configured = PlaybackViewModel.configurePlaybackAudioSession(
+        let configured = DeviceAudioSystem.configure(
             reason: "\(source) media services reset"
         )
         AudioDiagnostics.shared.record(

@@ -338,7 +338,7 @@ final class ShortsEmbedPlayerViewModel: NSObject {
         #if os(iOS)
         if !isStandby {
             audioRecovery.start()
-            _ = PlaybackViewModel.activatePlaybackAudioSession(reason: "Shorts embed playback")
+            _ = DeviceAudioSystem.activate(reason: "Shorts embed playback")
         }
         #endif
         let url = ShortsEmbedURL.embedURL(videoId: videoId)

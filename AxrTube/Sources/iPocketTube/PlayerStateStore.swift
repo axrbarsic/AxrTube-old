@@ -134,7 +134,7 @@ public final class PlayerStateStore {
         let mixes = settings.airPlayMixesWithOtherAudio
         if lastObservedAirPlayMixingPreference != mixes {
             lastObservedAirPlayMixingPreference = mixes
-            vm.refreshAirPlayAudioMixingPreference(preferenceChanged: true)
+            vm.route.refreshMixing()
         }
         if speedChanged { vm.setPlaybackSpeed(settings.playbackSpeed) }
     }

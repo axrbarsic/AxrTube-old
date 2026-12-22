@@ -65,9 +65,7 @@ extension PlaybackViewModel {
         let startsWhenReady = usesAirPlayRoute && !video.isLive && (savedPositionToRestore ?? 0) > 2
         observeSourceReadiness(item, source: source, video: video, session: session, startsWhenReady: startsWhenReady)
         observeItemLifecycle(item)
-        #if canImport(UIKit)
         setupRemoteCommandCenter()
-        #endif
         if !startsWhenReady { requestPlaybackStart(expectedItem: item, reason: "network playback") }
         #if canImport(UIKit)
         UIApplication.shared.isIdleTimerDisabled = true

@@ -200,7 +200,7 @@ private final class SystemVoiceSearchCapture: VoiceSearchCapture {
         task = nil
         if didConfigureAudioSession {
             didConfigureAudioSession = false
-            _ = PlaybackViewModel.activatePlaybackAudioSession(reason: "voice search ended")
+            _ = DeviceAudioSystem.activate(reason: "voice search ended")
         }
     }
 }

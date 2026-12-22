@@ -32,9 +32,7 @@ extension PlaybackViewModel {
     func publishItemDuration(_ seconds: TimeInterval, from item: AVPlayerItem) {
         guard player.currentItem === item, seconds.isFinite, seconds > 0 else { return }
         duration = seconds
-        #if canImport(UIKit)
-        if parkedVideoId == nil { updateNowPlayingInfo() }
-        #endif
+        updateNowPlayingInfo()
     }
 }
 
@@ -123,11 +121,11 @@ extension PlaybackViewModel {
 
     /// The interruption state machine retains ownership of system-requested
     /// resume. It will recheck its own generation/route and actually start once.
-    func takeDeferredAirPlayStart(for item: AVPlayerItem, intent: UInt,
-                                  completion: @escaping @MainActor (Bool) -> Void) -> Bool {
+    func deferResumeUntilSeek(_ item: AVPlayerItem, generation intent: UInt,
+                              completion: @escaping @MainActor (Bool) -> Void) -> Bool {
         guard let owner = airPlaySeekOwner, ownsAirPlaySeek(owner), owner.item === item,
               owner.holdsStart, owner.deferredStart?.intent == intent,
-              audioInterruptionGeneration == intent else { return false }
+              route.generation == intent else { return false }
         if owner.onVerified == nil { owner.onVerified = completion }
         return true
     }
@@ -143,11 +141,11 @@ extension PlaybackViewModel {
     func deferStartUntilAirPlaySeek(_ item: AVPlayerItem, rate: Float?) -> Bool {
         guard let owner = airPlaySeekOwner, owner.holdsStart, owner.item === item,
               ownsAirPlaySeek(owner) else { return false }
-        if audioInterruptionState.allowsAutomaticPlayback {
-            if owner.deferredStart?.intent != audioInterruptionGeneration {
+        if route.allowsPlayback {
+            if owner.deferredStart?.intent != route.generation {
                 owner.takeVerificationCallback()?(false)
             }
-            owner.deferredStart = .init(intent: audioInterruptionGeneration, rate: rate)
+            owner.deferredStart = .init(intent: route.generation, rate: rate)
         }
         return true
     }
@@ -189,25 +187,20 @@ extension PlaybackViewModel {
                         self.airPlaySeekOwner = nil
                         self.playbackSeekDeadlineTask = nil
                         self.pendingSeekTarget = nil
-                        #if canImport(UIKit)
                         func bucket(_ t: Double) -> String {
                             guard t.isFinite, t >= 0, t < 864_000 else { return "unknown" }
                             return String(Int(t) / 5 * 5)
                         }
-                        AudioDiagnostics.shared.record(event: "airplay.seek.result",
-                            decision: "\(step) attempts=\(verifier.attempts) target5=\(bucket(owner.target)) observed5=\(bucket(observed))",
-                            player: self.player, recoveryGeneration: self.audioInterruptionGeneration)
-                        #endif
+                        self.route.record("airplay.seek.result",
+                            "\(step) attempts=\(verifier.attempts) target5=\(bucket(owner.target)) observed5=\(bucket(observed))")
                         if step == .confirmed {
                             self.currentTime = PlaybackPositionPolicy.displayedPosition(observed: observed, duration: self.duration)
-                            #if canImport(UIKit)
                             self.updateNowPlayingPlayback()
-                            #endif
-                            let sameOwner = deferred?.intent == self.audioInterruptionGeneration && self.usesAirPlayRoute
+                            let sameOwner = deferred?.intent == self.route.generation && self.usesAirPlayRoute
                             // A true system interruption may have re-armed a route hold while
                             // waiting. Its callback must re-authorize that hold on the same TV.
                             if let systemCallback { systemCallback(sameOwner) }
-                            else if sameOwner, self.audioInterruptionState.allowsAutomaticPlayback, let deferred {
+                            else if sameOwner, self.route.allowsPlayback, let deferred {
                                 self.requestPlaybackStart(expectedItem: item, rate: deferred.rate, reason: "verified receiver position")
                             }
                         } else {

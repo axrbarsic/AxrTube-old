@@ -118,8 +118,8 @@ extension PlaybackViewModel {
     func resumeCombatIfIdle(userInitiated: Bool) -> Bool {
         guard settings.combatMode, player.currentItem == nil, currentVideo != nil, parkedVideoId == nil,
               isLoading || error != nil else { return false }
-        if userInitiated { _ = audioInterruptionState.userRequestedPlay() }
-        guard error != nil, userInitiated || audioInterruptionState.allowsAutomaticPlayback else { return true }
+        if userInitiated { _ = route.interruption.userRequestedPlay() }
+        guard error != nil, userInitiated || route.allowsPlayback else { return true }
         combatRecovery.reset()
         scheduleCombatRecovery()
         return true

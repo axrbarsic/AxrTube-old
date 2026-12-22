@@ -12,6 +12,11 @@ RULES = [
     (r"\bownsPlayback\b|\bplaybackGeneration\b", {"CaptionsManager.swift"}, "работа привязывается к PlaybackSession"),
     (r"(?<![\w.])(self\.|vm\.)?player\.(play|pause|playImmediately)\(", {"PlaybackEngine.swift", "LocalDubbingManager.swift"},
      "запуск и паузу выполняет только PlaybackEngine"),
+    (r"\bAVAudioSession\b", {"DeviceAudioSystem.swift", "AudioDiagnostics.swift", "LocalDubbingManager.swift",
+                             "YTVoiceSearch.swift", "WebPlaybackAudioRecoveryController.swift"},
+     "звуковую сессию приложения знает только DeviceAudioSystem"),
+    (r"\bMPNowPlayingInfoCenter\b", {"NowPlayingController.swift", "TOSPlayerViewModel+NowPlaying.swift"},
+     "экран блокировки обновляет только NowPlayingController"),
 ]
 
 

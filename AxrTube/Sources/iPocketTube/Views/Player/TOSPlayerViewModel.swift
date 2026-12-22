@@ -506,7 +506,7 @@ final class TOSPlayerViewModel: NSObject {
         // Keep fallback playback on the same spokenAudio contract as AVPlayer.
         // This still does not make WKWebView background-capable; it only keeps
         // prompt/interruption behaviour consistent while the fallback is active.
-        _ = PlaybackViewModel.activatePlaybackAudioSession(reason: "TOS playback")
+        _ = DeviceAudioSystem.activate(reason: "TOS playback")
         #endif
         var comps = URLComponents(string: "https://www.youtube.com/embed/\(videoId)")!
         comps.queryItems = [

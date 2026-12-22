@@ -20,9 +20,7 @@ extension PlaybackViewModel {
         engine.prepare()
         engine.install(item)
         observeItemLifecycle(item)
-        #if canImport(UIKit)
         setupRemoteCommandCenter()
-        #endif
         itemObserverTask = session.run { [weak self] in
             let status = try await session.wait { await Self.waitForPlaybackItemStatus(item, timeout: readinessTimeout) }
             guard let self, self.player.currentItem === item else { return }
@@ -42,9 +40,7 @@ extension PlaybackViewModel {
             // Don't queue a start before readiness. An explicit pause made while
             // preparing is also checked here before creating a new play request.
             self.requestPlaybackStart(expectedItem: item, reason: "local asset ready")
-            #if canImport(UIKit)
             self.updateNowPlayingPlayback()
-            #endif
         }
         // Downloaded videos have no related videos — clear any stale state from a
         // previous YouTube session so autoplay does not fire a YouTube video when
@@ -65,7 +61,7 @@ extension PlaybackViewModel {
     @discardableResult
     func recoverInstalledFileAtStartup(_ item: AVPlayerItem) -> Bool {
         guard player.currentItem === item,
-              audioInterruptionState.allowsAutomaticPlayback, !currentItemIsProxied,
+              route.allowsPlayback, !currentItemIsProxied,
               let assetURL = (item.asset as? AVURLAsset)?.url, assetURL.isFileURL,
               let installedURL = currentVideo?.localFileURL, installedURL.isFileURL,
               assetURL.standardizedFileURL == installedURL.standardizedFileURL,

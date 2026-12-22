@@ -6,9 +6,8 @@
 587 AxrTube/Sources/iPocketTube/Services/TranscriptExportService.swift
 755 AxrTube/Sources/iPocketTube/Services/TranscriptSummaryService.swift
 592 AxrTube/Sources/iPocketTube/Services/VideoDownloadService.swift
-895 AxrTube/Sources/iPocketTube/ViewModels/PlaybackViewModel+Loading.swift
-1392 AxrTube/Sources/iPocketTube/ViewModels/PlaybackViewModel+NowPlaying.swift
-747 AxrTube/Sources/iPocketTube/ViewModels/PlaybackViewModel.swift
+826 AxrTube/Sources/iPocketTube/ViewModels/PlaybackViewModel+Loading.swift
+675 AxrTube/Sources/iPocketTube/ViewModels/PlaybackViewModel.swift
 1088 AxrTube/Sources/iPocketTube/Views/Browse/VideoCardView.swift
 442 AxrTube/Sources/iPocketTube/Views/Channel/ChannelView.swift
 452 AxrTube/Sources/iPocketTube/Views/Common/AudioWaveformView.swift
@@ -53,13 +52,12 @@
 450 AxrTube/Tests/iPocketTubeTests/DownloadCoordinatorTests.swift
 435 AxrTube/Tests/iPocketTubeTests/DownloadStoreTests.swift
 719 AxrTube/Tests/iPocketTubeTests/LocalDubbingTests.swift
-573 AxrTube/Tests/iPocketTubeTests/PhoneCallInterruptionTests.swift
 837 AxrTube/Tests/iPocketTubeTests/PlaybackQualityTests.swift
 442 AxrTube/Tests/iPocketTubeTests/RussianTranscriptTests.swift
 425 AxrTube/Tests/iPocketTubeTests/TranscriptBookTests.swift
 1360 AxrTube/Tests/iPocketTubeTests/ViewModelTests.swift
 1183 AxrTube/Tests/iPocketTubeTests/iPocketTubeTests.swift
-565 AxrTubeApp/Sources/AppEntry.swift
+562 AxrTubeApp/Sources/AppEntry.swift
 612 AxrTubeApp/UITests/LibraryUITests.swift
 514 AxrTubeApp/UITests/PlayerAndMiniPlayerUITests.swift
 458 AxrTubeApp/UITests/RecommendedChipUITests.swift

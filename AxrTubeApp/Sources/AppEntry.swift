@@ -36,9 +36,6 @@ struct AppEntry: App {
         #if os(iOS)
         PlaybackMetricsMonitor.start()
         #endif
-        #if DEBUG && os(iOS)
-        AudioRecoverySimulatorProbe.runIfRequested()
-        #endif
         let settingsStore = SettingsStore()
         let poTokenProvider: (any PoTokenProvider)? = {
             if let url = settingsStore.settings.poTokenServiceURL {

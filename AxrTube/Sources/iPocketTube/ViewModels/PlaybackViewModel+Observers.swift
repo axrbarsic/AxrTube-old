@@ -51,9 +51,7 @@ extension PlaybackViewModel {
     func detachItemLifecycle() {
         itemLifecycleTask?.cancel()
         itemLifecycleTask = nil
-        #if canImport(UIKit)
-        recentAirPlayBufferStall = nil
-        #endif
+        route.recentStall = nil
         breakWatchedContinuity()
         watchedPlayerItem = nil
         watchedGeneration = nil
@@ -81,12 +79,10 @@ extension PlaybackViewModel {
                 case .timeJumped:
                     self.breakWatchedContinuity()
                 case .stalled:
-                    guard self.audioInterruptionState.allowsAutomaticPlayback else { continue }
-                    #if canImport(UIKit)
-                    if self.hasAirPlayAudioOutput && self.player.timeControlStatus == .playing { continue }
+                    guard self.route.allowsPlayback else { continue }
+                    if self.route.hasAirPlayAudio && self.player.timeControlStatus == .playing { continue }
                     self.noteAirPlayTimelineTransition()
-                    self.noteAirPlayBufferStall(for: item)
-                    #endif
+                    self.route.noteStall(for: item)
                     self.stallCount += 1
                     playerLog.notice("[stall] active item stalled #\(self.stallCount) at \(self.currentTime)s")
                     self.beginStallRecovery(item: item, source: "item stalled")
@@ -138,26 +134,13 @@ extension PlaybackViewModel {
         guard player.currentItem != nil, !isScrubbing, !isQualityChangePending, pendingSeekTarget == nil else { return }
         let observed = player.currentTime().seconds
         applyObservedPlaybackTime(observed)
-        #if canImport(UIKit)
         updateNowPlayingPlayback()
-        AudioDiagnostics.shared.record(
-            event: "timeline.lifecycleSync",
-            decision: reason,
-            player: player,
-            recoveryGeneration: audioInterruptionGeneration,
-            itemID: currentVideo?.id,
-            commandGeneration: nowPlayingSourceState.generation
-        )
-        #endif
+        route.record("timeline.lifecycleSync", reason)
     }
 
     @discardableResult
     private func applyObservedPlaybackTime(_ observed: TimeInterval) -> Bool {
-        #if canImport(UIKit)
         let sample = airPlayObservedPosition(observed)
-        #else
-        let sample = observed
-        #endif
         currentTime = PlaybackPositionPolicy.reconciledObservedPosition(
             observed: sample,
             current: currentTime
@@ -177,11 +160,7 @@ extension PlaybackViewModel {
             Task { @MainActor [weak self, weak item] in
                 guard let self, self.player.currentItem === item else { return }
                 if self.player.rate > 0, self.enforcePlaybackAuthority() {
-                    #if canImport(UIKit)
-                    AudioDiagnostics.shared.record(event: "rate.unauthorized.blocked",
-                        decision: "interruptionOrUserPauseWins", player: self.player,
-                        recoveryGeneration: self.audioInterruptionGeneration)
-                    #endif
+                    self.route.record("rate.unauthorized.blocked", "interruptionOrUserPauseWins")
                     return
                 }
                 #if os(iOS)
@@ -207,7 +186,7 @@ extension PlaybackViewModel {
                 // via Crashlytics: stall #1–4 at t=15s for a 15.3 s video).
                 let nearEnd = self.duration > 0 && self.currentTime >= self.duration - 1.0
                 let playerWentSilent = newRate == 0 && self.isPlaying && !self.isLoading
-                    && !self.isQualityChangePending && !self.isHandlingAudioInterruption && !nearEnd
+                    && !self.isQualityChangePending && !self.route.isInterrupted && !nearEnd
                 if playerWentSilent {
                     // AVPlayer is allowed to publish rate=0 before iOS delivers the
                     // matching interruption notification. Classifying synchronously
@@ -215,60 +194,31 @@ extension PlaybackViewModel {
                     // later fought the microphone session. Give the notification one
                     // short main-run-loop window; a began/reset/route event increments
                     // generation and cancels this classification causally.
-                    let classificationGeneration = self.audioInterruptionGeneration
+                    let classificationGeneration = self.route.generation
                     let session = self.session
                     let observedItem = self.player.currentItem
-                    #if canImport(UIKit)
-                    let startingOnAirPlay = self.hasAirPlayAudioOutput
+                    let startingOnAirPlay = self.route.hasAirPlayAudio
                     self.noteAirPlayTimelineTransition()
-                    AudioDiagnostics.shared.record(
-                        event: "rate.zero.pendingClassification",
-                        decision: "waitForSystemAudioEvent",
-                        player: self.player,
-                        recoveryGeneration: classificationGeneration
-                    )
-                    #endif
+                    self.route.record("rate.zero.pendingClassification", "waitForSystemAudioEvent")
                     try? await Task.sleep(for: .milliseconds(150))
-                    guard self.audioInterruptionGeneration == classificationGeneration,
+                    guard self.route.generation == classificationGeneration,
                           session.isActive, self.player.currentItem === observedItem,
                           self.isPlaying,
                           self.player.rate == 0,
                           !self.isQualityChangePending,
-                          !self.isHandlingAudioInterruption else {
-                        #if canImport(UIKit)
-                        AudioDiagnostics.shared.record(
-                            event: "rate.zero.classificationCancelled",
-                            decision: "systemAudioEventWon",
-                            player: self.player,
-                            recoveryGeneration: self.audioInterruptionGeneration
-                        )
-                        #endif
+                          !self.route.isInterrupted else {
+                        self.route.record("rate.zero.classificationCancelled", "systemAudioEventWon")
                         return
                     }
-                    #if canImport(UIKit)
                     // A dropped AirPlay route owns this episode; a stale zero
                     // from that receiver must not start playback on a speaker.
-                    if startingOnAirPlay, !self.hasAirPlayAudioOutput { return }
-                    if let observedItem, self.hasAirPlayAudioOutput, observedItem.status == .readyToPlay {
-                        let bufferEmpty = observedItem.isPlaybackBufferEmpty
-                        let recentStall = self.hasRecentAirPlayBufferStall(for: observedItem)
-                        let decision = AirPlayZeroRatePolicy.decide(
-                            airPlayAudioOutput: true, itemReady: true,
-                            timeControl: self.player.timeControlStatus,
-                            waitingReason: self.player.reasonForWaitingToPlay,
-                            bufferIsEmpty: bufferEmpty, recentMatchingStall: recentStall
-                        )
-                        let seconds = self.player.currentTime().seconds
-                        let bucket = seconds.isFinite && seconds >= 0 && seconds < 86_400
-                            ? String(Int(seconds) / 5 * 5) : "unavailable"
-                        AudioDiagnostics.shared.record(
-                            event: "airplay.rate.zero.classified",
-                            decision: "\(decision) bufferEmpty=\(bufferEmpty) itemStalled=\(recentStall) t5=\(bucket)",
-                            player: self.player, recoveryGeneration: classificationGeneration
-                        )
+                    if startingOnAirPlay, !self.route.hasAirPlayAudio { return }
+                    if let observedItem, self.route.hasAirPlayAudio, observedItem.status == .readyToPlay {
+                        let decision = self.route.zeroRateDecision(for: observedItem)
+                        self.route.record("airplay.rate.zero.classified", "\(decision)")
                         switch decision {
                         case .preserveUnattributedPause:
-                            self.performUnattributedAirPlayPause(item: observedItem)
+                            self.route.unattributedAirPlayPause(item: observedItem)
                             return
                         case .leavePlayerAlone:
                             return // Retain a native wait or an already-playing transport.
@@ -276,35 +226,21 @@ extension PlaybackViewModel {
                             break
                         }
                     }
-                    #endif
                     if !PlaybackLifecyclePolicy.shouldRunStallRecovery(
                         scene: self.playbackSceneState,
-                        hasTrueAudioInterruption: self.isHandlingAudioInterruption
+                        hasTrueAudioInterruption: self.route.isInterrupted
                     ) {
                         // Side-button lock is a scene transition, not proof that the
                         // AVPlayerItem or output graph is corrupt. Keep the same item,
                         // session and play intent. Reassert the rate after a brief
                         // zero; the local AirPlay verifier may correct a proven rewind.
-                        #if canImport(UIKit)
-                        AudioDiagnostics.shared.record(
-                            event: "rate.zero.sceneTransition",
-                            decision: "preserveItemSessionNowPlaying",
-                            player: self.player,
-                            recoveryGeneration: classificationGeneration,
-                            itemID: self.currentVideo?.id
-                        )
-                        #endif
-                        #if canImport(UIKit)
-                        let airPlayAnchor = observedItem.flatMap { self.captureLocalAirPlayResumePosition($0) }
-                        #endif
+                        self.route.record("rate.zero.sceneTransition", "preserveItemSessionNowPlaying")
+                        let anchor = observedItem.flatMap { self.captureResumeAnchor($0) }
                         let resumed = self.requestPlaybackStart(reason: "scene or buffer recovery")
-                        #if canImport(UIKit)
-                        if resumed, let airPlayAnchor, let observedItem {
-                            self.verifyLocalAirPlayResumePosition(airPlayAnchor, item: observedItem)
+                        if resumed, let anchor, let observedItem {
+                            self.verifyResumeAnchor(anchor, item: observedItem)
                         }
                         self.updateNowPlayingInfo()
-                        self.updateNowPlayingPlayback()
-                        #endif
                         return
                     }
                     if self.audioOnlyItemActive {
@@ -349,9 +285,7 @@ extension PlaybackViewModel {
                         "video_duration": String(Int(self.duration)),
                         "stall_trigger":  "rateObserver"
                     ])
-                    #if canImport(UIKit)
                     self.updateNowPlayingPlayback()
-                    #endif
                     // Weak-network aware recovery: no seek or reload while offline
                     // or while bytes still arrive, so the buffer survives drop-outs.
                     if let item = self.player.currentItem {
@@ -362,18 +296,14 @@ extension PlaybackViewModel {
         }
     }
 
-    #if canImport(UIKit)
     func setupAirPlayObserver() {
         airPlayObserver = player.observe(\.isExternalPlaybackActive, options: [.new]) { [weak self] _, change in
             guard let self, let active = change.newValue else { return }
             Task { @MainActor [weak self] in
                 guard let self, self.player.isExternalPlaybackActive == active else { return }
-                AudioDiagnostics.shared.record(
-                    event: "airplay.external.changed", decision: "external=\(active)", player: self.player
-                )
+                self.route.record("airplay.external.changed", "external=\(active)")
                 self.reconcileAirPlayRoute()
             }
         }
     }
-    #endif
 }

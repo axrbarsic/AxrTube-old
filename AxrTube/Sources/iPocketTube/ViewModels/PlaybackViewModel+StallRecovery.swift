@@ -119,7 +119,7 @@ extension PlaybackViewModel {
 
     private func canRecoverStall(_ item: AVPlayerItem) -> Bool {
         player.currentItem === item && !isQualityChangePending
-            && !videoEnded && audioInterruptionState.allowsAutomaticPlayback
+            && !videoEnded && route.allowsPlayback
             && (playbackSceneState != .background || settings.backgroundPlaybackEnabled)
     }
 

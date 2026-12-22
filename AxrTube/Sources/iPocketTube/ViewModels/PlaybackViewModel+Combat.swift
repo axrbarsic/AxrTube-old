@@ -46,9 +46,7 @@ extension PlaybackViewModel {
         engine.fail(NSError(domain: "AxrTube.Audio", code: 1, userInfo: [
             NSLocalizedDescriptionKey: "Отдельный звук недоступен. Боевой режим не загружает видео. Повторите попытку или выключите режим."
         ]))
-        #if canImport(UIKit)
         updateNowPlayingPlayback()
-        #endif
     }
 
     func loadCombatAudio(_ video: Video, session: PlaybackSession) async throws {
@@ -161,9 +159,7 @@ extension PlaybackViewModel {
         hasNext = true
         engine.finishPreparing()
         requestPlaybackStart(expectedItem: item, reason: "combat audio")
-        #if canImport(UIKit)
         updateNowPlayingInfo()
-        #endif
         return .started
     }
 

@@ -18,6 +18,7 @@ protocol QualityContext: AnyObject {
     var toastMessage: String? { get set }
     /// Data saver / audio-only decision for the current video.
     var streamsAudioOnlyNow: Bool { get }
+    var usesAirPlayRoute: Bool { get }
     var latestExplicitSeek: (sequence: UInt, target: TimeInterval)? { get }
 }
 
@@ -226,7 +227,7 @@ final class PlaybackQualityManager {
         let audioOnly = delegate?.streamsAudioOnlyNow ?? false
         let local = await StreamCacheRouting.startSession(
             source, maxHeight: quality.maxHeight, audioOnly: audioOnly,
-            externalPlayback: AirPlayRouting.isSelected(player)
+            externalPlayback: (delegate?.usesAirPlayRoute == true)
         )
         // Файлы без прокси сыграть нельзя: пусть работает прежний элемент.
         guard var playURL = local ?? (source.kind == .files ? nil : source.url) else { return }
@@ -236,7 +237,7 @@ final class PlaybackQualityManager {
             }
             return
         }
-        if playURL.host == "127.0.0.1", AirPlayRouting.isSelected(player) {
+        if playURL.host == "127.0.0.1", (delegate?.usesAirPlayRoute == true) {
             await HLSCachingProxy.shared.endSession(matching: playURL)
             guard ownsTransition(transition), source.kind != .files else { return }
             playURL = source.url

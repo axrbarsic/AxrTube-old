@@ -20,7 +20,7 @@ extension PlaybackViewModel {
         playerLog.notice("[load] load() called — id=\(video.id) currentVideo=\(self.currentVideo?.id ?? "nil") isLoading=\(self.isLoading) player.item=\(self.player.currentItem != nil)")
         playerLog.notice("[benchmark] load started — videoId=\(video.id) title=\(video.title)")
         if currentVideo?.id == video.id, !isLoading {
-            playerLog.notice("[load] re-opening same video \(video.id) — stop() may have deactivated AVAudioSession")
+            playerLog.notice("[load] re-opening same video \(video.id) — stop() may have released the audio session")
         } else if let prev = currentVideo, prev.id != video.id, !isLoading {
             playerLog.notice("[load] switching from \(prev.id) to \(video.id) after stop()")
         }
@@ -42,7 +42,7 @@ extension PlaybackViewModel {
         let session = session
         modeResumePosition = switchingAt
         mobilePath.reset()
-        if switchingAt == nil { audioInterruptionState.selectedItem() }
+        if switchingAt == nil { route.interruption.selectedItem() }
         // A cancelled quality swap belongs to the old video, not the new clock.
         isQualityChangePending = false
         CrashlyticsLogger.setVideoContext(id: video.id, title: video.title)
@@ -75,9 +75,7 @@ extension PlaybackViewModel {
             #endif
             if replay { seek(to: 0) }
             requestPlaybackStart(expectedItem: parkedItem, reason: "same-video resume")
-            #if canImport(UIKit)
             updateNowPlayingInfo()
-            #endif
             return
         }
         endStreamCacheSession()
@@ -105,11 +103,7 @@ extension PlaybackViewModel {
         // is not visible while the next video is loading.
         engine.pause()
         engine.install(nil)
-        #if canImport(UIKit)
-        audioInterruptionResumeTask?.cancel()
-        cancelRemotePauseClassification()
-        endInterruptionBackgroundTask()
-        #endif
+        route.cancelPendingWork()
         // Preserve any active system interruption while replacing the item.
         videoEnded = false
         wasPlayingBeforeSuspend = false
@@ -208,7 +202,7 @@ extension PlaybackViewModel {
         }
         invalidatePlaybackWork()
         let session = session
-        audioInterruptionState.selectedItem()
+        route.interruption.selectedItem()
         parkedVideoId = nil
         videoLoadStartedAt = Date()
         timeToPlayMs = 0
@@ -237,41 +231,20 @@ extension PlaybackViewModel {
         if itemLifecycleTask == nil { observeItemLifecycle(item) }
         if currentItemIsProxied { Task { await HLSCachingProxy.shared.ensureServerAlive() } }
         synchronizePlaybackTimeFromPlayer(reason: "foreground")
-        #if canImport(UIKit)
-        _ = audioInterruptionState.enteredForeground()
-        AudioDiagnostics.shared.record(
-            event: "lifecycle.foreground",
-            decision: audioInterruptionState.userWantsPlayback ? "playIntent" : "pausedIntent",
-            player: player,
-            recoveryGeneration: audioInterruptionGeneration
-        )
-        if reconcileForegroundAirPlayHint() { return }
-        guard !isHandlingAudioInterruption,
-              !audioInterruptionState.mediaServicesAreLost else { return }
-        #endif
-        guard !videoEnded, !isQualityChangePending, audioInterruptionState.allowsAutomaticPlayback else { return }
-        #if canImport(UIKit)
-        if hasAirPlayAudioOutput, item.status == .readyToPlay {
-            // Foreground can arrive during the rate observer's causal window.
-            // Returning to the app is not affirmative permission to turn an
-            // unexplained AirPlay pause into a new start or a recovery watch.
-            if remotePauseClassificationID != nil { return }
-            let decision = AirPlayZeroRatePolicy.decide(
-                airPlayAudioOutput: true, itemReady: true, timeControl: player.timeControlStatus,
-                waitingReason: player.reasonForWaitingToPlay, bufferIsEmpty: item.isPlaybackBufferEmpty,
-                recentMatchingStall: hasRecentAirPlayBufferStall(for: item)
-            )
-            if player.timeControlStatus == .paused && decision == .preserveUnattributedPause {
-                // KVO may have been superseded by a route change. The next
-                // tap must be Play, not a second Pause against a silent item.
-                if isPlaying, player.rate == 0, !isLoading,
-                   !isScrubbing, pendingSeekTarget == nil {
-                    performUnattributedAirPlayPause(item: item)
+        route.record("lifecycle.foreground", route.interruption.userWantsPlayback ? "playIntent" : "pausedIntent")
+        if route.retireMissedSilenceHint() { return }
+        guard !videoEnded, !isQualityChangePending, route.allowsPlayback else { return }
+        if route.hasAirPlayAudio, item.status == .readyToPlay {
+            // Возврат в приложение не разрешает запускать приёмник, вставший
+            // по неизвестной причине: следующее касание должно быть «Play».
+            if route.isClassifyingPause { return }
+            if player.timeControlStatus == .paused, route.zeroRateDecision(for: item) == .preserveUnattributedPause {
+                if isPlaying, player.rate == 0, !isLoading, !isScrubbing, pendingSeekTarget == nil {
+                    route.unattributedAirPlayPause(item: item)
                 }
                 return
             }
         }
-        #endif
         // Player rate may remain nonzero while the renderer/loopback stream is
         // stalled. Require real media-clock progress even in that case, without
         // starting a video that was explicitly paused before backgrounding.
@@ -286,43 +259,21 @@ extension PlaybackViewModel {
     /// or Now Playing reset is allowed here.
     public func handleSceneInactive() {
         playbackSceneState = .inactive
-        #if canImport(UIKit)
         noteAirPlayTimelineTransition()
-        #endif
         synchronizePlaybackTimeFromPlayer(reason: "scene inactive")
-        #if canImport(UIKit)
-        AudioDiagnostics.shared.record(
-            event: "lifecycle.inactive",
-            decision: isPlaying ? "preservePlaybackAndMetadata" : "preservePausedMetadata",
-            player: player,
-            recoveryGeneration: audioInterruptionGeneration,
-            itemID: currentVideo?.id
-        )
+        route.record("lifecycle.inactive", isPlaying ? "playing" : "paused")
         if player.currentItem != nil { updateNowPlayingInfo() }
-        #endif
     }
 
     /// Call when the app enters the background.
     /// Pauses playback when the user has disabled background audio.
     public func handleBackground() {
         playbackSceneState = .background
-        #if canImport(UIKit)
         noteAirPlayTimelineTransition()
-        #endif
         synchronizePlaybackTimeFromPlayer(reason: "background")
-        #if canImport(UIKit)
-        let action = audioInterruptionState.enteredBackground(
-            playbackAllowed: settings.backgroundPlaybackEnabled,
-            wasPlaying: isPlaying
-        )
-        AudioDiagnostics.shared.record(
-            event: "lifecycle.background",
-            decision: String(describing: action),
-            player: player,
-            recoveryGeneration: audioInterruptionGeneration,
-            itemID: currentVideo?.id
-        )
-        #endif
+        let action = route.interruption.enteredBackground(
+            playbackAllowed: settings.backgroundPlaybackEnabled, wasPlaying: isPlaying)
+        route.record("lifecycle.background", "\(action)")
         guard !settings.backgroundPlaybackEnabled else { return }
         pausePlayback(reason: "background playback disabled")
         playerLog.notice("[handleBackground] background playback disabled — paused")
@@ -346,13 +297,8 @@ extension PlaybackViewModel {
         detachItemLifecycle()
         qualityManager.cancel()
         isQualityChangePending = false
-        #if canImport(UIKit)
-        audioRecoveryVerificationTask?.cancel()
-        audioInterruptionResumeTask?.cancel()
-        cancelRemotePauseClassification()
-        endInterruptionBackgroundTask()
-        audioInterruptionState.userPaused()
-        #endif
+        route.cancelPendingWork()
+        route.interruption.userPaused()
         engine.pause()
         controlsTimer?.cancel()
         // Cancel in-flight load tasks so their @Observable state mutations do not
@@ -390,19 +336,12 @@ extension PlaybackViewModel {
         }
         playerLog.notice("[resume] resume() called — currentVideo=\(self.currentVideo?.id ?? "nil")")
         wasPlayingBeforeSuspend = false
-        #if canImport(UIKit)
-        // Idempotently verify the app-lifetime Lock Screen owner.
         setupRemoteCommandCenter()
-        #endif
         // Re-establish the rate KVO observer (invalidated in suspend()) so isPlaying
         // stays in sync with the player again for this resumed session.
         setupRateObserver()
         if let item = player.currentItem { observeItemLifecycle(item) }
-        #if canImport(UIKit)
-        performUserPlay(reason: "player resume")
-        #else
-        engine.start(rate: Float(settings.playbackSpeed), immediately: false)
-        #endif
+        route.userPlay(reason: "player resume")
         showControls()
         #if canImport(UIKit)
         UIApplication.shared.isIdleTimerDisabled = true
@@ -436,9 +375,9 @@ extension PlaybackViewModel {
         // re-activating here (rather than waiting until readyToPlay) closes the gap
         // during which PlayerRemoteXPC reports err=-12860/-12785 and the widget is absent.
         setupRemoteCommandCenter()
-        if audioInterruptionState.allowsAutomaticPlayback,
-           activateCurrentPlaybackAudioSession(reason: "load pre-seed") {
-            playerLog.notice("[loadAsync] AVAudioSession activated early (lock-screen pre-seed)")
+        if route.allowsPlayback,
+           route.activateSession(reason: "load pre-seed") {
+            playerLog.notice("[loadAsync] audio session activated early (lock-screen pre-seed)")
         }
         updateNowPlayingInfo()
         #endif
@@ -649,15 +588,9 @@ extension PlaybackViewModel {
             engine.install(nil)
             moveWatchedOwner(to: nil)
         }
-        #if canImport(UIKit)
-        audioInterruptionResumeTask?.cancel()
-        cancelRemotePauseClassification()
-        endInterruptionBackgroundTask()
-        #endif
-        audioInterruptionState.userPaused()
-        #if canImport(UIKit)
-        Self.deactivatePlaybackAudioSession(reason: "player stop")
-        #endif
+        route.cancelPendingWork()
+        route.interruption.userPaused()
+        route.audio.deactivate(reason: "player stop")
         loadTask?.cancel()
         loadTask = nil
         // Поиск источника не должен поставить элемент после остановки.
@@ -805,9 +738,7 @@ extension PlaybackViewModel {
         // state. Without this call the next/prev buttons only appear if hasNext was
         // already true during phase-1 (playlist videos); for home-feed autoplay the
         // buttons are permanently missing.
-        #if canImport(UIKit)
         updateNowPlayingInfo()
-        #endif
 
         } // end of non-inject related-videos branch
 

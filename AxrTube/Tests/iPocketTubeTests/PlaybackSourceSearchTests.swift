@@ -22,7 +22,7 @@ struct PlaybackSourceSearchTests {
     private func player(_ replay: YouTubeReplay, _ fetch: @escaping SourceResolver.Fetch) -> PlaybackViewModel {
         let vm = PlaybackViewModel()
         vm.currentVideo = video
-        vm.audioInterruptionState.selectedItem()
+        vm.route.interruption.selectedItem()
         vm.sourceResolver = SourceResolver(session: replay.session) { client, id in
             defer { withExtendedLifetime(replay) {} }
             return try await fetch(client, id)

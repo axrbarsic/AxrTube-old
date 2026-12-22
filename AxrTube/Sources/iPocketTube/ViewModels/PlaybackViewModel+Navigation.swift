@@ -128,12 +128,12 @@ extension PlaybackViewModel {
         if let idx = currentVideo?.playlistIndex,
            currentVideo?.playlistId == CurrentQueueStore.playlistID {
             let session = session
-            let intent = audioInterruptionState.generation
+            let intent = route.interruption.generation
             navigationTask?.cancel()
             navigationTask = session.run { [self] in
                 if settings.queueShuffleEnabled {
                     let remaining = try await session.wait { await self.currentQueue.remainingVideos(after: idx) }
-                    guard audioInterruptionState.generation == intent else { return }
+                    guard route.interruption.generation == intent else { return }
                     if let pick = remaining.randomElement() {
                         playerLog.notice("Autoplay (queue, shuffle): random id=\(pick.id)")
                         CrashlyticsLogger.setIntendedVideo(id: pick.id, title: pick.title)
@@ -141,12 +141,12 @@ extension PlaybackViewModel {
                     } else {
                         playerLog.notice("Autoplay (queue, shuffle): exhausted, falling back to recommendations")
                         try await session.wait { await self.currentQueue.clear() }
-                        guard audioInterruptionState.generation == intent else { return }
+                        guard route.interruption.generation == intent else { return }
                         autoplayFromRecommendations()
                     }
                 } else {
                     let next = try await session.wait { await self.currentQueue.videoAt(index: idx + 1) }
-                    guard audioInterruptionState.generation == intent else { return }
+                    guard route.interruption.generation == intent else { return }
                     if let next {
                         playerLog.notice("Autoplay (queue): index=\(idx + 1) id=\(next.id)")
                         prefetchQueueVideo(at: idx + 2)
@@ -155,7 +155,7 @@ extension PlaybackViewModel {
                     } else {
                         playerLog.notice("Autoplay (queue): exhausted, falling back to recommendations")
                         try await session.wait { await self.currentQueue.clear() }
-                        guard audioInterruptionState.generation == intent else { return }
+                        guard route.interruption.generation == intent else { return }
                         autoplayFromRecommendations()
                     }
                 }
@@ -171,10 +171,10 @@ extension PlaybackViewModel {
     /// enabled, otherwise marks the video as ended.
     private func autoplayFromRecommendations() {
         if settings.combatMode, relatedVideos.isEmpty, settings.autoplayEnabled || settings.shuffleEnabled {
-            let intent = audioInterruptionState.generation
+            let intent = route.interruption.generation
             navigationTask = session.run { [self] in
                 try await session.wait { await self.loadCombatRecommendations() }
-                guard audioInterruptionState.generation == intent, !relatedVideos.isEmpty else { return }
+                guard route.interruption.generation == intent, !relatedVideos.isEmpty else { return }
                 autoplayFromRecommendations()
             }
             return

@@ -83,7 +83,7 @@ import Testing
             if active { vm.setVideoWanted(true) }
             #expect(vm.isAudioOnlyMode == active)
             #expect(vm.modeResumePosition == 124)
-            #expect(!vm.audioInterruptionState.userWantsPlayback)
+            #expect(!vm.route.interruption.userWantsPlayback)
             let restored = try JSONDecoder().decode(AppSettings.self, from: JSONEncoder().encode(settings))
             #expect(restored.combatMode == active)
             #expect(restored.showShorts == !active)

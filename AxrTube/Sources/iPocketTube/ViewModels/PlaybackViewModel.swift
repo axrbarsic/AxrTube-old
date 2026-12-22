@@ -141,8 +141,6 @@ public final class PlaybackViewModel {
     @ObservationIgnored var modeRebuildID: UUID?
     @ObservationIgnored var returnFromExternalVideoID: String?
     @ObservationIgnored var mobilePath = MobilePathSettler()
-    @ObservationIgnored var secondaryAudioHintTask: Task<Void, Never>?
-    @ObservationIgnored var airPlayWasInterrupted = false
     /// `true` when an actual audio-only AVPlayerItem (not HLS) is the current item.
     /// Used by `toggleAudioOnlyLive` to decide whether to reload HLS on turn-off.
     var audioOnlyItemActive: Bool = false
@@ -204,26 +202,15 @@ public final class PlaybackViewModel {
 
     // MARK: - AVPlayer
 
-    @ObservationIgnored let engine = PlaybackEngine()
+    @ObservationIgnored let engine: PlaybackEngine
     public var player: AVPlayer { engine.player }
     /// Работа над текущим выбором ролика; см. `PlaybackSession`.
     var session: PlaybackSession { engine.session }
     @ObservationIgnored nonisolated(unsafe) var timeObserver: Any?
     @ObservationIgnored nonisolated(unsafe) var durationItemObservation: NSKeyValueObservation?
-    @ObservationIgnored nonisolated(unsafe) var audioSessionObserver: Any?
-    @ObservationIgnored nonisolated(unsafe) var audioRouteChangeObserver: Any?
-    @ObservationIgnored nonisolated(unsafe) var mediaServicesLostObserver: Any?
-    @ObservationIgnored nonisolated(unsafe) var mediaServicesResetObserver: Any?
-    @ObservationIgnored nonisolated(unsafe) var secondaryAudioHintObserver: Any?
     #if canImport(UIKit)
-    @ObservationIgnored nonisolated(unsafe) var remotePlayTarget: Any?
-    @ObservationIgnored nonisolated(unsafe) var remotePauseTarget: Any?
-    @ObservationIgnored nonisolated(unsafe) var remoteToggleTarget: Any?
-    @ObservationIgnored nonisolated(unsafe) var remoteSkipForwardTarget: Any?
-    @ObservationIgnored nonisolated(unsafe) var remoteSkipBackwardTarget: Any?
-    @ObservationIgnored nonisolated(unsafe) var remotePositionTarget: Any?
-    @ObservationIgnored nonisolated(unsafe) var remoteNextTarget: Any?
-    @ObservationIgnored nonisolated(unsafe) var remotePreviousTarget: Any?
+    @ObservationIgnored let nowPlaying = NowPlayingController()
+    @ObservationIgnored let remoteCommands = RemoteCommands()
     #endif
     @ObservationIgnored nonisolated(unsafe) var rateObserver: NSKeyValueObservation?
     /// True while the video is being routed to an external display via AirPlay.
@@ -309,50 +296,9 @@ public final class PlaybackViewModel {
         get { qualityManager.qualityTask }
         set { qualityManager.qualityTask = newValue }
     }
-    @ObservationIgnored var audioInterruptionState = AudioInterruptionStateMachine()
-    /// True while an AVAudioSession interruption owns the route. Suppresses stall
-    /// recovery so an intentional pause is never turned into ghost playback.
-    var isHandlingAudioInterruption: Bool { audioInterruptionState.isHandling }
-    /// Snapshot used to resume only when playback was active before interruption.
-    var wasPlayingBeforeInterruption: Bool { audioInterruptionState.wasPlaying }
-    /// Invalidates delayed stall recovery scheduled before interruption/reset.
-    var audioInterruptionGeneration: UInt { audioInterruptionState.generation }
-    /// Counts successful automatic resumes for the current player lifetime. Kept
-    /// internal so regression tests can prove duplicate ended notifications do not
-    /// trigger a second resume.
-    var audioInterruptionResumeCount: UInt = 0
-    var wasPlayingBeforeMediaServicesLoss: Bool {
-        audioInterruptionState.wasPlayingBeforeMediaServicesLoss
-    }
-    /// Owns the single post-recovery health check. A newer interruption or manual
-    /// pause cancels it so stale completions cannot restart playback.
-    @ObservationIgnored nonisolated(unsafe) var audioRecoveryVerificationTask: Task<Void, Never>?
-    #if canImport(UIKit)
-    /// Owns the bounded AVAudioSession reactivation sequence after an allowed
-    /// interruption end. User actions, item changes, and newer system events
-    /// cancel it through the interruption generation gate.
-    @ObservationIgnored nonisolated(unsafe) var audioInterruptionResumeTask: Task<Void, Never>?
+    @ObservationIgnored let route: RouteController
     @ObservationIgnored nonisolated(unsafe) var airPlayResumePositionTask: Task<Void, Never>?
-    @ObservationIgnored nonisolated(unsafe) var remotePauseClassificationTask: Task<Void, Never>?
-    @ObservationIgnored var remotePauseClassificationID: UUID?
-    @ObservationIgnored var recentAirPlayBufferStall: AirPlayBufferStallSignal?
     @ObservationIgnored var airPlayVODTimeline = AirPlayVODTimeline()
-    var audioInterruptionBackgroundTaskID: UIBackgroundTaskIdentifier = .invalid
-    /// A route-disconnected interruption may omit `.ended`. Only a later concrete
-    /// route-available event for this exact generation may close that cycle.
-    var routeDisconnectedInterruptionGeneration: UInt?
-    /// Injectable only for deterministic activation retry tests. Production uses
-    /// the process-wide AVAudioSession owner below.
-    @ObservationIgnored var audioSessionActivator: ((String) -> Bool)?
-    @ObservationIgnored var audioInterruptionRetryDelays: [Duration] = [
-        .milliseconds(120),
-        .milliseconds(300),
-        .milliseconds(650),
-    ]
-    #endif
-    /// At most one fresh-item repair is allowed per recovery generation. This
-    /// prevents verification from becoming an endless play/rebuild loop.
-    var lastAudioGraphRepairGeneration: UInt?
     /// True from when a quality-change replaceCurrentItem fires until readyToPlay is
     /// handled. The time observer skips currentTime updates during this window so the
     /// UI position is preserved and any user seek during transition is not lost.
@@ -412,23 +358,6 @@ public final class PlaybackViewModel {
     // playback resumes in <0.1s. Cleared when a different video is requested.
     var parkedVideoId: String?
 
-    // MARK: - Now Playing cache
-    // Never read nowPlayingInfo back from MPNowPlayingInfoCenter — doing a
-    // read-modify-write while MediaPlayer is processing on its accessQueue
-    // causes EXC_BREAKPOINT. Mirror the dict locally instead.
-    @ObservationIgnored var nowPlayingInfoCache: [String: Any] = [:]
-    @ObservationIgnored var nowPlayingSourceState = NowPlayingSourceState()
-    @ObservationIgnored var nowPlayingSummaryVideoID: String?
-    @ObservationIgnored var nowPlayingSummaryText: String?
-    // Cached thumbnail for MPMediaItemArtwork. Written from a background URLSession task;
-    // read from MediaPlayer's internal artwork-closure thread. nonisolated(unsafe) is
-    // intentional: UIImage is immutable after creation and the worst-case race is that
-    // MediaPlayer gets nil on the first render (it will retry on the next state update).
-    #if canImport(UIKit)
-    nonisolated(unsafe) var cachedArtwork: UIImage? = nil
-    @ObservationIgnored var cachedArtworkVideoID: String? = nil
-    #endif
-
     // MARK: - Dependencies
 
     let currentQueue: CurrentQueueStore
@@ -443,13 +372,33 @@ public final class PlaybackViewModel {
     var authSnapshotGeneration: UInt64?
     var authPropagationTask: Task<Void, Never>?
 
-    public init(
+    public convenience init(
         api: InnerTubeAPI = InnerTubeAPI(),
         sponsorBlock: SponsorBlockService = SponsorBlockService(),
         deArrow: DeArrowService = DeArrowService(),
         settings: AppSettings = AppSettings(),
         currentQueue: CurrentQueueStore = .shared
     ) {
+        #if canImport(UIKit)
+        let audio = DeviceAudioSystem()
+        #else
+        let audio = DesktopAudioSystem()
+        #endif
+        self.init(api: api, sponsorBlock: sponsorBlock, deArrow: deArrow,
+                  settings: settings, currentQueue: currentQueue, audio: audio)
+    }
+
+    init(
+        api: InnerTubeAPI = InnerTubeAPI(),
+        sponsorBlock: SponsorBlockService = SponsorBlockService(),
+        deArrow: DeArrowService = DeArrowService(),
+        settings: AppSettings = AppSettings(),
+        currentQueue: CurrentQueueStore = .shared,
+        audio: any AudioSystem
+    ) {
+        let engine = PlaybackEngine()
+        self.engine = engine
+        self.route = RouteController(audio: audio, engine: engine)
         self.currentQueue = currentQueue
         self.api = api
         self.tracker = WatchtimeTracker(api: api)
@@ -504,19 +453,17 @@ public final class PlaybackViewModel {
         // Inline video has no AVPlayerViewController to choose a background
         // policy. Keep its audio eligible to continue while the app is locked.
         player.audiovisualBackgroundPlaybackPolicy = .continuesIfPossible
-        #if canImport(UIKit)
+        route.host = self
         // Configure without activating: cold launch must not interrupt another app.
-        // Every later activation reasserts the same playback/spokenAudio contract.
-        _ = Self.configurePlaybackAudioSession(reason: "player initialization")
-        #endif
+        _ = route.audio.configure(reason: "player initialization")
         setupTimeObserver()
         setupItemDurationObserver()
         setupRateObserver()
         #if canImport(UIKit)
         setupAudioScopeObserver()
+        #endif
         setupRemoteCommandCenter()
         setupAirPlayObserver()
-        #endif
 
         // Wire delegates (self is now fully initialised).
         engine.onChange = { [weak self] old, new in self?.playbackStateChanged(from: old, to: new) }
@@ -526,7 +473,7 @@ public final class PlaybackViewModel {
         atm.delegate = self
         #if os(iOS)
         localDubbing.configureAudioOwnership { [weak self] in
-            self?.performUserPause(reason: "Local Russian dubbing owns audio")
+            self?.route.userPause(reason: "Local Russian dubbing owns audio")
         }
         #endif
 
@@ -547,30 +494,11 @@ public final class PlaybackViewModel {
         playbackSeekDeadlineTask?.cancel()
         rateObserver?.invalidate()
         airPlayObserver?.invalidate()
-        if let obs = audioSessionObserver { NotificationCenter.default.removeObserver(obs) }
-        if let obs = audioRouteChangeObserver { NotificationCenter.default.removeObserver(obs) }
-        if let obs = mediaServicesLostObserver { NotificationCenter.default.removeObserver(obs) }
-        if let obs = mediaServicesResetObserver { NotificationCenter.default.removeObserver(obs) }
-        if let obs = secondaryAudioHintObserver { NotificationCenter.default.removeObserver(obs) }
-        audioRecoveryVerificationTask?.cancel()
         #if canImport(UIKit)
         audioScopeInstallationTask?.cancel()
         audioScopeItemObservation?.invalidate()
-        audioInterruptionResumeTask?.cancel()
+        #endif
         airPlayResumePositionTask?.cancel()
-        remotePauseClassificationTask?.cancel()
-        #endif
-        #if canImport(UIKit)
-        let center = MPRemoteCommandCenter.shared()
-        if let target = remotePlayTarget { center.playCommand.removeTarget(target) }
-        if let target = remotePauseTarget { center.pauseCommand.removeTarget(target) }
-        if let target = remoteToggleTarget { center.togglePlayPauseCommand.removeTarget(target) }
-        if let target = remoteSkipForwardTarget { center.skipForwardCommand.removeTarget(target) }
-        if let target = remoteSkipBackwardTarget { center.skipBackwardCommand.removeTarget(target) }
-        if let target = remotePositionTarget { center.changePlaybackPositionCommand.removeTarget(target) }
-        if let target = remoteNextTarget { center.nextTrackCommand.removeTarget(target) }
-        if let target = remotePreviousTarget { center.previousTrackCommand.removeTarget(target) }
-        #endif
     }
 
     // MARK: - Load video

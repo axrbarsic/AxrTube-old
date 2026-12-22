@@ -15,37 +15,14 @@ extension PlaybackViewModel {
         if videoEnded {
             videoEnded = false
             seek(to: 0)
-            #if canImport(UIKit)
-            performUserPlay(reason: "Player Controls Replay")
-            #else
-            _ = audioInterruptionState.userRequestedPlay()
-            requestPlaybackStart(reason: "replay")
-            #endif
-            showControls()
-            #if canImport(UIKit)
-            updateNowPlayingPlayback()
-            #endif
-            return
-        }
-        #if canImport(UIKit)
-        if isPlaying {
-            performUserPause(reason: "Player Controls Pause")
+            route.userPlay(reason: "Player Controls Replay")
+        } else if isPlaying {
+            route.userPause(reason: "Player Controls Pause")
         } else {
-            performUserPlay(reason: "Player Controls Play")
+            route.userPlay(reason: "Player Controls Play")
         }
-        #else
-        if isPlaying {
-            audioInterruptionState.userPaused()
-            engine.pause()
-        } else {
-            _ = audioInterruptionState.userRequestedPlay()
-            requestPlaybackStart(reason: "play control")
-        }
-        #endif
         showControls()
-        #if canImport(UIKit)
         updateNowPlayingPlayback()
-        #endif
     }
 
     // MARK: - Scrubbing (slider drag)

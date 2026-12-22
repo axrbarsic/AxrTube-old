@@ -103,14 +103,14 @@ struct PlaybackItemTimelineTests {
         vm.settings.shuffleEnabled = false
         vm.settings.loopEnabled = false
         vm.player.replaceCurrentItem(with: AVPlayerItem(asset: AVMutableComposition()))
-        vm.audioInterruptionState.selectedItem()
+        vm.route.interruption.selectedItem()
         vm.engine.noteAdvancing()
         vm.handlePlaybackEnd()
         vm.handleForeground()
         #expect(vm.videoEnded)
         #expect(!vm.isPlaying)
         #expect(vm.player.rate == 0)
-        #expect(!vm.audioInterruptionState.allowsAutomaticPlayback)
+        #expect(!vm.route.allowsPlayback)
         vm.stop(discardItem: true)
     }
 

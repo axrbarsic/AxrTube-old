@@ -65,16 +65,16 @@ struct AirPlaySeekOwnershipTests {
         vm.player.replaceCurrentItem(with: item)
         defer { vm.cancelVerifiedAirPlaySeek(); vm.player.replaceCurrentItem(with: nil) }
         let owner = installOwner(vm, item: item, at: 412)
-        vm.audioInterruptionState.selectedItem()
+        vm.route.interruption.selectedItem()
         #expect(!vm.deferStartUntilAirPlaySeek(replacement, rate: 1))
         #expect(vm.deferStartUntilAirPlaySeek(item, rate: 1))
         #expect(owner.deferredStart != nil)
         vm.cancelDeferredAirPlayStart()
-        vm.audioInterruptionState.userPaused()
+        vm.route.interruption.userPaused()
         #expect(owner.deferredStart == nil)
         #expect(vm.deferStartUntilAirPlaySeek(item, rate: 1)) // blocked, but must not arm Play
         #expect(owner.deferredStart == nil)
-        _ = vm.audioInterruptionState.userRequestedPlay()
+        _ = vm.route.interruption.userRequestedPlay()
         vm.allowExplicitStartDuringVerifiedAirPlaySeek()
         #expect(!vm.deferStartUntilAirPlaySeek(item, rate: 1))
         #expect(vm.ownsAirPlaySeek(owner)) // manual Play did not invent a successful seek
@@ -88,13 +88,13 @@ struct AirPlaySeekOwnershipTests {
         vm.player.replaceCurrentItem(with: item)
         defer { vm.cancelVerifiedAirPlaySeek(); vm.player.replaceCurrentItem(with: nil) }
         _ = installOwner(vm, item: item, at: 95)
-        vm.audioInterruptionState.selectedItem()
-        let intent = vm.audioInterruptionGeneration
+        vm.route.interruption.selectedItem()
+        let intent = vm.route.generation
         #expect(vm.deferStartUntilAirPlaySeek(item, rate: 1))
         var results: [Bool] = []
-        #expect(!vm.takeDeferredAirPlayStart(for: item, intent: intent &+ 1) { results.append($0) })
-        #expect(vm.takeDeferredAirPlayStart(for: item, intent: intent) { results.append($0) })
-        #expect(vm.takeDeferredAirPlayStart(for: item, intent: intent) { results.append($0) })
+        #expect(!vm.deferResumeUntilSeek(item, generation: intent &+ 1) { results.append($0) })
+        #expect(vm.deferResumeUntilSeek(item, generation: intent) { results.append($0) })
+        #expect(vm.deferResumeUntilSeek(item, generation: intent) { results.append($0) })
         vm.cancelVerifiedAirPlaySeek()
         vm.cancelVerifiedAirPlaySeek()
         #expect(results == [false])

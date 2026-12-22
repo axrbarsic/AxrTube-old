@@ -189,39 +189,13 @@ enum AirPlayZeroRatePolicy {
     }
 }
 
-#if canImport(UIKit)
+/// Место на приёмнике, к которому надо вернуться после возобновления.
+struct AirPlayResumeAnchor {
+    let owner: AirPlayVODTimeline.Owner
+    let generation: UInt
+}
+
 extension PlaybackViewModel {
-    struct AirPlayBufferStallSignal {
-        let item: ObjectIdentifier
-        let playback: UInt
-        let audio: UInt
-        let instant: ContinuousClock.Instant
-    }
-
-    var hasAirPlayAudioOutput: Bool {
-        AVAudioSession.sharedInstance().currentRoute.outputs.contains { $0.portType == .airPlay }
-    }
-
-    func noteAirPlayBufferStall(for item: AVPlayerItem) {
-        guard hasAirPlayAudioOutput, item.status == .readyToPlay else { return }
-        recentAirPlayBufferStall = AirPlayBufferStallSignal(
-            item: ObjectIdentifier(item), playback: session.number, audio: audioInterruptionGeneration,
-            instant: ContinuousClock().now
-        )
-    }
-
-    func hasRecentAirPlayBufferStall(for item: AVPlayerItem) -> Bool {
-        guard hasAirPlayAudioOutput, let signal = recentAirPlayBufferStall,
-              signal.item == ObjectIdentifier(item), signal.playback == session.number,
-              signal.audio == audioInterruptionGeneration else { return false }
-        return signal.instant.duration(to: ContinuousClock().now) <= .seconds(1)
-    }
-
-    struct LocalAirPlayResumeAnchor {
-        let owner: AirPlayVODTimeline.Owner
-        let intent: UInt
-    }
-
     private func airPlayTimelineOwner(_ item: AVPlayerItem) -> AirPlayVODTimeline.Owner? {
         guard player.currentItem === item, item.status == .readyToPlay,
               !isLoading, !isQualityChangePending, !isScrubbing,
@@ -233,7 +207,9 @@ extension PlaybackViewModel {
 
     /// Stage the last actual clock on a real external-output episode only.
     /// This operation never seeks, changes the route or asks the player to start.
-    func noteAirPlayTimelineTransition(confirmedExternalReturn: Bool = false) {
+    func noteAirPlayTimelineTransition() { noteAirPlayTimelineTransition(confirmedExternalReturn: false) }
+
+    func noteAirPlayTimelineTransition(confirmedExternalReturn: Bool) {
         guard usesAirPlayRoute || isAirPlaying, let item = player.currentItem,
               let owner = airPlayTimelineOwner(item) else { return }
         let now = ProcessInfo.processInfo.systemUptime
@@ -242,7 +218,7 @@ extension PlaybackViewModel {
             duration: item.duration.seconds, now: now)
         // The route owner has matched the receiver before passing this flag.
         // A generic external-video KVO event or a newly selected TV is not proof.
-        if confirmedExternalReturn && hadEpisode && hasAirPlayAudioOutput {
+        if confirmedExternalReturn && hadEpisode && route.hasAirPlayAudio {
             airPlayVODTimeline.permitCorrection(owner: owner, now: now)
         }
     }
@@ -269,33 +245,31 @@ extension PlaybackViewModel {
             let target = CMTime(seconds: seconds, preferredTimescale: 600)
             return item.seekableTimeRanges.contains { $0.timeRangeValue.containsTime(target) }
         } ?? false
-        let canCorrect = remotePauseClassificationID == nil && audioInterruptionState.allowsAutomaticPlayback
+        let canCorrect = !route.isClassifyingPause && route.allowsPlayback
             && player.rate > 0 && player.timeControlStatus == .playing
         let sample = airPlayVODTimeline.observe(owner: owner, observed: observed, duration: item.duration.seconds,
-            now: now, external: usesAirPlayRoute, playing: canCorrect, anchorSeekable: seekable && hasAirPlayAudioOutput)
+            now: now, external: usesAirPlayRoute, playing: canCorrect, anchorSeekable: seekable && route.hasAirPlayAudio)
         if let target = sample.correction {
             breakWatchedContinuity()
             player.seek(to: CMTime(seconds: target, preferredTimescale: 600),
                 toleranceBefore: CMTime(seconds: 0.25, preferredTimescale: 600),
                 toleranceAfter: CMTime(seconds: 0.25, preferredTimescale: 600), completionHandler: { _ in })
-            AudioDiagnostics.shared.record(event: "airplay.vod.confirmedRewind",
-                decision: "one position-only seek; receiver advertised range",
-                player: player, recoveryGeneration: audioInterruptionGeneration)
+            route.record("airplay.vod.confirmedRewind", "one position-only seek; receiver advertised range")
         }
         return sample.position
     }
 
     /// Named for the original offline feature; identity/range checks also work
     /// for a finite, seekable online VOD. Live and unknown duration never qualify.
-    func captureLocalAirPlayResumePosition(_ item: AVPlayerItem) -> LocalAirPlayResumeAnchor? {
+    func captureResumeAnchor(_ item: AVPlayerItem) -> AirPlayResumeAnchor? {
         guard usesAirPlayRoute, let owner = airPlayTimelineOwner(item) else { return nil }
         noteAirPlayTimelineTransition()
         guard airPlayHandoffPosition() != nil else { return nil }
-        return .init(owner: owner, intent: audioInterruptionGeneration)
+        return .init(owner: owner, generation: route.generation)
     }
 
-    func verifyLocalAirPlayResumePosition(_ anchor: LocalAirPlayResumeAnchor, item: AVPlayerItem) {
-        guard airPlayTimelineOwner(item) == anchor.owner, audioInterruptionGeneration == anchor.intent else { return }
+    func verifyResumeAnchor(_ anchor: AirPlayResumeAnchor, item: AVPlayerItem) {
+        guard airPlayTimelineOwner(item) == anchor.owner, route.generation == anchor.generation else { return }
         airPlayVODTimeline.permitCorrection(owner: anchor.owner, now: ProcessInfo.processInfo.systemUptime)
         airPlayResumePositionTask?.cancel()
         airPlayResumePositionTask = Task { @MainActor [weak self, weak item] in
@@ -304,19 +278,11 @@ extension PlaybackViewModel {
             while clock.now < deadline {
                 do { try await Task.sleep(for: .milliseconds(180)) } catch { return }
                 guard clock.now < deadline, let self, let item, self.usesAirPlayRoute,
-                      self.airPlayTimelineOwner(item) == anchor.owner, self.audioInterruptionGeneration == anchor.intent,
-                      self.audioInterruptionState.allowsAutomaticPlayback, self.remotePauseClassificationID == nil,
+                      self.airPlayTimelineOwner(item) == anchor.owner, self.route.generation == anchor.generation,
+                      self.route.allowsPlayback, !self.route.isClassifyingPause,
                       self.airPlayHandoffPosition() != nil else { return }
                 _ = self.airPlayObservedPosition(item.currentTime().seconds)
             }
         }
     }
 }
-#else
-extension PlaybackViewModel {
-    func noteAirPlayTimelineTransition(confirmedExternalReturn: Bool = false) {}
-    func airPlayHandoffPosition() -> TimeInterval? { nil }
-    func cancelAirPlayTimelineEpisode() {}
-    func airPlayObservedPosition(_ observed: TimeInterval) -> TimeInterval { observed }
-}
-#endif

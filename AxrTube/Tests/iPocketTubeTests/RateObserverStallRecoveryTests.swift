@@ -47,7 +47,7 @@ struct RateObserverStallRecoveryTests {
         let stale = try await readyItem(on: other)
         let current = try await readyItem(on: vm)
         defer { other.player.replaceCurrentItem(with: nil) }
-        vm.audioInterruptionState.selectedItem()
+        vm.route.interruption.selectedItem()
         defer { vm.cancelStallRecovery() }
 
         vm.beginStallRecovery(item: current, source: "test current")
@@ -62,7 +62,7 @@ struct RateObserverStallRecoveryTests {
     @Test @MainActor func aPauseCancelsRecoveryEvenWhenAnotherStallArrives() async throws {
         let vm = PlaybackViewModel()
         let item = try await readyItem(on: vm)
-        vm.audioInterruptionState.selectedItem()
+        vm.route.interruption.selectedItem()
         defer { vm.cancelStallRecovery() }
 
         vm.beginStallRecovery(item: item, source: "test before pause")
@@ -71,7 +71,7 @@ struct RateObserverStallRecoveryTests {
 
         #expect(active.isCancelled)
         #expect(vm.stallRecoveryTask == nil)
-        #expect(!vm.audioInterruptionState.allowsAutomaticPlayback)
+        #expect(!vm.route.allowsPlayback)
         vm.beginStallRecovery(item: item, source: "test after pause")
         #expect(vm.stallRecoveryTask == nil)
         #expect(vm.player.rate == 0)
@@ -80,7 +80,7 @@ struct RateObserverStallRecoveryTests {
     @Test @MainActor func oldCompletionCannotClearAReplacementOnTheSameItem() async throws {
         let vm = PlaybackViewModel()
         let item = try await readyItem(on: vm)
-        vm.audioInterruptionState.selectedItem()
+        vm.route.interruption.selectedItem()
         defer { vm.cancelStallRecovery() }
 
         vm.beginStallRecovery(item: item, source: "test original")
@@ -107,7 +107,7 @@ struct RateObserverStallRecoveryTests {
     @Test @MainActor func anEndedItemDoesNotStartStallRecovery() async throws {
         let vm = PlaybackViewModel()
         let item = try await readyItem(on: vm)
-        vm.audioInterruptionState.selectedItem()
+        vm.route.interruption.selectedItem()
         vm.videoEnded = true
         defer { vm.cancelStallRecovery() }
 
@@ -123,7 +123,7 @@ struct RateObserverStallRecoveryTests {
         let item = AVPlayerItem(asset: deferred.asset)
         vm.player.replaceCurrentItem(with: item)
         defer { deferred.release(); vm.player.replaceCurrentItem(with: nil) }
-        vm.audioInterruptionState.selectedItem()
+        vm.route.interruption.selectedItem()
         #expect(item.status == .unknown)
         vm.beginStallRecovery(item: item, source: "unprepared fixture")
         #expect(vm.stallRecoveryTask == nil)

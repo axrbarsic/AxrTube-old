@@ -19,7 +19,7 @@ struct StreamModeArbitrationTests {
         let fixture = try DeferredAudioFixture(file: file, resourceURL: route)
         let item = AVPlayerItem(asset: fixture.asset)
         vm.noteConfiguredProxy(route, audioOnly: true)
-        vm.isLoading = true
+        vm.engine.prepare()
         vm.player.replaceCurrentItem(with: item)
         vm.pausePlayback(reason: "fixture: pause before ready")
         vm.setVideoWanted(true)
@@ -32,7 +32,7 @@ struct StreamModeArbitrationTests {
         fixture.release()
         let status = await PlaybackViewModel.waitForPlaybackItemStatus(item)
         try #require(status == .readyToPlay)
-        vm.isLoading = false
+        vm.engine.finishPreparing()
         vm.applyAudioOnlyDecision()
         let request = try #require(vm.modeRebuildID)
         #expect(vm.isAudioOnlyMode) // the installed master has not changed yet

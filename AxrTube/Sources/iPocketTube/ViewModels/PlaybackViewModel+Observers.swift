@@ -189,8 +189,7 @@ extension PlaybackViewModel {
                     localPlaybackIsActive: self.localDubbingManager.isPlaying,
                     sourceRate: newRate
                 ) {
-                    self.player.pause()
-                    self.isPlaying = false
+                    self.engine.pause()
                     return
                 }
                 #endif
@@ -325,7 +324,7 @@ extension PlaybackViewModel {
                         self.requestPlaybackStart(reason: "scene or buffer recovery")
                         return
                     }
-                    self.isPlaying = false
+                    self.engine.noteStopped()
                     #if canImport(UIKit)
                     AudioDiagnostics.shared.record(
                         event: "rate.zero.confirmedStall",

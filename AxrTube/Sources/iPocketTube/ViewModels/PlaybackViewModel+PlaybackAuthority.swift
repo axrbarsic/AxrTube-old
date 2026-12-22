@@ -38,8 +38,7 @@ extension PlaybackViewModel {
         cancelPlaybackProgressWatch()
         audioInterruptionState.userPaused()
         cancelStallRecovery()
-        player.pause()
-        isPlaying = false
+        engine.pause()
         #endif
     }
 
@@ -107,14 +106,12 @@ extension PlaybackViewModel {
         #endif
         guard let item = player.currentItem, audioInterruptionState.allowsAutomaticPlayback,
               playbackSceneState != .background || settings.backgroundPlaybackEnabled else {
-            player.pause()
-            isPlaying = false
+            engine.pause()
             return false
         }
         #if os(iOS)
         guard !localDubbingManager.isPlaying else {
-            player.pause()
-            isPlaying = false
+            engine.pause()
             return false
         }
         #endif
@@ -124,19 +121,15 @@ extension PlaybackViewModel {
         guard remotePauseClassificationID == nil,
               (sessionAlreadyActivated || activateCurrentPlaybackAudioSession(reason: reason)),
               audioInterruptionState.allowsAutomaticPlayback else {
-            player.pause()
-            isPlaying = false
+            engine.pause()
             return false
         }
         #endif
         if usesAirPlayRoute {
             if handOffPrivateAsset(item) { return true }
             if deferStartUntilAirPlaySeek(item, rate: rate) { return false }
-            player.rate = rate ?? Float(settings.playbackSpeed)
-        } else {
-            player.playImmediately(atRate: rate ?? Float(settings.playbackSpeed))
         }
-        isPlaying = true
+        engine.start(rate: rate ?? Float(settings.playbackSpeed), immediately: !usesAirPlayRoute)
         watchPlaybackProgress(of: item, timeout: startupTimeout)
         return true
     }
@@ -206,7 +199,7 @@ extension PlaybackViewModel {
                 } else if position.isFinite, position - reference >= 0.05, self.player.timeControlStatus == .playing {
                     self.localTransportRepairUsed = false
                     if !self.isPlaying {
-                        self.isPlaying = true
+                        self.engine.noteAdvancing()
                         #if canImport(UIKit)
                         self.updateNowPlayingPlayback()
                         #endif
@@ -263,13 +256,11 @@ extension PlaybackViewModel {
         phase2Task?.cancel()
         phase2Task = nil
         endStreamCacheSession()
-        player.pause()
+        engine.pause()
         item.cancelPendingSeeks()
         engine.install(nil)
         moveWatchedOwner(to: nil)
-        isLoading = false
-        isPlaying = false
-        error = problem
+        engine.fail(problem)
         #if canImport(UIKit)
         UIApplication.shared.isIdleTimerDisabled = false
         updateNowPlayingPlayback()
@@ -281,8 +272,7 @@ extension PlaybackViewModel {
     @discardableResult
     func enforcePlaybackAuthority() -> Bool {
         guard !audioInterruptionState.allowsAutomaticPlayback else { return false }
-        player.pause()
-        isPlaying = false
+        engine.pause()
         return true
     }
 }

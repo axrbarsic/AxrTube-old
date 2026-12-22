@@ -104,7 +104,7 @@ struct PlaybackItemTimelineTests {
         vm.settings.loopEnabled = false
         vm.player.replaceCurrentItem(with: AVPlayerItem(asset: AVMutableComposition()))
         vm.audioInterruptionState.selectedItem()
-        vm.isPlaying = true
+        vm.engine.noteAdvancing()
         vm.handlePlaybackEnd()
         vm.handleForeground()
         #expect(vm.videoEnded)

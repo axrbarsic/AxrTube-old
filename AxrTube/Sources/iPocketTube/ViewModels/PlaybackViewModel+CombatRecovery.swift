@@ -80,8 +80,8 @@ extension PlaybackViewModel {
         }
         playerLog.notice("[combat] recovery #\(attempt) at \(Int(position))s")
         let session = session
-        isLoading = true
-        isPlaying = false
+        engine.prepare()
+        engine.noteStopped()
         state.beginBackground()
         state.task = session.run { [weak self] in
             defer { if !Task.isCancelled { state.endBackground() } }
@@ -120,7 +120,6 @@ extension PlaybackViewModel {
               isLoading || error != nil else { return false }
         if userInitiated { _ = audioInterruptionState.userRequestedPlay() }
         guard error != nil, userInitiated || audioInterruptionState.allowsAutomaticPlayback else { return true }
-        error = nil
         combatRecovery.reset()
         scheduleCombatRecovery()
         return true

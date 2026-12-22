@@ -16,9 +16,8 @@ extension PlaybackViewModel {
         item.audioTimePitchAlgorithm = .spectral
         let session = session
         itemObserverTask?.cancel()
-        player.pause()
-        isPlaying = false
-        isLoading = true
+        engine.pause()
+        engine.prepare()
         engine.install(item)
         observeItemLifecycle(item)
         #if canImport(UIKit)
@@ -38,7 +37,7 @@ extension PlaybackViewModel {
             playerLog.notice("[benchmark] readyToPlay — local asset")
             self.restoreWatchPositionIfNeeded()
             self.loadAudioTracks(from: item)
-            self.isLoading = false
+            self.engine.finishPreparing()
             self.applyAudioOnlyDecision()
             // Don't queue a start before readiness. An explicit pause made while
             // preparing is also checked here before creating a new play request.

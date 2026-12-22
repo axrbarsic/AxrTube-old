@@ -216,8 +216,7 @@ extension PlaybackViewModel {
     ) -> Bool {
         #if os(iOS)
         guard !localDubbingManager.isPlaying else {
-            player.pause()
-            isPlaying = false
+            engine.pause()
             return false
         }
         #endif
@@ -284,8 +283,7 @@ extension PlaybackViewModel {
         }
 
         audioRecoveryVerificationTask?.cancel()
-        player.pause()
-        isPlaying = false
+        engine.pause()
         engine.reinstall(replacement)
         observeItemLifecycle(replacement)
         AudioDiagnostics.shared.record(
@@ -311,8 +309,7 @@ extension PlaybackViewModel {
                 }
                 guard !self.audioInterruptionState.mediaServicesAreLost,
                       (!resumeAfterRebuild || !self.isHandlingAudioInterruption) else {
-                    self.player.pause()
-                    self.isPlaying = false
+                    self.engine.pause()
                     self.updateNowPlayingPlayback()
                     AudioDiagnostics.shared.record(
                         event: "recovery.graph.completionDiscarded",
@@ -328,8 +325,7 @@ extension PlaybackViewModel {
                         countAutomaticResume: countAutomaticResume
                     )
                 } else {
-                    self.player.pause()
-                    self.isPlaying = false
+                    self.engine.pause()
                     self.updateNowPlayingPlayback()
                     AudioDiagnostics.shared.record(
                         event: "recovery.graph.readyPaused",
@@ -390,8 +386,7 @@ extension PlaybackViewModel {
                                                decision: "preserveItem", player: player)
                 return
             }
-            player.pause()
-            isPlaying = false
+            engine.pause()
             updateNowPlayingPlayback()
             if routeIsAvailable,
                player.currentItem != nil,
@@ -532,8 +527,7 @@ extension PlaybackViewModel {
                     generation: generation
                   ) else { return }
             self.audioInterruptionState.cancelPendingResume()
-            self.player.pause()
-            self.isPlaying = false
+            self.engine.pause()
             self.updateNowPlayingPlayback()
             AudioDiagnostics.shared.record(
                 event: "interruption.resume.exhausted",
@@ -607,8 +601,7 @@ extension PlaybackViewModel {
         cancelPlaybackProgressWatch()
         // The unknown AirPlay case already has rate=0; do not issue another
         // command to the receiver solely from that observation.
-        if unattributedAirPlayItem == nil { player.pause() }
-        isPlaying = false
+        if unattributedAirPlayItem == nil { engine.pause() } else { engine.noteStopped() }
         updateNowPlayingPlayback()
         let isUnattributedAirPlay = unattributedAirPlayItem != nil
         AudioDiagnostics.shared.record(
@@ -634,7 +627,7 @@ extension PlaybackViewModel {
                 // entered a real wait, or supplied buffering evidence meanwhile.
                 if self.player.timeControlStatus != .paused {
                     if self.player.rate > 0 && self.player.timeControlStatus == .playing {
-                        self.isPlaying = true
+                        self.engine.noteAdvancing()
                         self.updateNowPlayingPlayback()
                     }
                     return
@@ -662,8 +655,7 @@ extension PlaybackViewModel {
         cancelRemotePauseClassification()
         endInterruptionBackgroundTask()
         audioInterruptionState.userPaused()
-        player.pause()
-        isPlaying = false
+        engine.pause()
         updateNowPlayingPlayback()
         AudioDiagnostics.shared.record(
             event: "user.pause",
@@ -684,8 +676,7 @@ extension PlaybackViewModel {
         guard player.currentItem != nil,
               nowPlayingSourceState.itemKey != nil,
               !audioInterruptionState.mediaServicesAreLost else {
-            player.pause()
-            isPlaying = false
+            engine.pause()
             updateNowPlayingPlayback()
             AudioDiagnostics.shared.record(
                 event: "user.play.rejected",
@@ -699,8 +690,7 @@ extension PlaybackViewModel {
         // Session activation must succeed before a manual Play can take audio
         // ownership back from a missing-ended interruption.
         guard activateCurrentPlaybackAudioSession(reason: reason) else {
-            player.pause()
-            isPlaying = false
+            engine.pause()
             updateNowPlayingPlayback()
             return
         }
@@ -790,8 +780,7 @@ extension PlaybackViewModel {
             checkpointPlaybackPosition()
             // Поиск источника не отменяется: звук он не включит (это решает
             // `requestPlaybackStart`), а без него крутилка осталась бы навсегда.
-            player.pause()
-            isPlaying = false
+            engine.pause()
             updateNowPlayingPlayback()
             // The system has already made the session inactive. Apple explicitly
             // recommends updating playback state here, not competing with another
@@ -832,8 +821,7 @@ extension PlaybackViewModel {
             } else {
                 // Keep AVPlayer and the public state honestly paused. A later remote
                 // Play will activate the session synchronously before changing rate.
-                player.pause()
-                isPlaying = false
+                engine.pause()
                 updateNowPlayingPlayback()
             }
 
@@ -941,8 +929,7 @@ extension PlaybackViewModel {
             currentExternalPort: currentAirPlayPort
         )
         audioRecoveryVerificationTask?.cancel()
-        player.pause()
-        isPlaying = false
+        engine.pause()
         updateNowPlayingPlayback()
         if unavailable == .stayPaused {
             AudioDiagnostics.shared.record(event: "airplay.resume.waitForRoute",
@@ -963,8 +950,7 @@ extension PlaybackViewModel {
             wasPlaying: isPlaying || player.rate > 0
         )
         audioRecoveryVerificationTask?.cancel()
-        player.pause()
-        isPlaying = false
+        engine.pause()
         updateNowPlayingPlayback()
         AudioDiagnostics.shared.record(
             event: "mediaServices.lost",
@@ -981,8 +967,7 @@ extension PlaybackViewModel {
         endInterruptionBackgroundTask()
         let action = audioInterruptionState.mediaServicesReset()
         audioRecoveryVerificationTask?.cancel()
-        player.pause()
-        isPlaying = false
+        engine.pause()
         updateNowPlayingPlayback()
         _ = Self.configurePlaybackAudioSession(reason: "media services reset")
         AudioDiagnostics.shared.record(

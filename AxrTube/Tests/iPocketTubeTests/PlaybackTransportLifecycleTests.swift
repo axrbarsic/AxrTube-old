@@ -198,7 +198,7 @@ struct PlaybackTransportLifecycleTests {
         #expect(vm.error == nil)
         #expect(vm.player.currentItem === replacement)
 
-        vm.isLoading = true
+        vm.engine.prepare()
         NotificationCenter.default.post(name: AVPlayerItem.failedToPlayToEndTimeNotification, object: replacement)
         try await waitUntil { vm.error != nil }
         #expect((vm.error as? PlaybackTransportError) == .failedWhilePlaying)

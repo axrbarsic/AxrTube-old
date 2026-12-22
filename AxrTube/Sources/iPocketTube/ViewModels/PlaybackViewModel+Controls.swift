@@ -36,8 +36,7 @@ extension PlaybackViewModel {
         #else
         if isPlaying {
             audioInterruptionState.userPaused()
-            player.pause()
-            isPlaying = false
+            engine.pause()
         } else {
             _ = audioInterruptionState.userRequestedPlay()
             requestPlaybackStart(reason: "play control")

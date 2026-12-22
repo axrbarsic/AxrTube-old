@@ -36,7 +36,7 @@ struct PlaybackSourceSearchTests {
     @Test func searchWithoutResultShowsErrorAndStopsSpinner() async {
         let vm = player(healthyFile) { _, _ in throw APIError.unavailable("Видео недоступно") }
         defer { vm.stop(discardItem: true) }
-        vm.isLoading = true
+        vm.engine.prepare()
         vm.startSourceSearch(video: video, error: nil)
         await vm.sourceSearchTask?.value
         #expect(vm.error != nil && !vm.isLoading && !vm.isPlaying)

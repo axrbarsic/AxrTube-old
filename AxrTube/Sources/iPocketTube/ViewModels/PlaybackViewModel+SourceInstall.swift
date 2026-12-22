@@ -94,7 +94,7 @@ extension PlaybackViewModel {
             self.restoreWatchPositionIfNeeded()
             if startsWhenReady { self.requestPlaybackStart(expectedItem: item, reason: "receiver restore ready") }
             self.loadAudioTracks(from: item)
-            self.isLoading = false
+            self.engine.finishPreparing()
             self.applyAudioOnlyDecision()
             try await self.raiseQuality(of: item, source: source, session: session)
         }

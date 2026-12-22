@@ -168,7 +168,6 @@ extension PlaybackViewModel {
         playingSource = nil
         streamCacheDirectSource = DirectFileHLS.isFile(source.master) ? nil : (source.master, source.headers)
         noteConfiguredProxy(local, audioOnly: audioOnly)
-        isLoading = true
         if let known = video.duration, known > 0 { duration = known }
         let item = AVPlayerItem(asset: AVURLAsset(url: local))
         item.preferredForwardBufferDuration = PlaybackBufferPolicy.steadyForwardBuffer(audioOnly: audioOnly)

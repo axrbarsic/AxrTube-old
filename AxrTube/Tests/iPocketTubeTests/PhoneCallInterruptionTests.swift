@@ -271,7 +271,7 @@ struct PhoneCallInterruptionNotificationTests {
     @Test("Interruption .began pauses the player and sets interruption flags")
     func interruptionBeganPausesAndSetsFlags() async {
         let vm = makeVMWithCurrentItem()
-        vm.isPlaying = true
+        vm.engine.noteAdvancing()
         let generation = vm.audioInterruptionGeneration
 
         NotificationCenter.default.post(
@@ -298,7 +298,7 @@ struct PhoneCallInterruptionNotificationTests {
     @Test("Interruption .ended with shouldResume resumes playback")
     func interruptionEndedResumesWhenShouldResume() async {
         let vm = makeVMWithCurrentItem()
-        vm.isPlaying = true
+        vm.engine.noteAdvancing()
 
         NotificationCenter.default.post(
             name: AVAudioSession.interruptionNotification,
@@ -356,7 +356,7 @@ struct PhoneCallInterruptionNotificationTests {
             attempts += 1
             return attempts == 2
         }
-        vm.isPlaying = true
+        vm.engine.noteAdvancing()
 
         vm.handleAudioInterruption(type: .began)
         vm.handleAudioInterruption(type: .ended, options: [.shouldResume])
@@ -384,7 +384,7 @@ struct PhoneCallInterruptionNotificationTests {
             attempts += 1
             return attempts > 1
         }
-        vm.isPlaying = true
+        vm.engine.noteAdvancing()
 
         vm.handleAudioInterruption(type: .began)
         vm.handleAudioInterruption(type: .ended, options: [.shouldResume])
@@ -405,7 +405,7 @@ struct PhoneCallInterruptionNotificationTests {
         let vm = makeVMWithCurrentItem()
         vm.audioSessionActivator = { _ in true }
         vm.audioInterruptionState.playbackBecameActive()
-        vm.isPlaying = true
+        vm.engine.noteAdvancing()
 
         vm.performRemotePause(reason: "test microphone prelude")
         vm.handleAudioRouteChange(reason: .oldDeviceUnavailable)
@@ -437,7 +437,7 @@ struct PhoneCallInterruptionNotificationTests {
             return true
         }
         vm.audioInterruptionState.playbackBecameActive()
-        vm.isPlaying = true
+        vm.engine.noteAdvancing()
         vm.handleAudioInterruption(
             type: .began,
             reason: AVAudioSession.InterruptionReason.routeDisconnected.rawValue
@@ -456,7 +456,7 @@ struct PhoneCallInterruptionNotificationTests {
     @Test("Interruption ended without recommendation restores retained play intent")
     func interruptionEndedWithoutRecommendationResumes() async {
         let vm = makeVMWithCurrentItem()
-        vm.isPlaying = true
+        vm.engine.noteAdvancing()
 
         NotificationCenter.default.post(
             name: AVAudioSession.interruptionNotification,
@@ -490,7 +490,7 @@ struct PhoneCallInterruptionNotificationTests {
         let originalItem = vm.player.currentItem
         vm.currentVideo = Video(id: "saved-test", title: "Saved", channelTitle: "Channel")
         vm.updateNowPlayingInfo()
-        vm.isPlaying = true
+        vm.engine.noteAdvancing()
         vm.handleAudioInterruption(type: .began)
 
         #expect(vm.isHandlingAudioInterruption)
@@ -505,7 +505,7 @@ struct PhoneCallInterruptionNotificationTests {
     @Test("Duplicate began preserves the original was-playing snapshot")
     func duplicateBeganDoesNotLoseResumeIntent() {
         let vm = makeVMWithCurrentItem()
-        vm.isPlaying = true
+        vm.engine.noteAdvancing()
 
         vm.handleAudioInterruption(type: .began)
         let generation = vm.audioInterruptionGeneration
@@ -521,7 +521,7 @@ struct PhoneCallInterruptionNotificationTests {
     @Test("Old output route pauses without speaker fallback playback")
     func oldRouteUnavailablePauses() {
         let vm = makeVMWithCurrentItem()
-        vm.isPlaying = true
+        vm.engine.noteAdvancing()
 
         vm.handleAudioRouteChange(reason: .oldDeviceUnavailable)
 
@@ -533,7 +533,7 @@ struct PhoneCallInterruptionNotificationTests {
     @Test("Media-services reset during interruption never steals the microphone route")
     func mediaServicesResetDuringInterruptionStaysPaused() {
         let vm = makeVMWithCurrentItem()
-        vm.isPlaying = true
+        vm.engine.noteAdvancing()
         vm.handleAudioInterruption(type: .began)
 
         vm.handleMediaServicesReset()
@@ -550,7 +550,7 @@ struct PhoneCallInterruptionNotificationTests {
     func mediaServicesLostThenResetRebuildsPaused() async {
         let vm = makeVMWithCurrentItem()
         let originalItem = vm.player.currentItem
-        vm.isPlaying = true
+        vm.engine.noteAdvancing()
 
         vm.handleMediaServicesLost()
         #expect(vm.wasPlayingBeforeMediaServicesLoss)

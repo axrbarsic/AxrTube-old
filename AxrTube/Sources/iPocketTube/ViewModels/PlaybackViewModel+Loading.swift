@@ -62,10 +62,9 @@ extension PlaybackViewModel {
             parkedVideoId = nil
             let replay = videoEnded
             currentVideo = video
-            isLoading = false
-            isPlaying = false
+            engine.pause()
+            engine.finishPreparing()
             videoEnded = false
-            error = nil
             wasPlayingBeforeSuspend = false
             setupRateObserver()
             observeItemLifecycle(parkedItem)
@@ -104,9 +103,8 @@ extension PlaybackViewModel {
 
         // Stop and clear the current item immediately so the previous frame
         // is not visible while the next video is loading.
-        player.pause()
+        engine.pause()
         engine.install(nil)
-        isPlaying = false
         #if canImport(UIKit)
         audioInterruptionResumeTask?.cancel()
         cancelRemotePauseClassification()
@@ -117,7 +115,6 @@ extension PlaybackViewModel {
         wasPlayingBeforeSuspend = false
         currentTime = 0
         duration = 0
-        error = nil
         playerInfo = nil
         controlsVisible = false
         controlsTimer?.cancel()
@@ -173,7 +170,7 @@ extension PlaybackViewModel {
         // first frame of PlayerView already has isLoading=true. Without this, there is a
         // one-frame gap (one run-loop cycle) where the PlayerView renders with isLoading=false,
         // making the spinner invisible until the Task runs and sets it inside loadAsync().
-        isLoading = true
+        engine.prepare()
         // UI-testing: re-show controls after load() resets controlsVisible=false.
         // Mirrors the onAppear --uitesting-show-controls handling so controls remain
         // visible across queue advances without relying on a second onAppear trigger.
@@ -218,12 +215,11 @@ extension PlaybackViewModel {
         qualityManager.cancel()
         detachItemLifecycle()
         isQualityChangePending = false
-        error = nil
         cancelPendingStreamRecovery()
         sourceAttempts = StreamAttempts()
         playingSource = nil
         loadTask?.cancel()
-        isLoading = true
+        engine.prepare()
         loadTask = session.run { [weak self] in
             try await session.wait { await VideoPreloadCache.shared.invalidatePlayerInfo(for: video.id) }
             try await self?.loadAsync(video: video, session: session)
@@ -357,8 +353,7 @@ extension PlaybackViewModel {
         endInterruptionBackgroundTask()
         audioInterruptionState.userPaused()
         #endif
-        player.pause()
-        isPlaying = false
+        engine.pause()
         controlsTimer?.cancel()
         // Cancel in-flight load tasks so their @Observable state mutations do not
         // fire after the PlayerView has been removed from the SwiftUI hierarchy.
@@ -376,7 +371,7 @@ extension PlaybackViewModel {
         // Firebase: a013be1c, regressed June 8 in 4.4(2) — still happening in 4.6.
         rateObserver?.invalidate()
         rateObserver = nil
-        isLoading = false
+        engine.finishPreparing()
         #if canImport(UIKit)
         UIApplication.shared.isIdleTimerDisabled = false
         updateNowPlayingPlayback()
@@ -406,8 +401,7 @@ extension PlaybackViewModel {
         #if canImport(UIKit)
         performUserPlay(reason: "player resume")
         #else
-        player.rate = Float(settings.playbackSpeed)
-        isPlaying = true
+        engine.start(rate: Float(settings.playbackSpeed), immediately: false)
         #endif
         showControls()
         #if canImport(UIKit)
@@ -424,12 +418,12 @@ extension PlaybackViewModel {
         // load()/loadAsync() rather than resume(). Idempotent — safe to call even
         // when already set up.
         setupRateObserver()
-        isLoading = true
+        engine.prepare()
         stallCount = 0
         firstRapidStallTime = nil
         cancelStallRecovery()
         applyAudioOnlyDecision()
-        // Note: isLoading = false is set in the AVPlayerItem .readyToPlay observer so the
+        // Note: finishPreparing() is called in the AVPlayerItem .readyToPlay observer so the
         // spinner stays visible until the first frame is actually ready. It was previously
         // cleared after player.rate was set, which dismissed the spinner before buffering
         // completed on slow networks (GitHub issue #53).
@@ -614,7 +608,7 @@ extension PlaybackViewModel {
             }
         } catch {
             try session.check()
-            isLoading = false
+            engine.finishPreparing()
             // Ignore CancellationError — it is expected when stop() or a new load()
             // cancels an in-flight loadTask. Surfacing it would show a spurious error
             // banner on the next video open.
@@ -622,7 +616,7 @@ extension PlaybackViewModel {
             playerLog.error("❌ loadAsync error: \(String(describing: error))")
             // Metadata failed (flaky network): fall back to the saved stream.
             if try await playSavedStreamIfAvailable(video, session: session) { return }
-            self.error = error
+            engine.fail(error)
         }
     }
 
@@ -644,7 +638,7 @@ extension PlaybackViewModel {
         qualityManager.cancel()
         isQualityChangePending = false
         setSleepTimer(minutes: nil)
-        player.pause()
+        engine.stop()
         // fix12: Do NOT call engine.install(nil) — keep the AVPlayerItem
         // alive so load() can detect and reuse it if the same video is re-opened within
         // a short window. Saves the ~1.27s load for hot same-video replays.
@@ -655,7 +649,6 @@ extension PlaybackViewModel {
             engine.install(nil)
             moveWatchedOwner(to: nil)
         }
-        isPlaying = false
         #if canImport(UIKit)
         audioInterruptionResumeTask?.cancel()
         cancelRemotePauseClassification()
@@ -669,9 +662,6 @@ extension PlaybackViewModel {
         loadTask = nil
         // Поиск источника не должен поставить элемент после остановки.
         cancelPendingStreamRecovery()
-        // Reset isLoading immediately so a same-video re-open via play() does not hit
-        // the early-return guard in load() before the cancelled task cleans up.
-        isLoading = false
         phase2Task?.cancel()
         phase2Task = nil
         itemObserverTask?.cancel()

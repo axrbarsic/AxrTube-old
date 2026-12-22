@@ -73,7 +73,7 @@ import Testing
         let vm = PlaybackViewModel()
         vm.updateSettings(settings)
         vm.currentVideo = Video(id: "combat-test", title: "fixture", channelTitle: "fixture")
-        vm.isLoading = true
+        vm.engine.prepare()
         vm.currentTime = 124
         vm.pausePlayback(reason: "fixture")
         defer { vm.loadTask?.cancel(); vm.invalidatePlaybackWork() }

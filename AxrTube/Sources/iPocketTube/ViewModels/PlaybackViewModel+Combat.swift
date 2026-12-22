@@ -43,11 +43,9 @@ extension PlaybackViewModel {
     private static let combatForwardBuffer: TimeInterval = 30
 
     func failCombatAudio() {
-        isLoading = false
-        isPlaying = false
-        error = NSError(domain: "AxrTube.Audio", code: 1, userInfo: [
+        engine.fail(NSError(domain: "AxrTube.Audio", code: 1, userInfo: [
             NSLocalizedDescriptionKey: "Отдельный звук недоступен. Боевой режим не загружает видео. Повторите попытку или выключите режим."
-        ])
+        ]))
         #if canImport(UIKit)
         updateNowPlayingPlayback()
         #endif
@@ -161,7 +159,7 @@ extension PlaybackViewModel {
         restoreWatchPositionIfNeeded()
         // «Далее» ищется только по нажатию, поэтому кнопка доступна заранее.
         hasNext = true
-        isLoading = false
+        engine.finishPreparing()
         requestPlaybackStart(expectedItem: item, reason: "combat audio")
         #if canImport(UIKit)
         updateNowPlayingInfo()

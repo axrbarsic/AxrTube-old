@@ -44,7 +44,7 @@ public enum AudioRecoverySimulatorProbe {
         let inertURL = URL(fileURLWithPath: NSTemporaryDirectory())
             .appendingPathComponent("ipockettube-audio-probe.m4a")
         vm.engine.install(AVPlayerItem(url: inertURL))
-        vm.isPlaying = true
+        vm.engine.noteAdvancing()
         let startingResumeCount = vm.audioInterruptionResumeCount
 
         postInterruption(.began)
@@ -66,7 +66,7 @@ public enum AudioRecoverySimulatorProbe {
         try? await Task.sleep(for: .milliseconds(100))
         let duplicatePassed = vm.audioInterruptionResumeCount == startingResumeCount + 1
 
-        vm.isPlaying = true
+        vm.engine.noteAdvancing()
         postInterruption(.began)
         _ = await waitUntil { vm.isHandlingAudioInterruption }
         vm.performUserPause(reason: "simulator probe manual pause")

@@ -35,9 +35,10 @@ public final class PlaybackViewModel {
     // MARK: - State
 
     public internal(set) var playerInfo: PlayerInfo?
-    public internal(set) var isLoading: Bool = false {
-        didSet { if !isLoading { retryStatusMessage = nil } }
-    }
+    /// Состояние меняет только `engine`; здесь его читает интерфейс.
+    public var isLoading: Bool { engine.state.isPreparing }
+    public var isPlaying: Bool { engine.state.isPlaying }
+    public var error: Error? { engine.state.error }
     /// Short user-facing message shown under the loading spinner when the player
     /// enters the multi-phase stream-negotiation fallback chain. `nil` while the
     /// fast path is still in-flight or after loading completes.
@@ -54,22 +55,6 @@ public final class PlaybackViewModel {
     /// Set to `true` at the start of each `load()` and cleared on the first
     /// `isPlaying = true` of that load cycle so the check fires exactly once.
     var pendingWrongVideoCheck: Bool = false
-    public internal(set) var isPlaying: Bool = false {
-        didSet {
-            guard isPlaying, !oldValue else { return }
-            // fix13: Cross-process Darwin notification for regression-test timing.
-            // XCTDarwinNotificationExpectation in WKHLSReplayRegressionUITests receives
-            // this within ~1 ms when readyToPlay fires, bypassing XCTest's ~1.2 s UIKit
-            // modal accessibility-settle delay so hot cycles measure ~0.84 s (readyToPlay
-            // time) instead of ~1.6 s (accessibility overhead).
-            CFNotificationCenterPostNotification(
-                CFNotificationCenterGetDarwinNotifyCenter(),
-                CFNotificationName("com.void.ipockettube.player.ready" as CFString),
-                nil, nil, true
-            )
-            checkWrongVideoOnFirstPlay()
-        }
-    }
     public internal(set) var videoEnded: Bool = false
     public internal(set) var currentTime: TimeInterval = 0
     public internal(set) var duration: TimeInterval = 0
@@ -131,47 +116,6 @@ public final class PlaybackViewModel {
     /// The last stream URL handed to AVPlayer (primary or fallback). Stamped onto
     /// Crashlytics non-fatal reports so the exact URL that failed is visible.
     var lastAttemptedStreamURL: URL?
-    public var error: Error? {
-        didSet {
-            guard let error else { return }
-            let nsError = error as NSError
-            // Transient connectivity errors are expected in poor-network conditions and are
-            // not actionable via Crashlytics. Logging them caused a spike in non-fatal events
-            // in v2.0 — skip them.
-            //   -1    = unknown (generic network failure, same signal as below)
-            //   -999  = request cancelled (AVPlayer or URLSession cancelled in-flight
-            //           request — user navigated away or a superseded task was cancelled)
-            //   -1001 = request timed out (slow server or poor connectivity)
-            //   -1005 = network connection lost
-            //   -1009 = device offline
-            //   -1202 = invalid/untrusted certificate (SSL inspection proxy, user-side issue)
-            let transientCodes = [-1, -999, -1001, -1005, -1009, -1202]
-            guard !(nsError.domain == NSURLErrorDomain && transientCodes.contains(nsError.code)) else {
-                return
-            }
-            // APIError.unavailable means YouTube's server returned a known-unplayable status
-            // (bot-detection, rate-limit, private/members-only, region block, cipher-protected
-            // URLs). These are never app bugs — log at notice level but don't inflate the
-            // Crashlytics non-fatal list. Pattern-match directly on the type rather than
-            // relying on NSError.code (which shifts when enum cases are reordered).
-            // APIError.ipBlocked is handled with a dedicated non-fatal in the loading path
-            // (vpn_ip_block=true) — skip double-logging here.
-            if let apiError = error as? APIError {
-                if case .unavailable = apiError { return }
-                if case .ipBlocked = apiError { return }
-            }
-            playerLog.recordNonFatal(error, userInfo: [
-                "video_id":          currentVideo?.id    ?? "unknown",
-                "video_title":       currentVideo?.title ?? "unknown",
-                "stream_source":     PlaybackURLDiagnostics.safeSummary(lastAttemptedStreamURL),
-                "error_message":     error.localizedDescription,
-                "error_domain":      nsError.domain,
-                "error_code":        "\(nsError.code)",
-                "current_time":      "\(Int(currentTime))s",
-            ])
-            CrashlyticsLogger.sendAutoPlaybackDiagnostic()
-        }
-    }
     public var controlsVisible: Bool = false
     /// True while the user is holding a long-press to temporarily boost speed to 2×.
     public internal(set) var isHoldingToSpeed: Bool = false
@@ -575,6 +519,7 @@ public final class PlaybackViewModel {
         #endif
 
         // Wire delegates (self is now fully initialised).
+        engine.onChange = { [weak self] old, new in self?.playbackStateChanged(from: old, to: new) }
         sbm.delegate = self
         sbm.player = player
         aqm.delegate = self
@@ -727,7 +672,7 @@ extension PlaybackViewModel: QualityEventHandler {
     func qualityItemDidBecomeReady(_ item: AVPlayerItem, seekTo time: TimeInterval) {
         guard player.currentItem === item else { return }
         isQualityChangePending = false
-        isLoading = false
+        engine.finishPreparing()
         let userTarget = pendingSeekTarget
         let seekTarget = userTarget ?? savedPositionToRestore ?? time
         observeItemLifecycle(item)
@@ -772,9 +717,7 @@ extension PlaybackViewModel: QualityEventHandler {
             await qualityManager.reloadHLSItemH264Capped(seekTo: currentTime)
         case .fail(let e):
             pendingSeekTarget = nil
-            isLoading = false
-            isPlaying = false
-            self.error = e
+            engine.fail(e ?? PlaybackTransportError.failedWhilePlaying)
         }
     }
 
@@ -784,7 +727,7 @@ extension PlaybackViewModel: QualityEventHandler {
     /// Compares `currentVideo.id` against `intendedVideoId` set at `load()` time.
     /// On mismatch: records a `iPocketTube.WrongVideo` non-fatal to Crashlytics and
     /// shows the user a toast so they know a report was filed automatically.
-    private func checkWrongVideoOnFirstPlay() {
+    func checkWrongVideoOnFirstPlay() {
         guard pendingWrongVideoCheck else { return }
         pendingWrongVideoCheck = false
         guard let intended = intendedVideoId,

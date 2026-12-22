@@ -50,7 +50,7 @@ extension PlaybackViewModel {
         let position = pendingSeekTarget ?? savedPositionToRestore
             ?? (usesAirPlayRoute ? airPlayHandoffPosition() : nil) ?? currentTime
         if position > 0 { savedPositionToRestore = position }
-        isLoading = true
+        engine.prepare()
         cancelPlaybackProgressWatch()
         await VideoPreloadCache.shared.invalidatePlayerInfo(for: video.id)
         HLSManifestCache.shared.invalidate(for: video.id)
@@ -76,10 +76,7 @@ extension PlaybackViewModel {
 
     /// Крутилка не должна пережить поиск: иначе она закрывает сообщение об ошибке.
     private func failSourceSearch(_ problem: Error) {
-        player.pause()
-        isPlaying = false
-        isLoading = false
-        error = problem
+        engine.fail(problem)
         #if canImport(UIKit)
         updateNowPlayingPlayback()
         #endif

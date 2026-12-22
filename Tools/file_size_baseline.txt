@@ -6,9 +6,9 @@
 587 AxrTube/Sources/iPocketTube/Services/TranscriptExportService.swift
 755 AxrTube/Sources/iPocketTube/Services/TranscriptSummaryService.swift
 592 AxrTube/Sources/iPocketTube/Services/VideoDownloadService.swift
-905 AxrTube/Sources/iPocketTube/ViewModels/PlaybackViewModel+Loading.swift
-1407 AxrTube/Sources/iPocketTube/ViewModels/PlaybackViewModel+NowPlaying.swift
-804 AxrTube/Sources/iPocketTube/ViewModels/PlaybackViewModel.swift
+895 AxrTube/Sources/iPocketTube/ViewModels/PlaybackViewModel+Loading.swift
+1392 AxrTube/Sources/iPocketTube/ViewModels/PlaybackViewModel+NowPlaying.swift
+747 AxrTube/Sources/iPocketTube/ViewModels/PlaybackViewModel.swift
 1088 AxrTube/Sources/iPocketTube/Views/Browse/VideoCardView.swift
 442 AxrTube/Sources/iPocketTube/Views/Channel/ChannelView.swift
 452 AxrTube/Sources/iPocketTube/Views/Common/AudioWaveformView.swift

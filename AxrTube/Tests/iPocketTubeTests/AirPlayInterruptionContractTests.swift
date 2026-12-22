@@ -79,7 +79,7 @@ struct AirPlayInterruptionContractTests {
         vm.player.replaceCurrentItem(with: AVPlayerItem(asset: AVMutableComposition()))
         _ = vm.nowPlayingSourceState.activate(itemKey: "airplay-test")
         vm.audioInterruptionState.selectedItem()
-        vm.isPlaying = true
+        vm.engine.noteAdvancing()
         return vm
     }
 

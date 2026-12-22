@@ -38,7 +38,7 @@ struct AirPlayAudioTakeoverSequenceTests {
         try await waitUntil { vm.pendingSeekTarget == nil && abs(vm.player.currentTime().seconds - 19) < 0.25 }
         vm.returnFromExternalVideoID = video.id
         vm.isAirPlaying = true
-        vm.isPlaying = true
+        vm.engine.noteAdvancing()
         // Synthetic receiver ID, consumed only by the production in-memory route gate.
         vm.audioInterruptionState.observeExternalOutput(port: "fixture-tv")
         if routeObservedFirst {
@@ -60,7 +60,7 @@ struct AirPlayAudioTakeoverSequenceTests {
         // interruption authority and the same concrete route/transport code.
         #expect(vm.audioInterruptionState.sourceBegan(.systemInterruption, wasPlaying: true) == .pauseAndYield)
         vm.player.pause()
-        vm.isPlaying = false
+        vm.engine.noteStopped()
         #endif
 
         // The external-video observation catches up; ready-item reconciliation

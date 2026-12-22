@@ -10,6 +10,8 @@ RULES = [
     (r"\breplaceCurrentItem\(", {"PlaybackEngine.swift"}, "элемент плеера меняет только PlaybackEngine"),
     (r"\bAVPlayer\(\)", {"PlaybackEngine.swift"}, "AVPlayer создаёт только PlaybackEngine"),
     (r"\bownsPlayback\b|\bplaybackGeneration\b", {"CaptionsManager.swift"}, "работа привязывается к PlaybackSession"),
+    (r"(?<![\w.])(self\.|vm\.)?player\.(play|pause|playImmediately)\(", {"PlaybackEngine.swift", "LocalDubbingManager.swift"},
+     "запуск и паузу выполняет только PlaybackEngine"),
 ]
 
 

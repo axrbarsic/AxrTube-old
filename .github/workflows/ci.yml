@@ -31,12 +31,15 @@ jobs:
               raise SystemExit("Dependency pins differ between SwiftPM and the app workspace")
           PY
 
+      - name: Check Swift file sizes
+        run: python3 Tools/check_file_size.py
+
       - name: Targeted product tests
         run: >-
           swift test
           --package-path AxrTube
           --force-resolved-versions
-          --filter 'AdFreePlaybackPolicyTests|AppIconStyleTests|AppSettingsMigrationTests|BackgroundPlaybackPolicyTests|BravePlaylistMimeTypeDetectorTests|DownloadCoordinatorTests|DownloadStoreTests|FeedLanguageGateTests|OfflineRangeJournalTests|OfflineSelfRepairTests|OscilloscopeSettingsTests|PhoneCallInterruptionFlagTests|PinnedChannelStoreTests|PlaybackAuthorityTests|PlaybackItemTimelineTests|PlaybackLiveActivityTests|PlaylistDownloadPolicyTests|TranscriptBookTests|VideoCardInteractionPolicyTests|OfflineRecoveryRegressionTests|PlaybackTransportLifecycleTests|PlayerOpeningSessionTests|VoiceSearchSessionTests|YouTubeHomeRefreshRegressionTests'
+          --filter 'AdFreePlaybackPolicyTests|AppIconStyleTests|AppSettingsMigrationTests|BackgroundPlaybackPolicyTests|BravePlaylistMimeTypeDetectorTests|DownloadCoordinatorTests|DownloadStoreTests|OfflineRangeJournalTests|OfflineSelfRepairTests|OscilloscopeSettingsTests|PhoneCallInterruptionFlagTests|PinnedChannelStoreTests|PlaybackAuthorityTests|PlaybackItemTimelineTests|PlaybackLiveActivityTests|PlaylistDownloadPolicyTests|TranscriptBookTests|VideoCardInteractionPolicyTests|OfflineRecoveryRegressionTests|PlaybackTransportLifecycleTests|PlayerOpeningSessionTests|VoiceSearchSessionTests|YouTubeHomeRefreshRegressionTests|YouTubeFixtureTests'
 
       - name: iOS Simulator build
         run: >-

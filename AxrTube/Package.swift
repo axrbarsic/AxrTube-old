@@ -71,6 +71,7 @@ let package = Package(
             path: "Tests/iPocketTubeTests",
             resources: [
                 .copy("Fixtures/progressive-audio.m4a"),
+                .copy("Fixtures/YouTube"),
             ],
             swiftSettings: [.swiftLanguageMode(.v6)]
         ),

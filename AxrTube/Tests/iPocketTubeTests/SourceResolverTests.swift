@@ -154,10 +154,10 @@ struct SourceResolverTests {
         let key = ResolvedStream.Key(client: .startup, kind: .hls)
         var attempts = StreamAttempts()
         attempts.failed(key, playedFor: 0)
-        #expect(attempts.excluded.isEmpty)
+        #expect(attempts.excluded().isEmpty)
         attempts.failed(key, playedFor: 120)
-        #expect(attempts.excluded.isEmpty)
+        #expect(attempts.excluded().isEmpty)
         attempts.failed(key, playedFor: 0)
-        #expect(attempts.excluded == [key])
+        #expect(attempts.excluded() == [key])
     }
 }

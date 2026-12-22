@@ -307,7 +307,7 @@ extension InnerTubeAPI {
     /// adaptive streams — the returned video/audio URLs do NOT require a pot= token.
     /// Requires a signed-in session (Bearer auth injected by postWebCreator). Without
     /// auth, YouTube returns signInRequired and omits streamingData entirely.
-    /// Used in `exhaustiveRetry` as a fallback before the muxed-only phase.
+    /// Not part of the default ladder; available to `SourceResolver` as a forced client.
     public func fetchPlayerInfoWebCreator(videoId: String) async throws -> PlayerInfo {
         // Inject visitorData so YouTube's session resolution works correctly.
         var clientFields = (webCreatorClientContext["client"] as? [String: Any]) ?? [:]

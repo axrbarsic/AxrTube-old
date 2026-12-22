@@ -239,13 +239,13 @@ extension PlaybackViewModel {
     /// Keep the selection so the user can retry, but detach only the failed item.
     func failCurrentPlaybackItem(_ item: AVPlayerItem, generation: UInt, problem: PlaybackTransportError) {
         guard ownsPlayback(generation), player.currentItem === item, parkedVideoId == nil else { return }
-        if recoverCombatItem(item) || tryAirPlayAlternative(item) { return }
-        // Упавший элемент ещё стоит в плеере, пока запасной путь ищет другой
-        // источник. Раньше сторож отменял этот поиск и сразу показывал ошибку.
-        if exhaustiveRetryTask != nil { return }
-        if item.status == .failed, let video = currentVideo, video.localFileURL == nil,
-           exhaustiveRetryGeneration != generation {
-            startExhaustiveRetry(video: video, error: item.error)
+        if recoverCombatItem(item) { return }
+        // Упавший элемент ещё стоит в плеере, пока идёт поиск другого источника:
+        // сторож не должен отменять поиск и показывать ошибку.
+        if sourceSearchTask != nil { return }
+        if let video = currentVideo, video.localFileURL == nil, sourceAttempts.canSearch,
+           playingSource != nil || item.status == .failed {
+            startSourceSearch(video: video, error: item.error ?? problem)
             return
         }
         // Preserve only system error domain/code before dropping the failed item.

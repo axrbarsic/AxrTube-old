@@ -793,10 +793,8 @@ extension PlaybackViewModel {
                 return
             }
             checkpointPlaybackPosition()
-            // A previously scheduled stall retry must never restart playback while
-            // the microphone owns the route.
-            exhaustiveRetryTask?.cancel()
-            exhaustiveRetryTask = nil
+            // Поиск источника не отменяется: звук он не включит (это решает
+            // `requestPlaybackStart`), а без него крутилка осталась бы навсегда.
             player.pause()
             isPlaying = false
             updateNowPlayingPlayback()

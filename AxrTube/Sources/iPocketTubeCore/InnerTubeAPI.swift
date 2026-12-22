@@ -59,11 +59,11 @@ public actor InnerTubeAPI {
     // MARK: - External PoToken API (Option B)
 
     /// Returns the current visitor data identifier (from the most recent InnerTube response).
-    /// Used by BotGuardWebViewRunner to mint a PoToken for the correct session identifier.
+    /// Used to mint a PoToken for the correct session identifier.
     public func currentVisitorData() -> String? { visitorData }
 
     /// Stores a PO token that was extracted from the YouTube player running inside a
-    /// hidden WKWebView (see `YouTubeWebViewHLSExtractor.extractedPoToken`).
+    /// hidden WKWebView.
     /// The token is applied to all subsequent `fetchPlayerInfo` calls for `videoId`
     /// via `applyingPoToken`, allowing rqh=1 adaptive streams to be retried with CDN auth.
     public func storeExternalPoToken(_ token: String, for videoId: String) {
@@ -73,7 +73,6 @@ public actor InnerTubeAPI {
     }
 
     /// Returns true when a PO token is cached for the given video ID.
-    /// Used by `tryAllStreams` to decide whether to attempt rqh=1 adaptive composition.
     public func hasPoToken(for videoId: String) -> Bool {
         return poToken != nil && poTokenVideoId == videoId
     }

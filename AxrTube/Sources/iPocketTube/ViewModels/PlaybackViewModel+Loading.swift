@@ -45,28 +45,12 @@ extension PlaybackViewModel {
         if switchingAt == nil { audioInterruptionState.selectedItem() }
         // A cancelled quality swap belongs to the old video, not the new clock.
         isQualityChangePending = false
-        #if canImport(WebKit)
-        wkHLSEarlyWaitTimedOut = false
-        #endif
         CrashlyticsLogger.setVideoContext(id: video.id, title: video.title)
         // Cancel any previous in-flight load so we never have two concurrent API
         // fetches for the same (or different) video running at the same time.
         loadTask?.cancel()
-        #if canImport(WebKit)
-        // fix10: preserve the pre-warm task when the same video is re-tapped after stop().
-        // racePathB will await earlyTask.value and get the result when extraction completes
-        // (~0.75s after tap if stop() started it 0.5s earlier) instead of ~1.25s from scratch.
-        // For different-video navigation, cancel as before.
-        if wkHLSEarlyTaskVideoId != video.id {
-            wkHLSEarlyTask?.cancel()
-            wkHLSEarlyTask = nil
-            wkHLSEarlyTaskVideoId = nil
-            wkHLSPermissionDenied = false
-        }
-        #endif
-
         // fix12: Same-video re-open fast path — if stop() parked the AVPlayerItem and it is
-        // still .readyToPlay, bypass the entire exhaustiveRetry race (~1.27s saved per hot
+        // still .readyToPlay, bypass the whole load (~1.27s saved per hot
         // cycle). Re-activates AVAudioSession, wires end/stall observers, and resumes.
         // Expected: <0.1s in-app → ~0.5s reported (XCTest polling overhead only).
         if let parked = parkedVideoId,
@@ -76,12 +60,6 @@ extension PlaybackViewModel {
            parkedItem.status == .readyToPlay {
             playerLog.notice("[fix12] same-video re-open — reusing parked AVPlayerItem for \(video.id)")
             parkedVideoId = nil
-            // Cancel the now-useless wkHLS serialExtract started by stop().
-            #if canImport(WebKit)
-            wkHLSEarlyTask?.cancel()
-            wkHLSEarlyTask = nil
-            wkHLSEarlyTaskVideoId = nil
-            #endif
             let replay = videoEnded
             currentVideo = video
             isLoading = false
@@ -167,17 +145,12 @@ extension PlaybackViewModel {
         intendedVideoTitle = video.title
         pendingWrongVideoCheck = true
         hasPrevious = !history.isEmpty
-        retryAttempts = 0
-        exhaustiveRetryTask?.cancel()
-        exhaustiveRetryTask = nil
-        tvEmbeddedEarlyTask?.cancel()
-        tvEmbeddedEarlyTask = nil
+        cancelPendingStreamRecovery()
+        sourceAttempts = StreamAttempts()
+        playingSource = nil
         qualityManager.reset()
         phase2Task?.cancel()
         phase2Task = nil
-        prefetchTask?.cancel()
-        prefetchTask = nil
-        AVAssetTrackCache.shared.clear()
 
         // UI-testing synchronous inject for related videos.
         // Checked here (before the Task is created) so that hasNext = true is set
@@ -246,9 +219,9 @@ extension PlaybackViewModel {
         detachItemLifecycle()
         isQualityChangePending = false
         error = nil
-        retryAttempts = 0
-        exhaustiveRetryTask?.cancel()
-        exhaustiveRetryTask = nil
+        cancelPendingStreamRecovery()
+        sourceAttempts = StreamAttempts()
+        playingSource = nil
         loadTask?.cancel()
         isLoading = true
         loadTask = Task { [weak self] in
@@ -390,26 +363,20 @@ extension PlaybackViewModel {
         controlsTimer?.cancel()
         // Cancel in-flight load tasks so their @Observable state mutations do not
         // fire after the PlayerView has been removed from the SwiftUI hierarchy.
-        // Without this, exhaustiveRetry callbacks crash with "No Observable object of
+        // Without this, source-search callbacks crash with "No Observable object of
         // type SettingsStore found" when a sub-view rebuilds after dismiss.
         // Firebase: a013be1c (EXC_BREAKPOINT in EnvironmentValues.subscript.getter).
         loadTask?.cancel()
         loadTask = nil
-        exhaustiveRetryTask?.cancel()
-        exhaustiveRetryTask = nil
+        cancelPendingStreamRecovery()
         // rateObserver's KVO closure can independently re-spawn a brand-new
-        // exhaustiveRetryTask (see setupRateObserver()'s "rapid stall loop"
+        // sourceSearchTask (see setupRateObserver()'s "rapid stall loop"
         // escalation) — it was never invalidated outside deinit, so it kept firing
         // after suspend() and undoing the cancellation above, recreating the same
         // crash task-190 was supposed to have fixed. Re-established in resume().
         // Firebase: a013be1c, regressed June 8 in 4.4(2) — still happening in 4.6.
         rateObserver?.invalidate()
         rateObserver = nil
-        #if canImport(WebKit)
-        wkHLSEarlyTask?.cancel()
-        wkHLSEarlyTask = nil
-        wkHLSEarlyTaskVideoId = nil
-        #endif
         isLoading = false
         #if canImport(UIKit)
         UIApplication.shared.isIdleTimerDisabled = false
@@ -467,7 +434,6 @@ extension PlaybackViewModel {
         firstRapidStallTime = nil
         cancelStallRecovery()
         applyAudioOnlyDecision()
-        needsQuickStartup = true
         // Note: isLoading = false is set in the AVPlayerItem .readyToPlay observer so the
         // spinner stays visible until the first frame is actually ready. It was previously
         // cleared after player.rate was set, which dismissed the spinner before buffering
@@ -536,54 +502,6 @@ extension PlaybackViewModel {
             await loadCombatAudio(video, generation: generation)
             return
         }
-        // Start the BotGuard PO token prefetch off the playback critical path.
-        // The initial HLS stream does not need to wait for it, and awaiting a
-        // structured-task timeout here could still block until an uncooperative
-        // provider finishes. The result remains available to later fallback attempts.
-        let capturedAPI = api
-        let capturedVideoId = video.id
-        Task {
-            await capturedAPI.prefetchPoToken(for: capturedVideoId)
-        }
-        guard !Task.isCancelled, currentVideo?.id == video.id else { return }
-        #if canImport(WebKit)
-        // Fire-and-forget: start WKWebView BotGuard pipeline in the background.
-        // Takes 3–8 s; by the time the primary attempt fails and exhaustiveRetry runs,
-        // it may be ready to provide a full getMinter-minted token (CDN-accepted for rqh=1).
-        // Zero impact on primary path timing — runs concurrently.
-        if !BotGuardWebViewRunner.shared.isReady {
-            let capturedVideoIdForWV = video.id
-            Task { @MainActor in
-                await BotGuardWebViewRunner.shared.prepare(for: capturedVideoIdForWV)
-            }
-        }
-        // Fire-and-forget: start WKWebView HLS extraction concurrently with the primary path.
-        // For rqh=1 videos the ~2 s extraction overlaps the primary iOS attempt so the URL
-        // is ready (or nearly ready) by the time exhaustiveRetry reaches Phase -2, saving
-        // the serial 2–4 s wait. For non-rqh=1 videos the task completes silently unused.
-        // Use priorityExtract() (not serialExtract) so earlyTask starts wv.load() IMMEDIATELY
-        // without waiting for any in-flight VideoCardView second-serialExtract. A background
-        // card extraction (e.g. POTUARPb1CU) may have captured pendingSerialTask just before
-        // the tap; chaining onto it (serialExtract's behaviour) delays wv.load() by ~2.3 s,
-        // making CDN trust too stale (~0.5 s) for AndroidVR loadTracks (R12 regression).
-        // priorityExtract registers itself in pendingSerialTask so race-failed handlers still
-        // chain onto it correctly via serialExtract.
-        let capturedVideoIdForHLS = video.id
-        // Reuse an in-flight pre-warm started by stop() for the same video (fix10).
-        // If stop() already started serialExtract for this videoId, wkHLSEarlyTask is
-        // non-nil and for the same video — just let it run; racePathB awaits its value.
-        if wkHLSEarlyTask == nil {
-            wkHLSEarlyTaskVideoId = capturedVideoIdForHLS
-            wkHLSEarlyTask = Task { @MainActor in
-                // priorityExtract bypasses pendingSerialTask chaining → wv.load() starts
-                // immediately at tap time. For pfa/1 rqh=1 videos like _DY9cTWakcM, this
-                // refreshes CDN IP-level trust so it is only ~2.5 s old when AndroidVR
-                // loadTracks runs — within the ~2.5 s trust window.
-                return await YouTubeWebViewHLSExtractor.shared.priorityExtract(videoId: capturedVideoIdForHLS)
-            }
-        }
-        #endif
-
         do {
             // --- Cache-first load ---
             // Check VideoPreloadCache for all data types. Fresh hits skip the network
@@ -597,9 +515,8 @@ extension PlaybackViewModel {
             } else {
                 playerLog.notice("PREFETCH_MISS: \(video.id) — \(cacheVerdict)")
             }
-            let wkHLSCacheHit = await VideoPreloadCache.shared.cachedWKHLSURL(for: video.id) != nil
             guard ownsPlayback(generation, videoID: video.id) else { return }
-            self.cacheStatusSummary = "pi:\(cached.playerInfo != nil ? "HIT" : "MISS") wkHLS:\(wkHLSCacheHit ? "HIT" : "MISS")"
+            self.cacheStatusSummary = "pi:\(cached.playerInfo != nil ? "HIT" : "MISS")"
 
             // Apply cached DeArrow overrides (community title / thumbnail timestamp).
             // Done immediately after consume() so VideoCardView can show the override
@@ -626,89 +543,27 @@ extension PlaybackViewModel {
                 }
             }
 
-            // Fetch player info using the iOS client (unauthenticated).
-            // If YouTube returns UNPLAYABLE/LOGIN_REQUIRED and the user is signed in,
-            // automatically retry with the authenticated TV client before showing an error.
-            let info: PlayerInfo
-            // A cached response without HLS cannot start AVPlayer directly; refetch through
-            // the startup race instead of entering the slow sequential fallback chain.
-            if let cachedInfo = cached.playerInfo, cachedInfo.hlsURL != nil {
-                playerLog.notice("PREFETCH_HIT: playerInfo for \(video.id) — skipping network (hls=true dash=\(cachedInfo.dashURL != nil) formats=\(cachedInfo.formats.count))")
-                info = cachedInfo
-            } else if let inFlight = await VideoPreloadCache.shared.inFlightPlayerFetch(videoId: video.id),
-                      let coalescedInfo = await inFlight.value,
-                      coalescedInfo.hlsURL != nil {
-                playerLog.notice("PREFETCH_COALESCE: playerInfo for \(video.id) — joined in-flight prefetch task")
-                info = coalescedInfo
-            } else {
-                do {
-                    info = try await api.fetchStartupPlayerInfo(videoId: video.id)
-                } catch {
-                    if case APIError.ipBlocked(let reason) = error {
-                        // NW-6-FIX: IP-block short-circuit. Every extra /player call from a
-                        // blocked IP can extend the block duration — skip ALL retries,
-                        // including the TV-authenticated path (an authenticated request
-                        // carries the same blocked IP and will fail too). Throw immediately
-                        // so the error banner appears with the specific VPN message and
-                        // without a "Try Again" button. Suppress Crashlytics recording —
-                        // this is a user-side network condition, not an app bug.
-                        playerLog.error("⚠️ iOS client detected IP block — reason: \(reason)")
-                        throw error
-                    } else if case APIError.unavailable = error, hasAuthToken {
-                        playerLog.notice("⚠️ iOS client returned unavailable — retrying with authenticated TV client")
-                        do {
-                            var tvInfo = try await api.fetchPlayerInfoAuthenticated(videoId: video.id)
-                            // NW-3-FIX: TV client may return no HLS manifest and no adaptive
-                            // streams for DRM/protected or region-locked content
-                            // (hlsURL=nil, bestAdaptiveVideoURL=nil). Attempting to play the
-                            // TV muxed direct URL (itag=18, c=TVHTML5) fails with
-                            // AVFoundationErrorDomain -11828 / NSOSStatusErrorDomain -12847.
-                            // Skip the unnecessary AVPlayer attempt and go straight to the
-                            // Android client.
-                            if tvInfo.hlsURL == nil,
-                               tvInfo.bestAdaptiveVideoURL == nil || tvInfo.bestAdaptiveAudioURL == nil {
-                                playerLog.notice("⚠️ TV client returned no HLS/adaptive streams — falling through to Android client")
-                                tvInfo = try await api.fetchPlayerInfoAndroid(videoId: video.id)
-                            }
-                            info = tvInfo
-                        } catch {
-                            if case APIError.unavailable = error {
-                                // TV client also returned unavailable / cipher-protected formats.
-                                // Fall through to the Android client as a last resort.
-                                playerLog.notice("⚠️ TV client also unavailable — retrying with Android client")
-                                info = try await api.fetchPlayerInfoAndroid(videoId: video.id)
-                            } else {
-                                throw error
-                            }
-                        }
-                    } else {
-                        throw error
-                    }
-                }
+            // --- Источник ---
+            // Заранее полученный ответ без HLS бесполезен: быстрее спросить заново.
+            var known = cached.playerInfo
+            if known?.hlsURL == nil {
+                known = await VideoPreloadCache.shared.inFlightPlayerFetch(videoId: video.id)?.value
+            }
+            guard ownsPlayback(generation, videoID: video.id) else { return }
+            var request = sourceRequest(for: video)
+            request.known = known?.hlsURL == nil ? nil : known
+            // Дорожки проверит прокси; приёмник AirPlay ходит в YouTube мимо него.
+            request.trustsFirstHLS = !usesAirPlayRoute
+            sourceAttempts.beginSearch()
+            let source = try await sourceResolver.resolve(request)
+            guard ownsPlayback(generation, videoID: video.id) else { return }
+            let info = source.info
+            if source.key.client == .startup {
                 await VideoPreloadCache.shared.store(playerInfo: info, for: video.id)
+                guard ownsPlayback(generation, videoID: video.id) else { return }
             }
-            // BUG-005 fix: guard against rapid navigation — if the user navigated away while we
-            // were awaiting the player info, discard this result rather than overwrite ViewModel state.
-            guard ownsPlayback(generation, videoID: video.id) else {
-                playerLog.notice("[loadAsync] superseded: discarding playerInfo for \(video.id)")
-                return
-            }
-            guard info.video.id == video.id else {
-                throw APIError.unavailable("Player metadata belongs to a different video.")
-            }
-            playerInfo = info
-            availableFormats = Self.deduplicatedVideoFormats(info.formats)
-            playerLog.notice("[loadAsync] availableFormats after initial dedup: raw=\(info.formats.count) deduped=\(availableFormats.count) maxH=\(availableFormats.map(\.height).max() ?? 0)")
+            adoptSource(source, video: video, generation: generation)
             autoApplyCaptionPreference(tracks: info.captionTracks)
-            selectedFormat = nil
-
-            playerLog.notice("playerInfo: formats=\(info.formats.count) hls=\(PlaybackURLDiagnostics.safeSummary(info.hlsURL)) dash=\(PlaybackURLDiagnostics.safeSummary(info.dashURL))")
-            for (i, fmt) in info.formats.enumerated() {
-                playerLog.notice("  format[\(i)] mimeType=\(fmt.mimeType) quality=\(fmt.label) source=\(PlaybackURLDiagnostics.safeSummary(fmt.url))")
-            }
-
-            let prefURL = info.preferredStreamURL
-            playerLog.notice("preferredStream=\(PlaybackURLDiagnostics.safeSummary(prefURL))")
 
             // --- SponsorBlock ---
             // Segments from the cache are applied inline (fast path, zero network cost).
@@ -743,241 +598,10 @@ extension PlaybackViewModel {
                 sponsorCached = true  // disabled/excluded — no fetch needed in Phase 2
             }
 
-            // Filter the quality picker to only heights that the HLS manifest actually
-            // offers. The iOS player response lists all adaptive CDN formats at every
-            // quality, but the HLS variant playlist may omit qualities the CDN has not
-            // encoded for this video. Parsing the manifest prevents the user from
-            // selecting a quality tier that AVPlayer's ABR would silently ignore.
-            // HLS variant fetch is NOT on the critical path: we use the master URL for
-            // initial playback, so AVPlayer does not need variant URLs to show the first
-            // frame. Fetch in a background Task and update the quality picker when done.
-            if let hlsURL = info.hlsURL {
-                Task { [weak self] in
-                    let variantURLs = await self?.fetchHLSVariantURLs(url: hlsURL) ?? [:]
-                    guard let self, self.ownsPlayback(generation, videoID: video.id),
-                          !variantURLs.isEmpty else { return }
-                    self.hlsVariantURLs = variantURLs
-                    let beforeCount = self.availableFormats.count
-                    self.availableFormats = self.availableFormats.filter { variantURLs.keys.contains($0.height) }
-                    playerLog.notice("HLS variants (bg): \(variantURLs.keys.sorted().reversed()) — filtered quality picker \(beforeCount) → \(self.availableFormats.count) options")
-                    if let sel = self.selectedFormat, !variantURLs.keys.contains(sel.height) { self.selectedFormat = nil }
-                }
+            if !(await installSource(source, video: video, generation: generation)) {
+                guard ownsPlayback(generation, videoID: video.id) else { return }
+                startSourceSearch(video: video, error: nil)
             }
-            // Build player item — preferredStreamURL is guaranteed non-nil here because
-            // parsePlayerInfo throws APIError.unavailable when streamingData is absent.
-            guard let masterStreamURL = info.preferredStreamURL else {
-                // iOS client returned adaptive-only formats (no HLS, no muxed stream).
-                // Try adaptive composition first — iOS adaptive streams (c=IOS) may be rqh=0.
-                // attemptComposition has a rqh=1 guard and returns false immediately if blocked;
-                // in that case (or if AVPlayer 403s) we fall through to exhaustiveRetry.
-                if !info.formats.isEmpty {
-                    playerLog.notice("⚠️ adaptive-only iOS response — trying adaptive composition (c=IOS may be rqh=0)")
-                    if await tryAllStreams(video: video, info: info, label: "iOS", skipMuxed: true) { return }
-                    playerLog.notice("⚠️ iOS adaptive composition failed — retrying exhaustively")
-                    await exhaustiveRetry(video: video, originalError: nil, playerInfo: info, cached: cached)
-                    return
-                }
-                playerLog.error("❌ No stream URL after successful parse (should not happen)")
-                throw APIError.decodingError("No stream URL")
-            }
-            // When the iOS client has no HLS URL (non-embeddable videos return only muxed
-            // 360p), playing masterStreamURL directly would settle for 360p without ever
-            // trying AndroidVR adaptive (which works for these videos via visitorData).
-            // Route through exhaustiveRetry first; it will try all adaptive paths and fall
-            // back to muxed 360p as Phase 2 if all adaptive attempts fail.
-            if info.hlsURL == nil {
-                playerLog.notice("⚠️ iOS response: no HLS — routing to exhaustiveRetry for adaptive quality before muxed fallback")
-                await exhaustiveRetry(video: video, originalError: nil, playerInfo: info, cached: cached)
-                return
-            }
-            // For initial load always use the master HLS manifest so that AVPlayer
-            // receives EXT-X-MEDIA alternate audio renditions (dubbed tracks, etc.).
-            // Variant playlists omit EXT-X-MEDIA entries, which causes AudioTrackManager
-            // to exit early and produce silent audio when a non-auto quality is preferred.
-            // Quality is steered via AVPlayerItem hints (preferredMaximumResolution /
-            // preferredPeakBitRate) which AVPlayer honours during ABR adaptation.
-            let initialStreamURL = masterStreamURL
-            // Compute effective quality cap: explicit setting only.
-            // Auto quality leaves hints unconstrained (zero) so AVPlayer's ABR can freely
-            // select the highest variant the network supports.
-            let initialMaxH: Int
-            if settings.preferredQuality != .auto, let h = settings.preferredQuality.maxHeight {
-                initialMaxH = h
-                let matchingFormat = availableFormats.first { $0.height <= h }
-                selectedFormat = matchingFormat
-                playerLog.notice("Initial quality \(h)p — using master URL with ABR hints")
-            } else {
-                initialMaxH = 0  // unconstrained — resolved to .zero / 0 below
-                playerLog.notice("Initial quality Auto — unconstrained (no resolution/bitrate cap)")
-            }
-            playerLog.notice("Starting AVPlayer with \(PlaybackURLDiagnostics.safeSummary(initialStreamURL))")
-            lastAttemptedStreamURL = initialStreamURL
-            // HLS manifests are signed by WEB_EMBEDDED_PLAYER (web client) — use browser UA
-            // plus Origin + Referer matching the embed context to unlock higher-quality variants.
-            // Muxed/adaptive direct URLs are signed by the iOS client — use iOS UA.
-            let isHLS = (info.hlsURL != nil && initialStreamURL == info.hlsURL)
-            let initialUA = isHLS ? InnerTubeClients.Web.userAgent : InnerTubeClients.iOS.userAgent
-            var initialHeaders: [String: String] = ["User-Agent": initialUA]
-            if isHLS {
-                initialHeaders["Origin"] = "https://www.youtube.com"
-                initialHeaders["Referer"] = "https://www.youtube.com/"
-            }
-            // Weak-network cache: play VOD HLS through the local caching proxy,
-            // which saves every segment and downloads the rest ahead in parallel.
-            let configuredAudioOnly = wantsAudioOnly(video)
-            let playbackURL = await streamCachePlaybackURL(
-                for: video, masterURL: initialStreamURL, headers: initialHeaders,
-                isHLS: isHLS, maxHeight: initialMaxH, audioOnly: configuredAudioOnly,
-                formats: info.formats
-            )
-            guard ownsPlayback(generation, videoID: video.id) else {
-                if playbackURL.host == "127.0.0.1" {
-                    await HLSCachingProxy.shared.endSession(matching: playbackURL)
-                }
-                return
-            }
-            let playerAsset = AVURLAsset(
-                url: playbackURL,
-                options: ["AVURLAssetHTTPHeaderFieldsKey": initialHeaders]
-            )
-            let item = AVPlayerItem(asset: playerAsset)
-            // .spectral gives the highest-quality pitch-preserving time-stretch at
-            // non-1× speeds, reducing the tinny/phase artefacts audible on AirPods
-            // compared to the default .timeDomain algorithm.
-            item.audioTimePitchAlgorithm = .spectral
-            // Fast-start: require only 0.5 s of buffered content before the first frame
-            // fires (readyToPlay). At 360p / 1.5 Mbps this is ~94 KB — well under a
-            // single CDN segment. The forward buffer is reset to system default (0) in
-            // the quality ramp task after readyToPlay so scrubbing has enough lookahead.
-            item.preferredForwardBufferDuration = 0.5
-            // Apply quality hints when a non-auto preference is set. These steer AVPlayer's
-            // ABR algorithm toward the user's preferred resolution without bypassing audio
-            // metadata (which variant URLs would lose). Hints are applied unconditionally
-            // to the master URL for all HLS streams.
-            // Apply ABR hints so AVPlayer selects the right variant immediately.
-            // Consistent with the quality-switch path in PlaybackQualityManager.
-            if info.hlsURL != nil {
-                // Fast-start: cap initial ABR at 360p so AVPlayer picks a low-bitrate
-                // variant for the first segment → first frame on screen as quickly as
-                // possible. After .readyToPlay the hint is upgraded to the user's
-                // preferred quality (see itemObserverTask ramp below).
-                item.preferredMaximumResolution = CGSize(width: 640, height: 360)
-                item.preferredPeakBitRate = peakBitRate(for: 360)
-                let target = initialMaxH > 0 ? "\(initialMaxH)p" : "Auto"
-                playerLog.notice("[fast-start] initial ABR hint → 360p (preferred target: \(target))")
-            }
-            // Observe item status using async/await (withCheckedContinuation is not needed
-            // here since we only need to react to status changes, not await them).
-            // BUG-009 fix: replaceCurrentItem BEFORE wiring the observer to avoid a race
-            // where statusStream fires with stale state before the item is installed.
-            // This matches the already-correct ordering in all fallback/audio-only paths.
-            noteConfiguredProxy(playbackURL, audioOnly: configuredAudioOnly)
-            player.replaceCurrentItem(with: item)
-            duration = info.video.duration ?? 0
-            let deferNetworkStartForRestore = usesAirPlayRoute && !video.isLive
-                && (savedPositionToRestore ?? 0) > 2
-            itemObserverTask?.cancel()
-            itemObserverTask = Task { [weak self] in
-                let status = await Self.waitForPlaybackItemStatus(item) ?? .failed
-                guard let self, self.ownsPlayback(generation, videoID: video.id),
-                      self.player.currentItem === item else { return }
-                switch status {
-                case .readyToPlay:
-                    let elapsedMs = Int(Date().timeIntervalSince(self.videoLoadStartedAt) * 1000)
-                    self.timeToPlayMs = elapsedMs
-                    playerLog.notice("✅ AVPlayerItem readyToPlay — video=\(self.currentVideo?.id ?? "nil") rate=\(self.player.rate) timeControlStatus=\(self.player.timeControlStatus.rawValue) isAudioOnlyMode=\(self.isAudioOnlyMode)")
-                    playerLog.notice("[benchmark] readyToPlay in \(elapsedMs) ms since load() — videoId=\(self.currentVideo?.id ?? "nil") title=\(self.currentVideo?.title ?? "nil")")
-                    // Only set the stream type here if a fallback path hasn't already set it
-                    // (fallback paths set it in attemptURL/tryWebViewHLS readyToPlay handlers).
-                    if self.lastSuccessfulStreamType == "unknown" {
-                        self.lastSuccessfulStreamType = isHLS ? "primaryHLS" : "primaryDirect"
-                    }
-                    if elapsedMs > 4_000 {
-                        CrashlyticsLogger.recordSlowVideoLoad(
-                            videoId: self.currentVideo?.id ?? "unknown",
-                            elapsedMs: elapsedMs,
-                            streamType: self.lastSuccessfulStreamType,
-                            hasError: item.error != nil,
-                            errorDescription: item.error?.localizedDescription
-                        )
-                    }
-                    self.restoreWatchPositionIfNeeded()
-                    if deferNetworkStartForRestore {
-                        self.requestPlaybackStart(expectedItem: item, reason: "receiver restore ready")
-                    }
-                    // Load alternate audio renditions (dubbed / translated tracks).
-                    self.loadAudioTracks(from: item)
-                    // The item is prepared, but a displayed frame (or advancing
-                    // audio position) is a separate playback milestone.
-                    self.isLoading = false
-                    self.applyAudioOnlyDecision()
-                    // Fast-start quality ramp after item readiness. Upgrade
-                    // ABR hints to the user's preferred quality so AVPlayer switches
-                    // to a higher-quality variant during continued playback. This is
-                    // a hint update only — no item replacement, no stutter.
-                    if info.hlsURL != nil {
-                        let targetMaxH = self.settings.preferredQuality.maxHeight
-                        Task { [weak self, weak item] in
-                            try? await Task.sleep(for: .milliseconds(800))
-                            guard let self, let item, self.ownsPlayback(generation, videoID: video.id),
-                                  self.player.currentItem === item else { return }
-                            self.timeToHighQualityMs = Int(Date().timeIntervalSince(self.videoLoadStartedAt) * 1000)
-                            // Raise to the steady target so the player keeps buffering
-                            // minutes ahead (weak/flapping networks play from buffer).
-                            item.preferredForwardBufferDuration = PlaybackBufferPolicy.videoForwardBuffer
-                            if let h = targetMaxH {
-                                let hf = CGFloat(h)
-                                item.preferredMaximumResolution = CGSize(width: hf * 4, height: hf)
-                                item.preferredPeakBitRate = self.peakBitRate(for: h)
-                                playerLog.notice("[fast-start] ABR ramp → \(h)p + buffer unconstrained")
-                            } else {
-                                item.preferredMaximumResolution = .zero
-                                item.preferredPeakBitRate = 0
-                                playerLog.notice("[fast-start] ABR ramp → Auto (unconstrained) + buffer unconstrained")
-                            }
-                        }
-                    }
-                case .failed:
-                    let err = item.error.map { "\($0)" } ?? "nil"
-                    playerLog.error("❌ AVPlayerItem failed: \(err)")
-                    if let video = self.currentVideo {
-                        // Сторож воспроизведения мог заметить отказ раньше.
-                        if self.exhaustiveRetryTask == nil { self.startExhaustiveRetry(video: video, error: item.error) }
-                    } else {
-                        self.error = item.error
-                    }
-                case .unknown:
-                    playerLog.notice("AVPlayerItem status: unknown (loading)")
-                @unknown default:
-                    break
-                }
-            }
-
-            observeItemLifecycle(item)
-
-            #if canImport(UIKit)
-            // Re-register lock screen commands before starting playback.
-            // Commands are removed in suspend()/stop(); re-registering here
-            // ensures they work when load() is called after a stop().
-            setupRemoteCommandCenter()
-            // Re-activate the audio session. stop() calls setActive(false) to release
-            // the session to other apps; without this call on the next load() the player
-            // starts silently because AVFoundation cannot acquire the inactive session.
-            #endif
-            playerLog.notice("[loadAsync] setting rate=\(self.settings.playbackSpeed) — player.timeControlStatus=\(self.player.timeControlStatus.rawValue) isAudioOnlyMode=\(self.isAudioOnlyMode)")
-            if !deferNetworkStartForRestore {
-                requestPlaybackStart(expectedItem: item, reason: "network playback")
-            }
-            playerLog.notice("[loadAsync] rate set — player.rate=\(self.player.rate) timeControlStatus=\(self.player.timeControlStatus.rawValue)")
-            #if canImport(UIKit)
-            UIApplication.shared.isIdleTimerDisabled = true
-            updateNowPlayingInfo()
-            #endif
-            // Only reschedule the auto-hide timer when controls are already visible.
-            // Calling scheduleControlsHide() unconditionally cancels any timer that
-            // was started by a user tap during loading, extending the visible window
-            // unexpectedly and breaking UI tests that wait for the auto-hide.
-            if controlsVisible { scheduleControlsHide() }
 
             // Phase 2 as a cancellable utility Task. Cancelled on the next load()
             // or stop() so stale network callbacks never write to a new video's state.
@@ -1010,39 +634,7 @@ extension PlaybackViewModel {
             // Metadata failed (flaky network): fall back to the saved stream.
             if await playSavedStreamIfAvailable(video, generation: generation) { return }
             guard ownsPlayback(generation, videoID: video.id) else { return }
-            // signInRequired from the primary iOS client can be a false-positive when
-            // the user's auth session is broken (Multilogin INVALID_TOKENS): YouTube
-            // returns LOGIN_REQUIRED even for public content. Route to exhaustiveRetry
-            // so fallback clients (WKWebView, TVEmbedded, WebSafari) can try without
-            // the broken auth token. Only applies when signed-in — unsigned users
-            // hitting truly age-restricted content get the error immediately.
-            // Firebase: 0edf6a2f (AutoDiagnostic(1)) + db9e0581 (APIError(6)).
-            //
-            // httpError(403) from the authenticated TV client is the same class of failure:
-            // a stale/expired auth token causes YouTube to return a raw HTTP 403 (no JSON
-            // body) instead of a LOGIN_REQUIRED playabilityStatus. Since signInRequired
-            // detection requires a parseable body, these arrive here as httpError(403).
-            // Route them to exhaustiveRetry too — unauthenticated fallback clients may
-            // succeed without the broken token. Firebase: 5f445659 (APIError(0) HTTP 403).
-            let shouldRetryWithFallback: Bool
-            if let apiErr = error as? APIError {
-                switch apiErr {
-                case .signInRequired:
-                    shouldRetryWithFallback = hasAuthToken
-                case .httpError(403):
-                    shouldRetryWithFallback = hasAuthToken
-                default:
-                    shouldRetryWithFallback = false
-                }
-            } else {
-                shouldRetryWithFallback = false
-            }
-            if shouldRetryWithFallback {
-                playerLog.notice("⚠️ \(error.localizedDescription) from primary client (signed-in user) — routing to exhaustiveRetry for fallback clients")
-                startExhaustiveRetry(video: video, error: error)
-            } else {
-                self.error = error
-            }
+            self.error = error
         }
     }
 
@@ -1067,7 +659,7 @@ extension PlaybackViewModel {
         player.pause()
         // fix12: Do NOT call player.replaceCurrentItem(with: nil) — keep the AVPlayerItem
         // alive so load() can detect and reuse it if the same video is re-opened within
-        // a short window. Saves the ~1.27s exhaustiveRetry race for hot same-video replays.
+        // a short window. Saves the ~1.27s load for hot same-video replays.
         // load() calls replaceCurrentItem(nil) when a different video is requested.
         parkedVideoId = discardItem ? nil : currentVideo?.id
         if discardItem {
@@ -1087,59 +679,17 @@ extension PlaybackViewModel {
         #endif
         loadTask?.cancel()
         loadTask = nil
-        // fix235: Cancel any in-flight exhaustiveRetry so it cannot call replaceCurrentItem
-        // with a stale video after stop() returns. stop() does not spawn a new load so
-        // exhaustiveRetryTask is left dangling otherwise.
-        exhaustiveRetryTask?.cancel()
-        exhaustiveRetryTask = nil
+        // Поиск источника не должен поставить элемент после остановки.
+        cancelPendingStreamRecovery()
         // Reset isLoading immediately so a same-video re-open via play() does not hit
         // the early-return guard in load() before the cancelled task cleans up.
         isLoading = false
         phase2Task?.cancel()
         phase2Task = nil
-        prefetchTask?.cancel()
-        prefetchTask = nil
-        AVAssetTrackCache.shared.clear()
-        // Evict the cached WKWebView HLS URL for the video that just stopped.
-        // CDN stream sessions are single-use: re-using the same manifest URL with a
-        // new AVPlayerItem on a subsequent tap resumes from the previous position or
-        // serves recycled session content, which the user sees as a wrong / different
-        // video for ~1s before the 403 fires. Evicting here forces a fresh extraction
-        // on re-tap while still allowing neighbour pre-warms to populate the cache.
-        //
-        // fix10: after evicting the stale CDN URL, start a fresh wkHLS extraction via
-        // serialExtract. When extraction completes (~1.25s), the URL is stored in cache
-        // so Phase -1a finds it on the next load() for this video (bypassing the full
-        // exhaustiveRetry race entirely → ~0.5s faster). The task is also assigned to
-        // wkHLSEarlyTask so racePathB can use it if the re-tap happens before extraction
-        // completes (< 1.25s after stop).
-        if !settings.combatMode, !discardItem, player.currentItem?.status != .readyToPlay,
-           currentVideo?.localFileURL == nil, !currentItemIsProxied,
-           let stoppedVideoId = currentVideo?.id {
-            Task { await VideoPreloadCache.shared.invalidateWKHLSURL(for: stoppedVideoId) }
-            #if canImport(WebKit)
-            wkHLSEarlyTaskVideoId = stoppedVideoId
-            let capturedId = stoppedVideoId
-            wkHLSEarlyTask = Task { @MainActor in
-                guard let url = await YouTubeWebViewHLSExtractor.shared.serialExtract(videoId: capturedId) else { return nil }
-                // Defense-in-depth: if load() for a different video cancelled this task
-                // between serialExtract's return and the store, bail rather than write
-                // a potentially stale URL into the cache under the wrong key.
-                guard !Task.isCancelled else {
-                    playerLog.notice("[fix10] pre-warm task was cancelled — not caching URL for \(capturedId)")
-                    return nil
-                }
-                // Store the fresh URL so Phase -1a serves from cache on re-tap.
-                await VideoPreloadCache.shared.store(wkHLSManifestURL: url, for: capturedId)
-                playerLog.notice("[fix10] wkHLS pre-warm complete — cached for \(capturedId)")
-                return url
-            }
-            #endif
-        }
         itemObserverTask?.cancel()
         itemObserverTask = nil
         // Defense-in-depth, same reasoning as suspend(): a live rateObserver's KVO
-        // closure can independently spawn a new exhaustiveRetryTask after this
+        // closure can independently spawn a new sourceSearchTask after this
         // function returns. stop()'s synchronous pause()/isPlaying=false ordering
         // happens to make that unreachable today, but invalidating here removes the
         // dependency on that ordering. Re-established defensively in loadAsync().
@@ -1284,17 +834,6 @@ extension PlaybackViewModel {
         } // end of non-inject related-videos branch
 
         guard ownsPlayback(generation, videoID: video.id) else { return }
-
-        // Launch WKWebView pre-extraction as soon as relatedVideos is populated.
-        // Starting here (before endCards/trackingURLs) gives ~0.6–3 s more lead
-        // time for the warm extraction to complete before the user swipes.
-        #if canImport(WebKit)
-        if let firstNeighbour = relatedVideos.first?.id {
-            Task(priority: .background) { [weak self] in
-                await self?.preExtractWKHLSForVideo(firstNeighbour)
-            }
-        }
-        #endif
 
         // --- End cards ---
         if let cachedCards = cached.endCards, !cached.staleFields.contains(.endCards) {

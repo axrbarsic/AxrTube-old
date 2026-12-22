@@ -94,14 +94,14 @@ struct RateObserverStallRecoveryTests {
         #expect(vm.stallRecoveryItem === item)
     }
 
-    @Test @MainActor func staleExhaustiveRetryLeavesNoActiveOwner() async {
+    @Test @MainActor func staleSourceSearchLeavesNoActiveOwner() async {
         let vm = PlaybackViewModel()
         let stale = Video(id: "not-selected", title: "Stale", channelTitle: "Fixture")
-        vm.startExhaustiveRetry(video: stale, error: nil)
+        vm.startSourceSearch(video: stale, error: nil)
 
-        await vm.exhaustiveRetryTask?.value
-        #expect(vm.exhaustiveRetryTask == nil)
-        #expect(vm.exhaustiveRetryID == nil)
+        await vm.sourceSearchTask?.value
+        #expect(vm.sourceSearchTask == nil)
+        #expect(vm.sourceSearchID == nil)
     }
 
     @Test @MainActor func anEndedItemDoesNotStartStallRecovery() async throws {

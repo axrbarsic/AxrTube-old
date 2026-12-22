@@ -10,15 +10,24 @@ public struct StreamAttempts: Sendable {
     static let provenPlayback: TimeInterval = 30
 
     private var failures: [ResolvedStream.Key: Int] = [:]
-    public private(set) var searches = 0
+    private var searches = 0
 
     public init() {}
 
-    public var excluded: Set<ResolvedStream.Key> { Set(failures.filter { $0.value >= 2 }.keys) }
+    /// `strict` — для AirPlay: телефон не видит, почему отказал приёмник,
+    /// и повторная проверка с телефона его не оправдывает.
+    public func excluded(strict: Bool = false) -> Set<ResolvedStream.Key> {
+        Set(failures.filter { $0.value >= (strict ? 1 : 2) }.keys)
+    }
+
+    /// Поиск не бесконечен, даже если источники отказывают по очереди.
+    public var canSearch: Bool { searches < 8 }
 
     public mutating func beginSearch() { searches += 1 }
 
     public mutating func failed(_ key: ResolvedStream.Key, playedFor seconds: TimeInterval) {
-        failures[key] = seconds >= Self.provenPlayback ? 1 : failures[key, default: 0] + 1
+        let proven = seconds >= Self.provenPlayback
+        if proven { searches = 0 }
+        failures[key] = proven ? 1 : failures[key, default: 0] + 1
     }
 }

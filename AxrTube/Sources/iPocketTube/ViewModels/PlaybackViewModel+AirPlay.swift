@@ -12,22 +12,6 @@ enum AirPlayRouting {
         return false
         #endif
     }
-
-    static func webOrigin(_ url: URL) -> URL? {
-        guard url.scheme == "ytwebhls", url.host != nil,
-              var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return nil }
-        parts.scheme = "https"
-        return parts.url
-    }
-
-    static func alternative(_ formats: [VideoFormat], current: URL?, audioOnly: Bool) -> URL? {
-        guard !audioOnly else { return nil }
-        return formats.filter {
-            let mime = $0.mimeType.lowercased()
-            return mime.hasPrefix("video/mp4") && mime.contains("avc1") && mime.contains("mp4a")
-                && $0.url?.scheme == "https"
-        }.max { $0.height < $1.height }.flatMap { $0.url == current ? nil : $0.url }
-    }
 }
 
 extension PlaybackViewModel {
@@ -77,44 +61,11 @@ extension PlaybackViewModel {
 
     func handOffPrivateAsset(_ item: AVPlayerItem) -> Bool {
         guard usesAirPlayRoute, !isHandlingAudioInterruption, !settings.combatMode, parkedVideoId == nil,
-              player.currentItem === item, let video = currentVideo else { return false }
+              player.currentItem === item, currentVideo != nil else { return false }
         if currentItemIsProxied {
             applyAudioOnlyDecision()
             return modeRebuildID != nil
         }
-        if let url = (item.asset as? AVURLAsset)?.url, let origin = AirPlayRouting.webOrigin(url) {
-            installReceiverItem(origin, video: video)
-            return true
-        }
-        if item.asset is AVComposition { return tryAirPlayAlternative(item) }
         return false
-    }
-
-    func tryAirPlayAlternative(_ item: AVPlayerItem) -> Bool {
-        guard usesAirPlayRoute, !isHandlingAudioInterruption, !settings.combatMode, player.currentItem === item,
-              let video = currentVideo, video.localFileURL == nil, !video.isLive,
-              let info = playerInfo, info.video.id == video.id,
-              let url = AirPlayRouting.alternative(info.formats, current: (item.asset as? AVURLAsset)?.url,
-                                                   audioOnly: wantsAudioOnly(video)) else { return false }
-        installReceiverItem(url, video: video)
-        return true
-    }
-
-    private func installReceiverItem(_ url: URL, video: Video) {
-        noteAirPlayTimelineTransition()
-        let position = pendingSeekTarget ?? savedPositionToRestore ?? airPlayHandoffPosition() ?? currentTime
-        playbackSeekDeadlineTask?.cancel()
-        pendingSeekTarget = nil
-        seekSequence &+= 1
-        cancelPlaybackProgressWatch()
-        cancelStallRecovery()
-        qualityManager.cancel()
-        isQualityChangePending = false
-        endStreamCacheSession()
-        returnFromExternalVideoID = video.id
-        savedPositionToRestore = position > 0 ? position : nil
-        let receiver = AVPlayerItem(url: url)
-        playLocalItem(receiver, video: video, label: "AirPlay HTTPS",
-                      readinessTimeout: .seconds(20), resetRecommendations: false)
     }
 }

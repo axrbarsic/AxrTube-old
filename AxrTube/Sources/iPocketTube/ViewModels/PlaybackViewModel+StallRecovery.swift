@@ -102,13 +102,13 @@ extension PlaybackViewModel {
             case .escalate:
                 // Перезагрузка выбросила бы недокачанный сегмент.
                 if settings.combatMode, now.timeIntervalSince(started) < 60 { continue }
-                guard exhaustiveRetryTask == nil, let video = currentVideo else { return }
+                guard sourceSearchTask == nil, let video = currentVideo else { return }
                 playerLog.notice("[stall] \(source): stuck online after \(nudges) nudges — reloading stream")
                 let error = NSError(
                     domain: "iPocketTube.PlaybackStall", code: 2,
                     userInfo: [NSLocalizedDescriptionKey: "Stall without data on a live network — stream reload"]
                 )
-                startExhaustiveRetry(video: video, error: error)
+                startSourceSearch(video: video, error: error)
                 return
             }
         }
@@ -136,33 +136,8 @@ extension PlaybackViewModel {
 
     func cancelPendingStreamRecovery() {
         cancelStallRecovery()
-        exhaustiveRetryTask?.cancel()
-        exhaustiveRetryTask = nil
-        exhaustiveRetryID = nil
+        sourceSearchTask?.cancel()
+        sourceSearchTask = nil
+        sourceSearchID = nil
     }
-
-    func startExhaustiveRetry(video: Video, error: Error?) {
-        if settings.combatMode { scheduleCombatRecovery(); return }
-        exhaustiveRetryTask?.cancel()
-        let generation = playbackGeneration
-        exhaustiveRetryGeneration = generation
-        let id = UUID()
-        exhaustiveRetryID = id
-        exhaustiveRetryTask = Task { @MainActor [weak self] in
-            guard let self else { return }
-            defer {
-                if self.exhaustiveRetryID == id {
-                    self.exhaustiveRetryID = nil
-                    self.exhaustiveRetryTask = nil
-                }
-            }
-            guard self.ownsPlayback(generation, videoID: video.id) else { return }
-            if !self.isLoading, self.currentTime > 0 {
-                self.savedPositionToRestore = self.pendingSeekTarget ?? self.currentTime
-            }
-            self.isLoading = true
-            await self.exhaustiveRetry(video: video, originalError: error)
-        }
-    }
-
 }

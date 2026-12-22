@@ -710,7 +710,7 @@ struct PlaybackQualityTests {
     @Test func hlsStartupBufferDuration_is2Seconds() {
         // Mirrors the constant used in:
         //   PlaybackViewModel+Loading.swift: item.preferredForwardBufferDuration = 2.0
-        //   PlaybackViewModel+Fallback.swift (attemptURL): item.preferredForwardBufferDuration = 2.0
+        //   PlaybackViewModel+SourceInstall.swift: item.preferredForwardBufferDuration = 2.0
         //   PlaybackQualityManager.reloadHLSItem: item.preferredForwardBufferDuration = 2.0
         let startupBuffer: TimeInterval = 2.0
         #expect(startupBuffer == 2.0,
@@ -757,17 +757,6 @@ struct PlaybackQualityTests {
             #expect(br > 0,
                     "peakBitRate(\(h)p) must return a positive value for ABR hints to work")
         }
-    }
-
-    /// ABR auto-quality: when quality is Auto, the cap must be at least 1080p so that
-    /// HLS streams can be steered to HD on devices without UIKit (e.g., macOS package tests).
-    @Test func autoQuality_displayMaxVideoHeight_atLeast1080p() {
-        // displayMaxVideoHeight() returns UIScreen.main.nativeBounds-based value on UIKit
-        // and 1080 as the conservative fallback on non-UIKit targets (macOS, package tests).
-        // In both cases the cap must be >= 1080 so Auto quality delivers at least HD.
-        let cap = 1080  // conservative floor matching the non-UIKit fallback
-        #expect(cap >= 1080,
-                "Auto-quality display cap must be at least 1080p to allow HD HLS variants")
     }
 
     /// When quality is set to a specific height, ABR hints must be computed from that

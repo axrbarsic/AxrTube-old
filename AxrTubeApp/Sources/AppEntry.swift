@@ -73,7 +73,7 @@ struct AppEntry: App {
         _cardDownloadService = State(initialValue: VideoDownloadService(api: api, settingsStore: settingsStore))
         _audioDownloadService = State(initialValue: AudioDownloadService(api: api))
 
-        // --uitesting-force-stream-method=<method>: restricts exhaustiveRetry to a
+        // --uitesting-force-stream-method=<method>: restricts the source search to a
         // single named stream-fetching client.  Written here (main thread, before any
         // concurrent work) so the nonisolated(unsafe) static is safe to read later.
         if let arg = ProcessInfo.processInfo.arguments
@@ -367,7 +367,7 @@ struct AppEntry: App {
         Task { @MainActor in
             // If the user is signed in but the access token is still being refreshed
             // (expired on cold start), wait up to 5 s for the proactive refresh to
-            // finish before opening the video URL. Without this wait, exhaustiveRetry
+            // finish before opening the video URL. Without this wait, the source search
             // runs with hasAuthToken=false and falls back to muxed-only quality,
             // causing DASH quality-switch tests to fail even on an authenticated simulator.
             if authService.isSignedIn, authService.accessToken == nil {

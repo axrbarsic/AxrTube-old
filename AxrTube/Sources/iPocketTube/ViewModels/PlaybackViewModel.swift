@@ -42,16 +42,8 @@ public final class PlaybackViewModel {
     /// enters the multi-phase stream-negotiation fallback chain. `nil` while the
     /// fast path is still in-flight or after loading completes.
     public internal(set) var retryStatusMessage: String? = nil
-    /// Populated by `probeStreamMethod` after a successful single-method probe.
-    /// Format: `"HLS 1080p"`, `"1080p"`, `"1080p rqh=1"`, `"muxed 720p"`, `"WKWebView-HLS"`, etc.
-    /// `nil` in normal (non-probe) playback. Read by `player.probeStreamResult` accessibility element.
+    /// Чем играет ролик, запущенный с принудительным клиентом (`StreamMethodProbeSupport`).
     var probeStreamResult: String? = nil
-    /// True only during the initial load sequence (before first readyToPlay).
-    /// The 8s loadTracks timeout in attemptComposition is applied only while this
-    /// flag is set, giving fast startup (≤20 s) for the initial stream.
-    /// After first playback begins the flag is cleared, so quality-switch
-    /// reloads can wait the full CDN time without being cut short.
-    var needsQuickStartup: Bool = false
     /// Timestamp set at the start of `load(video:)` — used to log total video-start latency.
     var videoLoadStartedAt: Date = .distantPast
     /// Video ID (and title) that `load(video:)` was last called with. Compared against
@@ -175,7 +167,6 @@ public final class PlaybackViewModel {
                 "error_message":     error.localizedDescription,
                 "error_domain":      nsError.domain,
                 "error_code":        "\(nsError.code)",
-                "retry_attempts":    "\(retryAttempts)",
                 "current_time":      "\(Int(currentTime))s",
             ])
             CrashlyticsLogger.sendAutoPlaybackDiagnostic()
@@ -261,9 +252,12 @@ public final class PlaybackViewModel {
     var currentVideo: Video? = nil
     /// A→B→A must not let the first A publish into the last A's session.
     @ObservationIgnored var playbackGeneration: UInt = 0
-    @ObservationIgnored var exhaustiveRetryID: UUID?
-    /// Запасной путь для этого запуска уже использован.
-    @ObservationIgnored var exhaustiveRetryGeneration: UInt?
+    /// Источник, который сейчас в плеере; `nil` у загруженных и сохранённых роликов.
+    @ObservationIgnored var playingSource: ResolvedStream?
+    @ObservationIgnored var sourceAttempts = StreamAttempts()
+    @ObservationIgnored lazy var sourceResolver = SourceResolver(api: api)
+    @ObservationIgnored var sourceSearchTask: Task<Void, Never>?
+    @ObservationIgnored var sourceSearchID: UUID?
     @ObservationIgnored var navigationTask: Task<Void, Never>?
 
     // MARK: - AVPlayer
@@ -290,8 +284,6 @@ public final class PlaybackViewModel {
     /// True while the video is being routed to an external display via AirPlay.
     public internal(set) var isAirPlaying: Bool = false
     @ObservationIgnored nonisolated(unsafe) var airPlayObserver: NSKeyValueObservation?
-    /// Counts exhaustive retry cycles (0 = no retry yet). Set by exhaustiveRetry(video:originalError:).
-    var retryAttempts: Int = 0
     /// The stream type that produced the current AVPlayerItem, set by each successful load path.
     /// Used by the slow-load Crashlytics event to identify which fallback path was used.
     var lastSuccessfulStreamType: String = "unknown"
@@ -299,10 +291,8 @@ public final class PlaybackViewModel {
     var timeToPlayMs: Int = 0
     /// Elapsed ms from `load()` to the quality-ramp task firing (~readyToPlay + 800 ms). 0 = not yet measured.
     var timeToHighQualityMs: Int = 0
-    /// Cache hit/miss summary set at load time (e.g. "pi:HIT wkHLS:MISS").
+    /// Cache hit/miss summary set at load time (e.g. "pi:HIT").
     var cacheStatusSummary: String = ""
-    /// Task running the exhaustive retry loop; cancelled on new load or retryLoad.
-    var exhaustiveRetryTask: Task<Void, Never>?
     /// Set after a Cannot-Decode failure on the Auto HLS master — forwarded to qualityManager.
     var hasAppliedH264Cap: Bool {
         get { qualityManager.hasAppliedH264Cap }
@@ -374,19 +364,6 @@ public final class PlaybackViewModel {
         get { qualityManager.qualityTask }
         set { qualityManager.qualityTask = newValue }
     }
-    #if canImport(WebKit)
-    /// Forwarded from qualityManager; keeps YTHLSProxyLoader alive during WebView-HLS playback.
-    var webHLSProxyLoader: YTHLSProxyLoader? {
-        get { qualityManager.webHLSProxyLoader }
-        set { qualityManager.webHLSProxyLoader = newValue }
-    }
-    /// The master manifest URL obtained via WKWebView HLS extraction. Non-nil only when the
-    /// video is playing via the WKWebView path; used to route quality switches correctly.
-    var wkHLSMasterURL: URL? {
-        get { qualityManager.wkHLSMasterURL }
-        set { qualityManager.wkHLSMasterURL = newValue }
-    }
-    #endif
     /// True while `replaceCurrentItem` is executing; guards the rate observer from
     /// treating the transient rate-drop as an unexpected external pause.
     var isSwappingItem: Bool = false
@@ -434,12 +411,6 @@ public final class PlaybackViewModel {
     /// At most one fresh-item repair is allowed per recovery generation. This
     /// prevents verification from becoming an endless play/rebuild loop.
     var lastAudioGraphRepairGeneration: UInt?
-    #if canImport(WebKit)
-    /// Set to true when BotGuardWebViewRunner successfully produces a minted (non-websafe-fallback)
-    /// PO token for the current video. Allows the inner rqh=1 guard in attemptComposition to
-    /// proceed — the CDN accepts minted tokens from the full getMinter() path.
-    var hasMintedPoToken: Bool = false
-    #endif
     /// True from when a quality-change replaceCurrentItem fires until readyToPlay is
     /// handled. The time observer skips currentTime updates during this window so the
     /// UI position is preserved and any user seek during transition is not lost.
@@ -493,40 +464,9 @@ public final class PlaybackViewModel {
     /// Phase 2 background work: nextInfo, endCards, trackingURLs, neighbour prefetch.
     /// Cancelled at the start of every new load() and in stop().
     var phase2Task: Task<Void, Never>?
-    /// Background prefetch task: either fetches AndroidVR playerInfo (muxed fallback)
-    /// or pre-warms AVAssetTrack arrays for the user's preferred quality tier.
-    /// Cancelled on every new video load.
-    var prefetchTask: Task<Void, Never>?
-    /// Early WKWebView HLS extraction task, started concurrently with the primary iOS
-    /// path in loadAsync() so the result is ready (or close to ready) by the time
-    /// exhaustiveRetry reaches Phase -2. Cancelled by load() only when a different
-    /// video is requested; preserved across stop() so same-video replay can reuse it.
-    #if canImport(WebKit)
-    var wkHLSEarlyTask: Task<URL?, Never>?
-    /// The videoId for which `wkHLSEarlyTask` was last started.
-    /// Allows load() to skip cancellation when the same video is re-tapped after stop().
-    var wkHLSEarlyTaskVideoId: String?
-    /// Set when the early extractor did not resolve within the fallback race's bounded
-    /// wait. The extractor may continue warming, but exhaustiveRetry must skip the second
-    /// serial WebView wait and proceed to native client/muxed fallbacks.
-    var wkHLSEarlyWaitTimedOut: Bool = false
-    #endif
-    /// fix2/fix30: TVEmbedded PlayerInfo pre-fetch started concurrently with the race paths.
-    /// On tvOS: started inside tryAllStreams alongside the AndroidVR rqh=1 timeout (fix2).
-    /// On iOS: started at the beginning of exhaustiveRetry alongside the race group (fix30).
-    /// By the time exhaustiveRetry reaches Phase 1, the result is typically ready —
-    /// eliminating the sequential ~0.5 s Phase 1 network fetch.
-    var tvEmbeddedEarlyTask: Task<PlayerInfo?, Never>?
-
-    /// Set to `true` when WKWebView HLS fails with a CDN permission error (HTTP 403 /
-    /// "You do not have permission"). Cleared by load(). When set, serial WKWebView
-    /// extraction is skipped in exhaustiveRetry — a fresh extraction yields the same
-    /// URL signed by the same CDN session, so the same 403 is guaranteed.
-    var wkHLSPermissionDenied: Bool = false
-
     // fix12: videoId of the item stop() left alive in player.currentItem (parked).
     // When load() is called for the same id and the item is still .readyToPlay, the
-    // entire exhaustiveRetry race (~1.27s) is skipped — audio session re-activated and
+    // whole source search (~1.27s) is skipped — audio session re-activated and
     // playback resumes in <0.1s. Cleared when a different video is requested.
     var parkedVideoId: String?
 
@@ -709,11 +649,6 @@ public final class PlaybackViewModel {
             combatRecovery.reset()
             combatHeadTask?.cancel()
             upNextPrefetchedFor = nil
-            #if canImport(WebKit)
-            wkHLSEarlyTask?.cancel()
-            wkHLSEarlyTask = nil
-            wkHLSEarlyTaskVideoId = nil
-            #endif
             if let video = currentVideo, parkedVideoId == nil, !videoEnded,
                player.currentItem != nil || isLoading || error != nil {
                 let position = pendingSeekTarget ?? modeResumePosition ?? savedPositionToRestore ?? currentTime
@@ -779,6 +714,11 @@ extension PlaybackViewModel: SponsorBlockDelegate {
 
 extension PlaybackViewModel: QualityContext {
     var streamsAudioOnlyNow: Bool { currentVideo.map(wantsAudioOnly) ?? false }
+    /// Источник, который можно собрать заново в другом качестве или режиме.
+    var reloadableSource: ResolvedStream? {
+        if let playingSource { return playingSource.kind == .muxed ? nil : playingSource }
+        return playerInfo.flatMap(ResolvedStream.init(startup:))
+    }
 }
 
 extension PlaybackViewModel: QualityEventHandler {
@@ -806,7 +746,6 @@ extension PlaybackViewModel: QualityEventHandler {
     func qualityItemDidFail(error: Error?, quality: AppSettings.VideoQuality, hasAppliedH264Cap: Bool) async {
         guard !Task.isCancelled, !settings.combatMode else { return }
         isQualityChangePending = false
-        let generation = playbackGeneration
         let nsErr = (error as? NSError) ?? NSError(domain: "", code: 0)
         let action = qualityRecoveryAction(
             for: nsErr,
@@ -816,12 +755,8 @@ extension PlaybackViewModel: QualityEventHandler {
         switch action {
         case .retry403Recovery:
             if let video = currentVideo {
-                playerLog.notice("Quality-switch 403 — invalidating cache and re-fetching player info")
-                await VideoPreloadCache.shared.invalidatePlayerInfo(for: video.id)
-                guard ownsPlayback(generation, videoID: video.id) else { return }
-                HLSManifestCache.shared.invalidate(for: video.id)
-                qualityManager.selectedFormat = nil
-                await retryWith403Recovery(video: video, originalError: error)
+                playerLog.notice("Quality-switch 403 — looking for another source")
+                startSourceSearch(video: video, error: error)
             }
         case .revertToAuto:
             playerLog.notice("Quality-switch failed — reverting selectedFormat to Auto")
@@ -829,6 +764,10 @@ extension PlaybackViewModel: QualityEventHandler {
             toastMessage = "Quality unavailable — reverting to Auto"
             await qualityManager.reloadHLSItem(seekTo: currentTime, quality: .auto)
         case .retryWithH264Cap:
+            guard playingSource?.kind != .files else {
+                if let video = currentVideo { startSourceSearch(video: video, error: error) }
+                return
+            }
             playerLog.notice("Auto HLS Cannot Decode — retrying with H.264 bitrate cap")
             qualityManager.hasAppliedH264Cap = true
             toastMessage = "Adjusting quality for this device…"
@@ -839,11 +778,6 @@ extension PlaybackViewModel: QualityEventHandler {
             isPlaying = false
             self.error = e
         }
-    }
-
-    func qualitySelectDASHFormat(videoURL: URL, audioURL: URL, seekTo: TimeInterval) async {
-        guard !settings.combatMode else { return }
-        await rebuildCompositionForQuality(videoURL: videoURL, audioURL: audioURL, seekTo: seekTo)
     }
 
     // MARK: - Wrong-video detection (fix236)

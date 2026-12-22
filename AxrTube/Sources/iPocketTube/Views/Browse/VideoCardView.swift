@@ -80,61 +80,6 @@ public struct VideoCardView: View {
                 authToken: authService.accessToken,
                 priority: .visible
             )
-            // Pre-warm BotGuardWebViewRunner when cards scroll into view so the
-            // WKWebView youtube.com context is ready before the user taps. Only
-            // runs once — isReady short-circuits all subsequent calls (~0ms).
-            // fix16: Await BotGuard BEFORE preWarm so its SOCS cookie is in the shared
-            // .default() WKWebView data store before extractHLSURL creates its WKWebView.
-            // Without this, uN7uKLsGRWw (rqh=1) hits a GDPR redirect on a cold data store
-            // and times out at 40 s. With the SOCS cookie already set, extraction is ~2 s.
-            // BotGuard.prepare() is idempotent (no-op if already ready, or coalescences with
-            // an ongoing task), so all card tasks joining the same prepare() call pay ≤8 s
-            // total — not per-card.
-            #if canImport(WebKit)
-            await BotGuardWebViewRunner.shared.prepare()
-            // iOS uses TOS player (WKWebView embed) by default — HLS URLs are never
-            // consumed there, so pre-warming the HLS extractor is pure waste and the
-            // primary source of the SlowLoad NON_FATAL (4497ms per card on scroll).
-            // Mac/tvOS still use AVPlayer and need the pre-warm.
-            #if !os(iOS)
-            if !video.isShort &&
-               YouTubeWebViewHLSExtractor.activePreWarmLoops < YouTubeWebViewHLSExtractor.maxPreWarmLoops {
-                YouTubeWebViewHLSExtractor.activePreWarmLoops += 1
-                defer { YouTubeWebViewHLSExtractor.activePreWarmLoops -= 1 }
-                let videoId = video.id
-                outer: while !Task.isCancelled {
-                    if await VideoPreloadCache.shared.cachedWKHLSURL(for: videoId) == nil {
-                        await YouTubeWebViewHLSExtractor.preWarm(videoId: videoId)
-                    }
-                    let hasCachedURL = await VideoPreloadCache.shared.cachedWKHLSURL(for: videoId) != nil
-                    let hasCachedPot = await VideoPreloadCache.shared.cachedPoToken(for: videoId) != nil
-                    if hasCachedURL && !hasCachedPot && !YouTubeWebViewHLSExtractor.isPreWarming {
-                        YouTubeWebViewHLSExtractor.isPreWarming = true
-                        if let freshURL = await YouTubeWebViewHLSExtractor.shared.serialExtract(videoId: videoId) {
-                            let freshPot = YouTubeWebViewHLSExtractor.shared.extractedPoToken
-                            await VideoPreloadCache.shared.store(wkHLSManifestURL: freshURL, for: videoId, isPreWarm: true)
-                            if let pot = freshPot {
-                                await VideoPreloadCache.shared.store(wkHLSPoToken: pot, for: videoId)
-                            }
-                        }
-                        YouTubeWebViewHLSExtractor.isPreWarming = false
-                    }
-                    CFNotificationCenterPostNotification(
-                        CFNotificationCenterGetDarwinNotifyCenter(),
-                        CFNotificationName("com.void.ipockettube.player.prewarm.done.\(videoId)" as CFString),
-                        nil, nil, true
-                    )
-                    do {
-                        try await Task.sleep(nanoseconds: 30_000_000_000)
-                    } catch {
-                        break outer
-                    }
-                    let stillCached = await VideoPreloadCache.shared.cachedWKHLSURL(for: videoId) != nil
-                    if stillCached { break outer }
-                }
-            }
-            #endif
-            #endif
         }
         .contextMenu {
             #if !os(tvOS)
@@ -319,14 +264,6 @@ public struct VideoCardView: View {
             .onAppear { feedLog.info("[feed] id=\(self.video.id) title=\(self.video.title)") }
             .onChange(of: isFocused) { _, newValue in
                 focusLog.info("[VideoCard] isFocused=\(newValue) id=\(self.video.id)")
-                #if canImport(WebKit)
-                if newValue, !video.isShort, !TrafficGate.isCombat {
-                    let videoId = video.id
-                    Task(priority: .background) {
-                        await YouTubeWebViewHLSExtractor.preWarm(videoId: videoId)
-                    }
-                }
-                #endif
             }
             .shadow(color: isFocused ? .white.opacity(0.9) : .clear, radius: 18, x: 0, y: 0)
             .scaleEffect(isFocused ? 1.08 : 1.0)
@@ -813,20 +750,6 @@ public struct VideoCardView: View {
             .task(id: store.settings.combatMode ? "" : video.id) {
                 // Reset so a reused card slot always tries the primary URL for the new video.
                 thumbnailFallbackIndex = -1
-                guard !store.settings.combatMode else { return }
-                #if canImport(WebKit)
-                await BotGuardWebViewRunner.shared.prepare()
-                #if !os(iOS)
-                if !video.isShort {
-                    let videoId = video.id
-                    while !Task.isCancelled {
-                        await YouTubeWebViewHLSExtractor.preWarm(videoId: videoId)
-                        if await VideoPreloadCache.shared.cachedWKHLSURL(for: videoId) != nil { break }
-                        try? await Task.sleep(nanoseconds: 4_000_000_000)
-                    }
-                }
-                #endif
-                #endif
             }
         }
     }

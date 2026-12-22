@@ -6,40 +6,27 @@ private let playerLog = CrashlyticsLogger(category: "Player")
 // MARK: - Weak-network stream cache
 
 extension PlaybackViewModel {
-    /// Local proxy URL for VOD HLS, or the origin URL when the cache does not
-    /// apply (live, AirPlay — the receiver cannot reach the phone's loopback —
-    /// or the loopback server failed to start).
-    func streamCachePlaybackURL(
-        for video: Video, masterURL: URL, headers: [String: String], isHLS: Bool, maxHeight: Int,
-        audioOnly: Bool, formats: [VideoFormat] = []
-    ) async -> URL {
+    /// Адрес для плеера: прокси с кэшем либо сам YouTube (эфир, AirPlay, файл
+    /// 360p или прокси не запустился). `nil` — файлы без прокси сыграть нельзя.
+    func streamCachePlaybackURL(for video: Video, source: ResolvedStream, maxHeight: Int?, audioOnly: Bool) async -> URL? {
         let generation = playbackGeneration
-        guard ownsPlayback(generation, videoID: video.id) else { return masterURL }
+        guard ownsPlayback(generation, videoID: video.id) else { return nil }
         ensureCacheProgressUpdates()
-        if isHLS, !video.isLive, usesAirPlayRoute {
+        let origin = source.kind == .files ? nil : source.url
+        if !video.isLive, usesAirPlayRoute {
             returnFromExternalVideoID = video.id
             airPlayReturnCoordinator.rememberLocalAudioOnly(audioOnly, videoID: video.id, generation: generation)
         }
-        guard isHLS, !video.isLive, !usesAirPlayRoute else {
-            endStreamCacheSession()
-            return masterURL
-        }
-        let local = await HLSCachingProxy.shared.startSession(
-            videoID: video.id, masterURL: masterURL, headers: headers,
-            preferredMaxHeight: maxHeight > 0 ? maxHeight : nil,
-            audioOnly: audioOnly, fileMaster: DirectFileHLS.master(formats: formats)
-        )
+        endStreamCacheSession()
+        guard let local = await StreamCacheRouting.startSession(
+            source, maxHeight: maxHeight, audioOnly: audioOnly, externalPlayback: usesAirPlayRoute
+        ) else { return origin }
         guard ownsPlayback(generation, videoID: video.id), !usesAirPlayRoute else {
-            if let local { await HLSCachingProxy.shared.endSession(matching: local) }
-            return masterURL
+            await HLSCachingProxy.shared.endSession(matching: local)
+            return origin
         }
-        if let local {
-            streamCacheDirectSource = (masterURL, headers)
-            return local
-        }
-        streamCacheDirectSource = nil
-        playerLog.notice("[stream-cache] loopback unavailable — playing origin directly")
-        return masterURL
+        streamCacheDirectSource = origin.map { ($0, source.headers) }
+        return local
     }
 
     /// Keeps the progress bar's layers live: the disk layer is pushed by the
@@ -172,7 +159,8 @@ extension PlaybackViewModel {
             savedPositionToRestore = target
         }
         ensureCacheProgressUpdates()
-        streamCacheDirectSource = (source.master, source.headers)
+        playingSource = nil
+        streamCacheDirectSource = DirectFileHLS.isFile(source.master) ? nil : (source.master, source.headers)
         noteConfiguredProxy(local, audioOnly: audioOnly)
         isLoading = true
         if let known = video.duration, known > 0 { duration = known }
@@ -327,7 +315,11 @@ extension PlaybackViewModel {
                 captured: startPosition, observed: self.player.currentTime().seconds,
                 newSeek: self.seekSequence != startingSeek
             ) else { return }
-            if self.playerInfo?.hlsURL != nil {
+            if self.usesAirPlayRoute, let source = self.playingSource, source.kind == .files {
+                // Приёмник не видит прокси телефона, ему нужен другой источник.
+                self.savedPositionToRestore = position > 0 ? position : nil
+                self.startSourceSearch(video: video, error: nil, sourceFailed: false)
+            } else if self.reloadableSource != nil {
                 await self.reloadHLSItem(seekTo: position, quality: self.settings.preferredQuality)
             } else if !self.usesAirPlayRoute {
                 _ = await self.playSavedStreamIfAvailable(video, generation: generation, seekTo: position)
@@ -366,20 +358,15 @@ extension PlaybackViewModel {
 
 }
 
-/// Shared decision for every HLS item builder: proxy VOD through the cache
-/// unless the receiver is external (AirPlay) or the video is live.
+/// Общее решение для всех, кто ставит поток в плеер: запись идёт через прокси,
+/// кроме эфира, внешнего приёмника и готового файла 360p.
 enum StreamCacheRouting {
-    static func playbackURL(
-        info: PlayerInfo?, masterURL: URL, headers: [String: String], maxHeight: Int?,
-        audioOnly: Bool, externalPlayback: Bool
-    ) async -> URL {
-        guard let video = info?.video, !video.isLive, !externalPlayback,
-              let local = await HLSCachingProxy.shared.startSession(
-                  videoID: video.id, masterURL: masterURL, headers: headers, preferredMaxHeight: maxHeight,
-                  audioOnly: audioOnly, fileMaster: DirectFileHLS.master(formats: info?.formats ?? [])
-              ) else {
-            return masterURL
-        }
-        return local
+    static func startSession(_ source: ResolvedStream, maxHeight: Int?, audioOnly: Bool, externalPlayback: Bool) async -> URL? {
+        let video = source.info.video
+        guard source.kind != .muxed, !video.isLive, !externalPlayback else { return nil }
+        return await HLSCachingProxy.shared.startSession(
+            videoID: video.id, masterURL: source.url, headers: source.headers, preferredMaxHeight: maxHeight,
+            audioOnly: audioOnly, fileMaster: source.fileMaster, filesOnly: source.kind == .files
+        )
     }
 }

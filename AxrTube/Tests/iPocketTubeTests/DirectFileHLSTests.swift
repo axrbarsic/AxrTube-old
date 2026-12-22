@@ -46,7 +46,8 @@ struct DirectFileHLSTests {
     }
 
     /// Повторяет сбой из истории: мастер есть, а звуковая дорожка отвечает ошибкой.
-    @Test func rejectedRenditionSwitchesToFiles() async throws {
+    /// `filesOnly`: HLS у ролика нет совсем, прокси сразу собирает его из файлов.
+    @Test(arguments: [false, true]) func rejectedRenditionSwitchesToFiles(filesOnly: Bool) async throws {
         let origin = StreamTestOrigin(); defer { origin.close() }
         let audio = "\(origin.cdn)/videoplayback?itag=139", video = "\(origin.cdn)/videoplayback?itag=134"
         let head = file([100]), start = head.count
@@ -66,8 +67,8 @@ struct DirectFileHLSTests {
                                     estimateKey: "test.\(UUID().uuidString)")
         let master = DirectFileHLS.master(formats: [format("audio/mp4; codecs=\"mp4a.40.5\"", audio),
                                                     format("video/mp4; codecs=\"avc1.4D401E\"", video, height: 360)])
-        let entry = try #require(await proxy.startSession(videoID: "v", masterURL: URL(string: "\(origin.media)/m.m3u8")!,
-                                                          headers: [:], preferredMaxHeight: 360, fileMaster: master))
+        let entry = try #require(await proxy.startSession(videoID: "v", masterURL: URL(string: filesOnly ? audio : "\(origin.media)/m.m3u8")!,
+                                                          headers: [:], preferredMaxHeight: 360, fileMaster: master, filesOnly: filesOnly))
         let (data, _) = try await URLSession.shared.data(from: entry)
         let paths = String(decoding: data, as: UTF8.self).components(separatedBy: .newlines).compactMap { line -> String? in
             line.hasPrefix("/") ? line : line.components(separatedBy: "URI=\"").dropFirst().first?.components(separatedBy: "\"").first

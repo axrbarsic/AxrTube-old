@@ -67,6 +67,23 @@ public struct ResolvedStream: Sendable {
     /// Мастер из прямых файлов: основной для `.files`, запасной для `.hls`.
     public var fileMaster: String? { kind == .muxed ? nil : DirectFileHLS.master(formats: info.formats) }
 
+    public var offeredHeights: Set<Int> {
+        Set(fileMaster.map { HLSPlaylistText.variants(in: $0, base: url).map(\.height) } ?? [])
+    }
+
+    /// HLS из ответа, полученного мимо поиска.
+    public init?(startup info: PlayerInfo) {
+        guard let hls = info.hlsURL else { return nil }
+        self.init(key: Key(client: .startup, kind: .hls), info: info, url: hls, headers: Self.webHeaders)
+    }
+
+    init(key: Key, info: PlayerInfo, url: URL, headers: [String: String]) {
+        self.key = key
+        self.info = info
+        self.url = url
+        self.headers = headers
+    }
+
     /// Всё, что можно сыграть из ответа клиента, лучшее первым.
     static func candidates(_ info: PlayerInfo, client: StreamClient) -> [ResolvedStream] {
         var result: [ResolvedStream] = []

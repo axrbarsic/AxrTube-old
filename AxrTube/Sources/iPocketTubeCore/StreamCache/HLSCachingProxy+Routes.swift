@@ -48,7 +48,9 @@ extension HLSCachingProxy {
     private func master(session id: String) async -> LoopbackHTTPServer.Response {
         guard let s = session, s.id == id else { return .init(status: 404) }
         if let track = s.direct { return await combatMaster(session: id, track: track) }
-        let online = s.cacheOnly ? nil : s.usesFiles ? s.fileMaster.map { (Data($0.utf8), Self.playlistMime) }
+        // У ролика из прямых файлов мастера в сети нет: по адресу лежит весь звук.
+        let hasNoMaster = !s.usesFiles && DirectFileHLS.isFile(s.master)
+        let online = s.cacheOnly || hasNoMaster ? nil : s.usesFiles ? s.fileMaster.map { (Data($0.utf8), Self.playlistMime) }
             : try? await fetch(s.master, headers: s.headers)
         let text: String
         let fetchedValidMaster: Bool

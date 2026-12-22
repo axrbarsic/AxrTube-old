@@ -111,7 +111,7 @@ public actor HLSCachingProxy {
         videoID: String, masterURL: URL, headers: [String: String], preferredMaxHeight: Int?,
         audioOnly: Bool = false, cacheOnly: Bool = false,
         direct: CombatAudioTrack? = nil, isLive: Bool = false, startAt: Double = 0,
-        fileMaster: String? = nil, refresh: (@Sendable () async -> URL?)? = nil
+        fileMaster: String? = nil, filesOnly: Bool = false, refresh: (@Sendable () async -> URL?)? = nil
     ) async -> URL? {
         guard !Task.isCancelled else { return nil }
         startGeneration &+= 1
@@ -148,9 +148,8 @@ public actor HLSCachingProxy {
         let maxHeight = preferredMaxHeight
             ?? (budget == nil ? StreamCachePolicy.unknownNetworkMaxHeight : StreamCachePolicy.autoMaxHeight)
         session = Session(id: id, video: videoID, master: masterURL, headers: headers, maxHeight: maxHeight,
-                          audioOnly: audioOnly, cacheOnly: cacheOnly, direct: direct, refresh: refresh)
-        session?.startAt = startAt
-        session?.fileMaster = fileMaster
+                          audioOnly: audioOnly, cacheOnly: cacheOnly, direct: direct, refresh: refresh,
+                          startAt: startAt, fileMaster: fileMaster, usesFiles: filesOnly && fileMaster != nil)
         workers = (0..<(cacheOnly || isLive ? 0 : direct != nil ? 2 : StreamCachePolicy.prefetchConnections)).map { _ in
             Task { [weak self] in await self?.workLoop(session: id) }
         }

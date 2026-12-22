@@ -21,7 +21,8 @@ extension AVPlayer: PlayerItemSwappable {}
 /// from its coordinator (`PlaybackViewModel`). ISP-1: separates state reads from callbacks.
 @MainActor
 protocol QualityContext: AnyObject {
-    var playerInfo: PlayerInfo? { get }
+    /// Источник, который можно собрать заново; `nil` — менять качество не у чего.
+    var reloadableSource: ResolvedStream? { get }
     var settings: AppSettings { get }
     var currentVideo: Video? { get }
     var currentTime: TimeInterval { get }
@@ -55,10 +56,6 @@ protocol QualityEventHandler: AnyObject {
         quality: AppSettings.VideoQuality,
         hasAppliedH264Cap: Bool  // snapshot: avoid race with qualityManager.hasAppliedH264Cap
     ) async
-    /// Called when quality needs to change for a DASH/MP4-only video (no HLS URL available).
-    /// The coordinator must rebuild the `AVMutableComposition` from `videoURL` + `audioURL`
-    /// and seek to `seekTo` once `.readyToPlay` fires.
-    func qualitySelectDASHFormat(videoURL: URL, audioURL: URL, seekTo: TimeInterval) async
     /// Written by `reloadHLSItem` around `player.replaceCurrentItem` to suppress
     /// rate-observer false positives during the item swap.
     var isSwappingItem: Bool { get set }
@@ -92,24 +89,11 @@ final class PlaybackQualityManager {
     var pendingQualityLabel: String = ""
     var availableFormats: [VideoFormat] = []
     var hlsVariantURLs: [Int: URL] = [:]
-    /// `true` when the current stream is a muxed (360p) fallback.
-    /// Quality-switch attempts while muxed trigger fresh WKWebView extraction
-    /// rather than reusing potentially-expired wkHLSMasterURL variant URLs.
-    var isMuxedFallback: Bool = false
     var hasAppliedH264Cap: Bool = false
     @ObservationIgnored var qualityTask: Task<Void, Never>? = nil
     @ObservationIgnored private var itemObserverTask: Task<Void, Never>? = nil
     @ObservationIgnored private var transitionGeneration: UInt = 0
     @ObservationIgnored private var startingExplicitSeek: UInt?
-    #if canImport(WebKit)
-    /// Keeps the YTHLSProxyLoader alive for the duration of WebView-HLS playback.
-    @ObservationIgnored var webHLSProxyLoader: YTHLSProxyLoader? = nil
-    /// The master manifest URL obtained via WKWebView HLS extraction.
-    /// Non-nil only when the video is being played via the WKWebView HLS path.
-    /// Used by `selectFormat` to route quality switches through `reloadWKHLSItem`.
-    @ObservationIgnored var wkHLSMasterURL: URL? = nil
-    #endif
-
     // MARK: - Cross-load HLS manifest cache
     //
     // Delegated to HLSManifestCache.shared (iPocketTubeCore). Survives reset() so
@@ -143,13 +127,8 @@ final class PlaybackQualityManager {
         pendingQualityLabel = ""
         availableFormats = []
         hlsVariantURLs = [:]
-        isMuxedFallback = false
         hasAppliedH264Cap = false
         cancel()
-        #if canImport(WebKit)
-        wkHLSMasterURL = nil
-        webHLSProxyLoader = nil
-        #endif
     }
 
     func cancel() {
@@ -175,8 +154,7 @@ final class PlaybackQualityManager {
     /// One terminal handler for all quality sources, including timeout. Keeps
     /// the spinner/frozen timeline from surviving a discarded item.
     private func install(_ item: AVPlayerItem, at time: TimeInterval,
-                         quality: AppSettings.VideoQuality, generation: UInt,
-                         recover: (() -> Void)? = nil) {
+                         quality: AppSettings.VideoQuality, generation: UInt) {
         guard ownsTransition(generation) else { return }
         let previousProxyURL = ((player as? AVPlayer)?.currentItem?.asset as? AVURLAsset)?.url
         let nextURL = (item.asset as? AVURLAsset)?.url
@@ -199,9 +177,6 @@ final class PlaybackQualityManager {
                 let latest = self.delegate?.latestExplicitSeek
                 let target = latest.flatMap { $0.sequence != self.startingExplicitSeek ? $0.target : nil } ?? time
                 self.delegate?.qualityItemDidBecomeReady(item, seekTo: target)
-            } else if let recover {
-                self.delegate?.isQualityChangePending = false
-                recover()
             } else {
                 self.delegate?.isQualityChangePending = false
                 let error = item.error ?? NSError(
@@ -245,52 +220,18 @@ final class PlaybackQualityManager {
         }
         qualityTask = Task { [weak self] in
             guard let self, self.ownsTransition(request) else { return }
-            #if canImport(WebKit)
-            // Guard: if current playback is a muxed fallback, all stored HLS variant URLs
-            // are from an expired/failed session. Reusing them would immediately 403.
-            // Trigger 403 recovery to run a fresh exhaustiveRetry → fresh WKWebView extraction.
-            if isMuxedFallback {
-                wkHLSMasterURL = nil
-                hlsVariantURLs = [:]
-                webHLSProxyLoader = nil
-                isMuxedFallback = false
-                playerLog.notice("[quality] muxed fallback — clearing stale wkHLS URLs, triggering recovery for fresh extraction")
-                let err = NSError(domain: NSURLErrorDomain, code: -1102,
-                                 userInfo: [NSLocalizedDescriptionKey: "Quality switch: current stream is muxed fallback"])
-                await delegate.qualityItemDidFail(error: err, quality: quality, hasAppliedH264Cap: hasAppliedH264Cap)
-                return
-            }
-            if self.wkHLSMasterURL != nil {
-                await self.reloadWKHLSItem(seekTo: savedTime, height: format?.height)
-                return
-            }
-            #endif
-            if self.delegate?.playerInfo?.hlsURL != nil {
-                await self.reloadHLSItem(seekTo: savedTime, quality: quality)
-            } else {
-                await self.reloadDASHItem(seekTo: savedTime, format: format)
-            }
+            await self.reloadHLSItem(seekTo: savedTime, quality: quality)
         }
     }
 
-    /// Rebuilds the HLS player item from the stored `playerInfo`.
+    /// Собирает элемент заново из играющего источника.
     func reloadHLSItem(seekTo time: TimeInterval, quality: AppSettings.VideoQuality) async {
-        guard let hlsURL = delegate?.playerInfo?.hlsURL else {
-            playerLog.error("[quality] reloadHLSItem: playerInfo.hlsURL is nil — video is DASH/MP4 only, HLS quality switch not possible")
+        guard let source = delegate?.reloadableSource else {
+            playerLog.error("[quality] источник не умеет менять качество")
             return
         }
         guard !Task.isCancelled else { return }
         let transition = beginTransition()
-        // WEB_EMBEDDED_PLAYER manifests expect a browser context.
-        // Origin + Referer match the embedUrl used in fetchPlayerInfoTVEmbedded,
-        // which may unlock higher-quality HLS variants from YouTube's CDN.
-        let uaOpts: [String: Any] = [
-            "AVURLAssetHTTPHeaderFieldsKey": [
-                "User-Agent": InnerTubeClients.Web.userAgent,
-                "Origin": "https://www.youtube.com",
-                "Referer": "https://www.youtube.com/"
-            ]
-        ]
         // Always use the master HLS URL so EXT-X-MEDIA alternate audio renditions are
         // preserved after a quality switch. YouTube variant playlists at 480p+ are
         // video-only and have no EXT-X-MEDIA groups → silent audio when used directly.
@@ -298,26 +239,25 @@ final class PlaybackQualityManager {
         // preferredPeakBitRate), which strongly guide AVPlayer without replacing the item.
         // Keep the weak-network stream cache across quality switches.
         let audioOnly = delegate?.streamsAudioOnlyNow ?? false
-        var playURL = await StreamCacheRouting.playbackURL(
-            info: delegate?.playerInfo, masterURL: hlsURL,
-            headers: uaOpts["AVURLAssetHTTPHeaderFieldsKey"] as? [String: String] ?? [:],
-            maxHeight: quality.maxHeight,
-            audioOnly: audioOnly,
+        let local = await StreamCacheRouting.startSession(
+            source, maxHeight: quality.maxHeight, audioOnly: audioOnly,
             externalPlayback: AirPlayRouting.isSelected(player as? AVPlayer)
         )
+        // Файлы без прокси сыграть нельзя: пусть работает прежний элемент.
+        guard var playURL = local ?? (source.kind == .files ? nil : source.url) else { return }
         guard ownsTransition(transition) else {
-            if playURL != hlsURL, playURL.host == "127.0.0.1" {
+            if playURL.host == "127.0.0.1" {
                 await HLSCachingProxy.shared.endSession(matching: playURL)
             }
             return
         }
         if playURL.host == "127.0.0.1", AirPlayRouting.isSelected(player as? AVPlayer) {
             await HLSCachingProxy.shared.endSession(matching: playURL)
-            guard ownsTransition(transition) else { return }
-            playURL = hlsURL
+            guard ownsTransition(transition), source.kind != .files else { return }
+            playURL = source.url
         }
         delegate?.noteConfiguredProxy(playURL, audioOnly: audioOnly)
-        let asset = AVURLAsset(url: playURL, options: uaOpts)
+        let asset = AVURLAsset(url: playURL, options: ["AVURLAssetHTTPHeaderFieldsKey": source.headers])
         let item = AVPlayerItem(asset: asset)
         item.audioTimePitchAlgorithm = .spectral
         // Reduce startup latency after a quality switch: play as soon as 2 s is buffered.
@@ -339,101 +279,6 @@ final class PlaybackQualityManager {
             playerLog.notice("Quality → Auto via HLS master (ABR unconstrained: .zero / 0)")
         }
         install(item, at: time, quality: quality, generation: transition)
-    }
-
-    /// Switches quality for a DASH/MP4-only video (no HLS URL) by rebuilding the composition
-    /// from the selected format's video URL and the best available adaptive audio URL.
-    private func reloadDASHItem(seekTo time: TimeInterval, format: VideoFormat?) async {
-        guard let info = delegate?.playerInfo else {
-            playerLog.error("[quality] reloadDASHItem: playerInfo is nil — quality reload skipped")
-            return
-        }
-        guard !Task.isCancelled else { return }
-
-        let label = format.map { "\($0.height)p" } ?? "Auto"
-
-        // Always resolve the video URL from playerInfo.formats (the client that
-        // successfully played) rather than using availableFormats' URL directly.
-        // Reason: availableFormats may retain URLs from a different client than
-        // playerInfo due to the max-count policy (e.g. TVAuth has 113 entries vs
-        // AndroidVR's 23, so TVAuth formats are preserved for picker display but
-        // their URLs return SABR binary data → AVFoundationErrorDomain -11828).
-        // Using playerInfo.formats guarantees the URL comes from the working client.
-        let videoURL: URL?
-        if let fmt = format {
-            // Diagnostic: log all video/mp4 heights available in playerInfo for this switch.
-            let infoMp4Heights = info.formats
-                .filter { $0.mimeType.hasPrefix("video/mp4") && !$0.mimeType.contains(", ") && $0.url != nil }
-                .map { "\($0.height)p" }
-                .joined(separator: ",")
-            playerLog.notice("[quality] reloadDASHItem: requested=\(fmt.height)p playerInfo mp4 heights=[\(infoMp4Heights)]")
-
-            let h264Pref = delegate?.settings.preferH264 ?? false
-            let bestFromInfo = PlaybackQualityManager.selectBestVideoFormat(
-                from: info.formats, preferredMaxHeight: fmt.height,
-                preferH264: h264Pref
-            )
-            let resolvedHeight = bestFromInfo?.height ?? -1
-            playerLog.notice("[quality] reloadDASHItem: preferH264=\(h264Pref) selectBestVideoFormat(maxH=\(fmt.height)) → resolvedHeight=\(resolvedHeight)p codec=\(bestFromInfo?.mimeType ?? "nil")")
-
-            // Guard: selectBestVideoFormat falls back to the highest available format when
-            // no format at or below preferredMaxHeight exists. Only use the result if it
-            // actually satisfies the height constraint — otherwise fall through to the
-            // availableFormats URL path to avoid silently rebuilding at the wrong quality.
-            if let matchedFmt = bestFromInfo, matchedFmt.height <= fmt.height, let infoURL = matchedFmt.url {
-                videoURL = infoURL
-                playerLog.notice("[quality] reloadDASHItem: ✅ resolved \(matchedFmt.height)p from playerInfo.formats")
-            } else if fmt.mimeType.hasPrefix("video/mp4") {
-                // playerInfo lacks this quality at or below — fall back to availableFormats URL.
-                playerLog.notice("[quality] reloadDASHItem: ⚠️ \(fmt.height)p not in playerInfo ≤\(fmt.height)p (best=\(resolvedHeight)p), using availableFormats URL")
-                videoURL = fmt.url
-            } else {
-                playerLog.error("[quality] reloadDASHItem: non-MP4 format (\(fmt.mimeType)) not in playerInfo.formats")
-                videoURL = nil
-            }
-        } else {
-            videoURL = PlaybackQualityManager.selectBestVideoFormat(
-                from: info.formats, preferredMaxHeight: nil,
-                preferH264: delegate?.settings.preferH264 ?? false
-            )?.url
-        }
-
-        guard let videoURL else {
-            // No adaptive video in playerInfo — likely playing on muxed 360p fallback.
-            // Trigger a fresh exhaustive retry (iOS auth client should return adaptive
-            // streams without rqh=1 for logged-in users) rather than silently giving up.
-            playerLog.error("[quality] reloadDASHItem: no video URL for quality=\(label) — triggering 403 recovery retry")
-            selectedFormat = nil
-            let retryErr = NSError(domain: NSURLErrorDomain, code: NSURLErrorNoPermissionsToReadFile,
-                                   userInfo: [NSLocalizedDescriptionKey: "No adaptive video URL — re-fetching player info"])
-            await delegate?.qualityItemDidFail(error: retryErr, quality: .auto, hasAppliedH264Cap: hasAppliedH264Cap)
-            return
-        }
-        guard let audioURL = info.bestAdaptiveAudioURL else {
-            // No adaptive audio in playerInfo — likely playing on muxed 360p fallback.
-            // Trigger a fresh exhaustive retry so iOS auth client can provide rqh=1-free streams.
-            playerLog.error("[quality] reloadDASHItem: no adaptive audio URL — triggering 403 recovery retry")
-            selectedFormat = nil
-            let retryErr = NSError(domain: NSURLErrorDomain, code: NSURLErrorNoPermissionsToReadFile,
-                                   userInfo: [NSLocalizedDescriptionKey: "No adaptive audio URL — re-fetching player info"])
-            await delegate?.qualityItemDidFail(error: retryErr, quality: .auto, hasAppliedH264Cap: hasAppliedH264Cap)
-            return
-        }
-
-        // Fix 1B / 3B: detect rqh=1 CDN enforcement before attempting composition.
-        // These URLs hold TCP connections indefinitely — AVURLAsset.loadTracks never returns.
-        // Skip the doomed rebuild immediately and revert to Auto instead of hanging for 10s.
-        if Self.urlHasRqhEnforcement(videoURL) || Self.urlHasRqhEnforcement(audioURL) {
-            playerLog.notice("[quality] rqh=1 detected in DASH URL — skipping doomed rebuild, reverting to Auto")
-            selectedFormat = nil
-            pendingQualityLabel = ""
-            delegate?.toastMessage = "Quality unavailable (CDN restriction)"
-            return
-        }
-
-        let codecLabel = format?.codecShortLabel ?? ""
-        playerLog.notice("[quality] DASH switch → \(label)\(codecLabel.isEmpty ? "" : " (\(codecLabel))") videoURL=\(videoURL.lastPathComponent.prefix(60))")
-        await delegate?.qualitySelectDASHFormat(videoURL: videoURL, audioURL: audioURL, seekTo: time)
     }
 
     /// Sets `selectedFormat` to the best available format for the current quality preference,
@@ -505,56 +350,6 @@ final class PlaybackQualityManager {
         })
     }
 
-    /// Returns the best video-only MP4 format for adaptive composition.
-    ///
-    /// Shared by `qualityCapVideoURL(from:)` in `PlaybackViewModel+Fallback` and any other
-    /// caller that needs to pick the best adaptive MP4 stream with an optional resolution cap.
-    ///
-    /// - Parameters:
-    ///   - formats: The full candidate list (all mimeTypes accepted; non-mp4 are filtered out).
-    ///   - preferredMaxHeight: Height cap in pixels, or `nil` for Auto (best available).
-    ///   - preferH264: When `true` (default), sorts H.264 (`avc1`) variants before AV1/other
-    ///     codecs to avoid the Android-client `pot` token requirement that causes HTTP 403.
-    /// - Returns: The best matching `VideoFormat`, or `nil` if no suitable format is found.
-    static func selectBestVideoFormat(
-        from formats: [VideoFormat],
-        preferredMaxHeight: Int?,
-        preferH264: Bool = true
-    ) -> VideoFormat? {
-        let videoOnly = formats.filter {
-            $0.mimeType.hasPrefix("video/mp4") && !$0.mimeType.contains(", ") && $0.url != nil
-        }
-        func sortKey(_ lhs: VideoFormat, _ rhs: VideoFormat) -> Bool {
-            if preferH264 {
-                let lH264 = lhs.mimeType.contains("avc1")
-                let rH264 = rhs.mimeType.contains("avc1")
-                if lH264 != rH264 { return lH264 }
-            }
-            if lhs.height != rhs.height { return lhs.height > rhs.height }
-            return (lhs.bitrate ?? 0) > (rhs.bitrate ?? 0)
-        }
-        guard let maxH = preferredMaxHeight else {
-            return videoOnly.sorted(by: sortKey).first
-        }
-        let capped = videoOnly.filter { $0.height <= maxH }
-        return capped.sorted(by: sortKey).first
-            ?? videoOnly.sorted(by: sortKey).first
-    }
-
-    /// Returns `true` when `url` contains `rqh=1`, indicating YouTube CDN Proof-of-Origin
-    /// enforcement. Without a PO token, the CDN holds the TCP connection open indefinitely
-    /// instead of rejecting the request — `AVURLAsset.loadTracks` hangs forever on these.
-    ///
-    /// Returns `false` when `pot=` is already present — a valid PO token satisfies the
-    /// rqh=1 enforcement, so the DASH rebuild is safe to proceed.
-    static func urlHasRqhEnforcement(_ url: URL) -> Bool {
-        guard let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems else {
-            return false
-        }
-        let hasRqh = items.contains(where: { $0.name == "rqh" && $0.value == "1" })
-        return hasRqh
-    }
-
     static let bitRateCaps: [Int: Double] = [
         2160: 45_000_000,
         1440: 20_000_000,
@@ -572,70 +367,13 @@ final class PlaybackQualityManager {
     }
 
     func reloadHLSItemH264Capped(seekTo time: TimeInterval) async {
-        guard let hlsURL = delegate?.playerInfo?.hlsURL else { return }
-        guard !Task.isCancelled else { return }
+        guard let source = delegate?.reloadableSource, source.kind == .hls, !Task.isCancelled else { return }
         let transition = beginTransition()
-        let uaOpts: [String: Any] = [
-            "AVURLAssetHTTPHeaderFieldsKey": [
-                "User-Agent": InnerTubeClients.Web.userAgent,
-                "Origin": "https://www.youtube.com",
-                "Referer": "https://www.youtube.com/"
-            ]
-        ]
-        let asset = AVURLAsset(url: hlsURL, options: uaOpts)
+        let asset = AVURLAsset(url: source.url, options: ["AVURLAssetHTTPHeaderFieldsKey": source.headers])
         let item = AVPlayerItem(asset: asset)
         item.audioTimePitchAlgorithm = .spectral
         item.preferredMaximumResolution = CGSize(width: 1920, height: 1080)
         item.preferredPeakBitRate = peakBitRate(for: 1080)
         install(item, at: time, quality: .auto, generation: transition)
     }
-
-    #if canImport(WebKit)
-    /// Keep the master and language/token context instead of switching to an
-    /// audio-less variant playlist. A failed switch restores the last working item.
-    private func reloadWKHLSItem(seekTo time: TimeInterval, height: Int?) async {
-        guard !Task.isCancelled, let master = wkHLSMasterURL, let proxy = master.proxyURL else {
-            delegate?.isQualityChangePending = false
-            delegate?.toastMessage = "Качество недоступно"
-            return
-        }
-        let transition = beginTransition()
-        let previous = (player as? AVPlayer)?.currentItem
-        let previousLoader = webHLSProxyLoader
-        let ua = InnerTubeClients.WebSafari.userAgent
-        let loader = YTHLSProxyLoader(
-            ua: ua, nSolver: previousLoader?.nSolver,
-            webViewCookies: previousLoader?.webViewCookies ?? [],
-            selectedLanguageContentID: previousLoader?.selectedLanguageContentID,
-            poToken: previousLoader?.poToken
-        )
-        webHLSProxyLoader = loader
-        let asset = AVURLAsset(url: proxy)
-        asset.resourceLoader.setDelegate(loader, queue: DispatchQueue.global(qos: .userInitiated))
-        let item = AVPlayerItem(asset: asset)
-        item.audioTimePitchAlgorithm = .spectral
-        item.preferredForwardBufferDuration = PlaybackBufferPolicy.videoForwardBuffer
-        if let height {
-            item.preferredMaximumResolution = CGSize(width: 7680, height: CGFloat(height))
-            item.preferredPeakBitRate = peakBitRate(for: height)
-        }
-        install(item, at: time, quality: .auto, generation: transition) { [weak self] in
-            guard let self else { return }
-            self.delegate?.toastMessage = "Качество недоступно"
-            self.selectedFormat = nil
-            if let previous, previous.status == .readyToPlay {
-                self.webHLSProxyLoader = previousLoader
-                self.player.replaceCurrentItem(with: previous)
-                self.delegate?.qualityItemDidBecomeReady(previous, seekTo: time)
-            } else {
-                self.itemObserverTask = Task { [weak self] in
-                    guard let self, self.ownsTransition(transition) else { return }
-                    await self.delegate?.qualityItemDidFail(
-                        error: item.error, quality: .auto, hasAppliedH264Cap: true
-                    )
-                }
-            }
-        }
-    }
-    #endif
 }

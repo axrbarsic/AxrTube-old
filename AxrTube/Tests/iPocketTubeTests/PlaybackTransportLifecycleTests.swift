@@ -166,7 +166,7 @@ struct PlaybackTransportLifecycleTests {
         let replacement = try #require(vm.player.currentItem)
         #expect((replacement.asset as? AVURLAsset)?.url == url)
         #expect(!vm.recoverInstalledFileAtStartup(replacement, generation: generation))
-        #expect(vm.exhaustiveRetryTask == nil)
+        #expect(vm.sourceSearchTask == nil)
     }
 
     @Test func earlyLocalRecoveryRejectsAMismatchedFile() throws {
@@ -179,7 +179,7 @@ struct PlaybackTransportLifecycleTests {
         vm.player.replaceCurrentItem(with: item)
         #expect(!vm.recoverInstalledFileAtStartup(item, generation: vm.playbackGeneration))
         #expect(vm.localTransportRepairTask == nil)
-        #expect(vm.exhaustiveRetryTask == nil)
+        #expect(vm.sourceSearchTask == nil)
     }
 
     @Test func failedToEndIsObservedImmediatelyAndCannotAffectReplacement() async throws {
@@ -220,7 +220,7 @@ struct PlaybackTransportLifecycleTests {
         vm.beginStallRecovery(item: item, source: "test")
         #expect(vm.playbackProgressItem === item)
         #expect(vm.stallRecoveryTask == nil)
-        #expect(vm.exhaustiveRetryTask == nil)
+        #expect(vm.sourceSearchTask == nil)
         vm.pausePlayback(reason: "test pause")
         #expect(vm.playbackProgressTask == nil)
     }
@@ -269,7 +269,7 @@ struct PlaybackTransportLifecycleTests {
         #expect(vm.player.rate == 0)
         #expect(!vm.isPlaying)
         #expect(vm.error == nil)
-        #expect(vm.exhaustiveRetryTask == nil)
+        #expect(vm.sourceSearchTask == nil)
     }
 
     @Test func confirmedSeekToZeroOverridesStaleClockPolicy() async throws {

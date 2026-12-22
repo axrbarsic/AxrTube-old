@@ -4,32 +4,41 @@ import Testing
 @testable import iPocketTubeCore
 
 struct AirPlayRoutingTests {
-    @Test func privateLoaderBecomesReceiverURL() throws {
-        let url = try #require(URL(string: "ytwebhls://media.example/a%20b/master.m3u8?lang=ru&x=a%2Fb"))
-        #expect(AirPlayRouting.webOrigin(url)?.absoluteString == "https://media.example/a%20b/master.m3u8?lang=ru&x=a%2Fb")
-        #expect(AirPlayRouting.webOrigin(URL(fileURLWithPath: "/tmp/file.mp4")) == nil)
+    private func info(formats: [VideoFormat] = [], hls: URL? = nil) -> PlayerInfo {
+        PlayerInfo(video: Video(id: "fixture", title: "fixture", channelTitle: "fixture"), formats: formats,
+                   hlsURL: hls, dashURL: nil, captionTracks: [], trackingURLs: nil, endCards: [])
     }
 
-    @Test func receiverFallbackHasPictureAndSoundAndDoesNotLoop() throws {
-        let url = try #require(URL(string: "https://media.example/av.mp4"))
+    @Test func receiverGetsFileWithPictureAndSoundAndDoesNotLoop() async throws {
+        let url = try #require(URL(string: "https://media.invalid/av.mp4"))
         let muxed = VideoFormat(label: "", width: 640, height: 360, fps: 30,
                                 mimeType: "video/mp4; codecs=\"avc1.42001E, mp4a.40.2\"", url: url)
         var silent = muxed
         silent.height = 1080
         silent.mimeType = "video/mp4; codecs=\"avc1.4d401e\""
         silent.url = url.appendingPathExtension("silent")
-        let formats = [silent, muxed]
-        #expect(AirPlayRouting.alternative(formats, current: nil, audioOnly: false) == url)
-        #expect(AirPlayRouting.alternative(formats, current: url, audioOnly: false) == nil)
-        #expect(AirPlayRouting.alternative(formats, current: nil, audioOnly: true) == nil)
+        let answer = info(formats: [silent, muxed])
+        let replay = YouTubeReplay { _ in .init(status: 200) }
+        let resolver = SourceResolver(session: replay.session) { client, _ in
+            guard client == .startup else { throw APIError.unavailable("нет записи") }
+            return answer
+        }
+        var request = SourceResolver.Request(video: "fixture")
+        request.remotePlayback = true
+        let found = try await resolver.resolve(request)
+        #expect(found.url == url)
+
+        // Приёмник отказал: тот же файл второй раз ему не отдаётся.
+        var attempts = StreamAttempts()
+        attempts.failed(found.key, playedFor: 0)
+        request.excluded = attempts.excluded(strict: true)
+        await #expect(throws: APIError.self) { try await resolver.resolve(request) }
+        withExtendedLifetime(replay) {}
     }
 
     @Test func selectedRouteDoesNotStartCache() async throws {
-        let master = try #require(URL(string: "https://media.example/master.m3u8"))
-        let video = Video(id: "fixture", title: "fixture", channelTitle: "fixture")
-        let info = PlayerInfo(video: video, formats: [], hlsURL: master, dashURL: nil, captionTracks: [], trackingURLs: nil, endCards: [])
-        let source = await StreamCacheRouting.playbackURL(info: info, masterURL: master, headers: [:],
-                                                         maxHeight: nil, audioOnly: false, externalPlayback: true)
-        #expect(source == master)
+        let master = try #require(URL(string: "https://media.invalid/master.m3u8"))
+        let source = try #require(ResolvedStream(startup: info(hls: master)))
+        #expect(await StreamCacheRouting.startSession(source, maxHeight: nil, audioOnly: false, externalPlayback: true) == nil)
     }
 }

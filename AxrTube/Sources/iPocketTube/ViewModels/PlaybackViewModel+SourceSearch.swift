@@ -19,7 +19,7 @@ extension PlaybackViewModel {
     /// Запоминает отказ играющего источника и ищет другой с того же места.
     /// `sourceFailed: false` — источник исправен, но не подходит для нового маршрута.
     func startSourceSearch(video: Video, error: Error?, sourceFailed: Bool = true) {
-        if settings.combatMode { scheduleCombatRecovery(); return }
+        if settings.policy.keepsSource { scheduleCombatRecovery(); return }
         if sourceFailed { noteSourceFailure() }
         sourceSearchTask?.cancel()
         let session = session

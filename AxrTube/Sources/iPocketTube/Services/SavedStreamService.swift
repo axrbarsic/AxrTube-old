@@ -99,17 +99,19 @@ final class SavedStreamService {
         if snapshot.isSignedIn { Task { await syncWatchLater() } }
     }
 
+    private var allowsDownloads: Bool { settings().policy.allows(.download) }
+
     func reconcileTrafficMode() async {
-        if settings().combatMode { await completer.suspendTransfers() }
-        if !settings().combatMode { resume() }
+        if !allowsDownloads { await completer.suspendTransfers() }
+        if allowsDownloads { resume() }
     }
 
     func resume() {
-        guard configured, !settings().combatMode, !library.pending.isEmpty else { return }
+        guard configured, allowsDownloads, !library.pending.isEmpty else { return }
         Task { [weak self, library, completer] in
-            guard self?.settings().combatMode == false else { return }
+            guard self?.allowsDownloads == true else { return }
             await completer.startVerified(
-                pending: { @MainActor [weak self] in self?.settings().combatMode == false ? library.pending : [] },
+                pending: { @MainActor [weak self] in self?.allowsDownloads == true ? library.pending : [] },
                 allowsMobileVideo: { @MainActor [weak self] in
                     guard let self else { return false }
                     return !self.settings().downloadsWiFiOnly
@@ -255,7 +257,7 @@ final class SavedStreamService {
     /// Paging metadata never starts bulk media downloads. Only the first eight
     /// confirmed entries are eligible, matching the existing opt-in policy.
     private func autoPinFirstRows(_ snapshot: AuthSessionSnapshot) async {
-        guard !settings().combatMode else { return }
+        guard allowsDownloads else { return }
         guard settings().watchLaterAutoDownload, remoteState.isCurrent(snapshot), !Task.isCancelled else { return }
         let audioOnly = wantsAudioOnlyDownload
         for video in watchLater.prefix(Self.autoDownloadLimit) {

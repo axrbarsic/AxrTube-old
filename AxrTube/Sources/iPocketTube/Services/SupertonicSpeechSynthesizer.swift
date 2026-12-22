@@ -64,12 +64,12 @@ actor SupertonicModelStore {
 
     private let rootDirectory: URL
     private let fileManager: FileManager
-    private let session: URLSession
+    private let session: TrafficSession
 
     init(
         rootDirectory: URL? = nil,
         fileManager: FileManager = .default,
-        session: URLSession = .shared
+        session: TrafficSession = .shared
     ) {
         self.fileManager = fileManager
         self.session = session
@@ -99,7 +99,7 @@ actor SupertonicModelStore {
                 at: destination.deletingLastPathComponent(),
                 withIntermediateDirectories: true
             )
-            let (temporaryURL, response) = try await session.download(from: asset.remoteURL)
+            let (temporaryURL, response) = try await session.download(from: asset.remoteURL, .summary)
             guard let http = response as? HTTPURLResponse,
                   (200..<300).contains(http.statusCode) else {
                 try? fileManager.removeItem(at: temporaryURL)

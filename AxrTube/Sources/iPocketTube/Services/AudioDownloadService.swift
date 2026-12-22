@@ -291,7 +291,7 @@ public final class AudioDownloadService {
         for attempt in 0..<3 {
             try Task.checkCancellation()
             do {
-                let (data, response) = try await URLSession.shared.data(for: request)
+                let (data, response) = try await TrafficSession.shared.data(for: request, .download)
                 if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
                     throw URLError(.badServerResponse)
                 }

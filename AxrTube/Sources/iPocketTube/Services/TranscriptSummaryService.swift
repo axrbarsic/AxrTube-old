@@ -140,14 +140,14 @@ private actor OpenAICompatibleTranscriptSummaryProvider {
         let choices: [Choice]
     }
 
-    private let session: URLSession
+    private let session: TrafficSession
 
     init() {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.timeoutIntervalForRequest = 45
         configuration.timeoutIntervalForResource = 60
         configuration.waitsForConnectivity = false
-        session = URLSession(configuration: configuration)
+        session = TrafficSession(configuration: configuration)
     }
 
     func summarize(
@@ -282,7 +282,7 @@ private actor OpenAICompatibleTranscriptSummaryProvider {
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try JSONEncoder().encode(body)
 
-        let (data, response) = try await session.data(for: request)
+        let (data, response) = try await session.data(for: request, .summary)
         guard let http = response as? HTTPURLResponse else {
             throw TranscriptSummaryServiceError.unavailable(provider: provider)
         }

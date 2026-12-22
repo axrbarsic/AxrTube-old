@@ -11,12 +11,12 @@ import FoundationNetworking
 
 public actor SponsorBlockService {
 
-    private let session: URLSession
+    private let session: TrafficSession
     private let baseURL = "https://sponsor.ajay.app/api"
 
     public init() {
         let config = URLSessionConfiguration.default
-        self.session = URLSession(configuration: config, delegate: TrafficMeterDelegate.shared, delegateQueue: nil)
+        self.session = TrafficSession(configuration: config)
     }
 
     /// Fetches sponsor segments for `videoId`.  Returns an empty array if the
@@ -29,7 +29,7 @@ public actor SponsorBlockService {
         else { return [] }
 
         do {
-            let (data, _) = try await session.data(from: url)
+            let (data, _) = try await session.data(from: url, .segments)
             let raw = try JSONSerialization.jsonObject(with: data) as? [[String: Any]] ?? []
             return raw.compactMap { parse($0) }
         } catch {
@@ -55,12 +55,12 @@ public actor SponsorBlockService {
 
 public actor DeArrowService {
 
-    private let session: URLSession
+    private let session: TrafficSession
     private let baseURL = "https://sponsor.ajay.app/api/branding"
 
     public init() {
         let config = URLSessionConfiguration.default
-        self.session = URLSession(configuration: config, delegate: TrafficMeterDelegate.shared, delegateQueue: nil)
+        self.session = TrafficSession(configuration: config)
     }
 
     public struct BrandingInfo: Sendable, Codable {
@@ -73,7 +73,7 @@ public actor DeArrowService {
             return BrandingInfo(title: nil, thumbnailTimestamp: nil)
         }
         do {
-            let (data, _) = try await session.data(from: url)
+            let (data, _) = try await session.data(from: url, .enrichment)
             let json = try JSONSerialization.jsonObject(with: data) as? [String: Any] ?? [:]
             let titles = json["titles"] as? [[String: Any]]
             let title = titles?.first(where: { ($0["votes"] as? Int ?? 0) >= 0 })?["title"] as? String

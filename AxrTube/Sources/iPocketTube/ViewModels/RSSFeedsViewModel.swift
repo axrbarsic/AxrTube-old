@@ -21,11 +21,11 @@ public final class RSSFeedsViewModel {
     // MARK: - Dependencies
 
     private let feedStore: RSSFeedStore
-    private let session: URLSession
+    private let session: TrafficSession
 
     // MARK: - Init
 
-    public init(feedStore: RSSFeedStore = .shared, session: URLSession = .shared) {
+    public init(feedStore: RSSFeedStore = .shared, session: TrafficSession = .shared) {
         self.feedStore = feedStore
         self.session = session
     }
@@ -63,7 +63,7 @@ public final class RSSFeedsViewModel {
                 let feedURL = feed.feedURL
                 let channelId = RSSFeedInfo.channelId(from: feedURL) ?? "unknown"
                 group.addTask {
-                    guard let (data, response) = try? await sessionCopy.data(from: feedURL),
+                    guard let (data, response) = try? await sessionCopy.data(from: feedURL, .catalog),
                           let http = response as? HTTPURLResponse,
                           (200..<300).contains(http.statusCode) else { return [] }
                     return parseYouTubeRSS(data, channelId: channelId).videos

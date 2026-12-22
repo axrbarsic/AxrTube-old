@@ -28,11 +28,11 @@ public actor URLVideoResolver {
         configuration.urlCache = nil
         configuration.timeoutIntervalForRequest = Self.hopTimeout
         configuration.timeoutIntervalForResource = Self.totalTimeout
-        let session = URLSession(configuration: configuration, delegate: RedirectBlockingDelegate(), delegateQueue: nil)
+        let session = TrafficSession(configuration: configuration, delegate: RedirectBlockingDelegate())
 
         timeout = .seconds(Self.totalTimeout)
         fetch = { request in
-            let (bytes, urlResponse) = try await session.bytes(for: request)
+            let (bytes, urlResponse) = try await session.bytes(for: request, .link)
             defer { bytes.task.cancel() }
             guard let http = urlResponse as? HTTPURLResponse else { return nil }
 
@@ -169,7 +169,7 @@ public actor URLVideoResolver {
     }
 }
 
-private final class RedirectBlockingDelegate: NSObject, URLSessionTaskDelegate, Sendable {
+private final class RedirectBlockingDelegate: TrafficMeterDelegate, @unchecked Sendable {
     func urlSession(
         _ session: URLSession,
         task: URLSessionTask,

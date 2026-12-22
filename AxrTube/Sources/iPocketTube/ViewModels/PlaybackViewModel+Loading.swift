@@ -196,7 +196,7 @@ extension PlaybackViewModel {
     public func retryLoad() {
         guard let video = currentVideo else { return }
         // «Повторить» продолжает с места остановки, а не с последней записи истории.
-        if settings.combatMode, !video.isLive {
+        if settings.policy.keepsSource, !video.isLive {
             let position = pendingSeekTarget ?? savedPositionToRestore ?? currentTime
             modeResumePosition = position > 0 ? position : modeResumePosition
         }
@@ -416,13 +416,13 @@ extension PlaybackViewModel {
         // Offline: play what the stream cache saved for this video.
         let offline = !NetworkPathObserver.shared.isAvailable
         var usesPinned = false
-        if settings.combatMode, PinnedStreamLibrary.shared.entry(video.id)?.isComplete == true {
+        if !settings.policy.allowsVideo, PinnedStreamLibrary.shared.entry(video.id)?.isComplete == true {
             usesPinned = try await session.wait { await HLSCachingProxy.shared.pinnedAudioIsOriginal(video: video.id) }
         }
         if offline || usesPinned,
            try await playSavedStreamIfAvailable(video, session: session) { return }
 
-        if settings.combatMode {
+        if !settings.policy.allowsVideo {
             try await loadCombatAudio(video, session: session)
             return
         }

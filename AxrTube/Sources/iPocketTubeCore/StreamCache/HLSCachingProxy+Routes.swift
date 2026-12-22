@@ -51,7 +51,7 @@ extension HLSCachingProxy {
         // У ролика из прямых файлов мастера в сети нет: по адресу лежит весь звук.
         let hasNoMaster = !s.usesFiles && DirectFileHLS.isFile(s.master)
         let online = s.cacheOnly || hasNoMaster ? nil : s.usesFiles ? s.fileMaster.map { (Data($0.utf8), Self.playlistMime) }
-            : try? await fetch(s.master, headers: s.headers)
+            : try? await fetch(s.master, .streamAddress, headers: s.headers)
         let text: String
         let fetchedValidMaster: Bool
         if let (data, _) = online, let fresh = String(data: data, encoding: .utf8), HLSPlaylistText.isMaster(fresh) {
@@ -217,7 +217,7 @@ extension HLSCachingProxy {
             resourceStored(entry.name)
             return .init(status: 200, body: data)
         }
-        guard !s.cacheOnly, let (data, mime) = try? await fetch(entry.url, headers: s.headers) else { return .init(status: 502) }
+        guard !s.cacheOnly, let (data, mime) = try? await fetch(entry.url, s.audioOnly ? .audio : .video, headers: s.headers) else { return .init(status: 502) }
         guard session?.id == id else { return .init(status: 404) }
         if await cache.storeNamed(data, video: s.video, name: entry.name), session?.id == id {
             resourceStored(entry.name)

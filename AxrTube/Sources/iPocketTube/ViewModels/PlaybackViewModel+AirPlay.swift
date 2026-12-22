@@ -43,7 +43,7 @@ extension PlaybackViewModel {
     }
 
     func handOffPrivateAsset(_ item: AVPlayerItem) -> Bool {
-        guard usesAirPlayRoute, !route.isInterrupted, !settings.combatMode, parkedVideoId == nil,
+        guard usesAirPlayRoute, !route.isInterrupted, settings.policy.allowsVideo, parkedVideoId == nil,
               player.currentItem === item, currentVideo != nil else { return false }
         if currentItemIsProxied {
             applyAudioOnlyDecision()

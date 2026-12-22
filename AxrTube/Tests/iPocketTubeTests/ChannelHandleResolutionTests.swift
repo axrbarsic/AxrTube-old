@@ -90,7 +90,7 @@ struct ChannelHandleResolutionTests {
     private func makeAPI() -> InnerTubeAPI {
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [MultiEndpointURLProtocol.self]
-        let session = URLSession(configuration: config)
+        let session = TrafficSession(configuration: config)
         return InnerTubeAPI(authToken: nil, session: session)
     }
 

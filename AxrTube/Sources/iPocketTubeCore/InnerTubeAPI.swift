@@ -21,7 +21,7 @@ public actor InnerTubeAPI {
 
     // MARK: - Configuration
 
-    let session: URLSession
+    let session: TrafficSession
     var visitorData: String?
     var authToken: String?
     /// SAPISID cookie value from YouTube.com web session (set via OAuthLogin/MergeSession).
@@ -38,114 +38,6 @@ public actor InnerTubeAPI {
     // The value is fetched lazily from YouTube's homepage and cached for 1 hour.
     var signatureTimestamp: Int?
     var signatureTimestampFetchedAt: Date?
-
-    // MARK: - poToken storage (Step 1)
-    //
-    // Populated either by a PoTokenProvider (BotGuardClient) or by storeExternalPoToken()
-    // (Option B: token extracted from a running WKWebView YouTube player session).
-    // All injection points are gated on `poToken != nil` (zero behaviour change when nil).
-    var poToken: String?
-    var poTokenVideoId: String?
-    var poTokenExpiry: Date?
-    private var poTokenStateGeneration: UInt64 = 0
-    private var poTokenPrefetchGeneration: UInt64 = 0
-    private var poTokenPrefetchInFlight: (
-        videoId: String,
-        generation: UInt64,
-        stateGeneration: UInt64,
-        task: Task<String?, Never>
-    )?
-
-    // MARK: - External PoToken API (Option B)
-
-    /// Returns the current visitor data identifier (from the most recent InnerTube response).
-    /// Used to mint a PoToken for the correct session identifier.
-    public func currentVisitorData() -> String? { visitorData }
-
-    /// Stores a PO token that was extracted from the YouTube player running inside a
-    /// hidden WKWebView.
-    /// The token is applied to all subsequent `fetchPlayerInfo` calls for `videoId`
-    /// via `applyingPoToken`, allowing rqh=1 adaptive streams to be retried with CDN auth.
-    public func storeExternalPoToken(_ token: String, for videoId: String) {
-        poTokenStateGeneration &+= 1
-        poToken = token
-        poTokenVideoId = videoId
-    }
-
-    /// Returns true when a PO token is cached for the given video ID.
-    public func hasPoToken(for videoId: String) -> Bool {
-        return poToken != nil && poTokenVideoId == videoId
-    }
-
-    /// Returns the BotGuard PO token cached for `videoId`, or nil if none is available.
-    public func currentPoToken(for videoId: String) -> String? {
-        guard poTokenVideoId == videoId else { return nil }
-        return poToken
-    }
-
-    /// Fetches a PO token from the configured provider and caches it in
-    /// `poToken`/`poTokenVideoId`. Playback startup calls this fire-and-forget so the
-    /// provider cannot block the primary stream request. Provider calls are serialized
-    /// because BotGuardClient keeps mutable cached state while generating a token.
-    public func prefetchPoToken(for videoId: String) async {
-        guard let provider = poTokenProvider else { return }
-
-        while true {
-            if poToken != nil, poTokenVideoId == videoId { return }
-
-            if let inFlight = poTokenPrefetchInFlight {
-                let token = await inFlight.task.value
-                finishPoTokenPrefetch(
-                    token,
-                    videoId: inFlight.videoId,
-                    generation: inFlight.generation,
-                    stateGeneration: inFlight.stateGeneration
-                )
-                if inFlight.videoId == videoId { return }
-                continue
-            }
-
-            poTokenPrefetchGeneration &+= 1
-            let generation = poTokenPrefetchGeneration
-            let stateGeneration = poTokenStateGeneration
-            let task = Task<String?, Never> {
-                try? await provider.token(for: videoId)
-            }
-            poTokenPrefetchInFlight = (
-                videoId: videoId,
-                generation: generation,
-                stateGeneration: stateGeneration,
-                task: task
-            )
-
-            let token = await task.value
-            finishPoTokenPrefetch(
-                token,
-                videoId: videoId,
-                generation: generation,
-                stateGeneration: stateGeneration
-            )
-            return
-        }
-    }
-
-    private func finishPoTokenPrefetch(
-        _ token: String?,
-        videoId: String,
-        generation: UInt64,
-        stateGeneration: UInt64
-    ) {
-        guard poTokenPrefetchInFlight?.generation == generation else { return }
-        if poTokenStateGeneration == stateGeneration, let token {
-            poToken = token
-            poTokenVideoId = videoId
-            tubeLog.notice("[InnerTube] prefetchPoToken ✅ (len=\(token.count)) for \(videoId, privacy: .public)")
-        }
-        poTokenPrefetchInFlight = nil
-    }
-
-    // MARK: - PoTokenProvider
-    let poTokenProvider: (any PoTokenProvider)?
 
     // MARK: - Network path monitoring
     //
@@ -320,7 +212,7 @@ public actor InnerTubeAPI {
     /// Firebase issue 709b3e91 showed a 2m48s hang when this was left at the OS default.
     static let requestTimeoutInterval: TimeInterval = 30
 
-    public init(authToken: String? = nil, poTokenProvider: (any PoTokenProvider)? = nil) {
+    public init(authToken: String? = nil) {
         let config = URLSessionConfiguration.default
         // NW-4-FIX: 30 s request timeout. Slow/throttled youtubei.googleapis.com requests
         // previously hung for over 2 minutes (Firebase issue 709b3e91) because the OS default
@@ -329,9 +221,8 @@ public actor InnerTubeAPI {
         config.timeoutIntervalForRequest = Self.requestTimeoutInterval
         config.timeoutIntervalForResource = 60
         config.waitsForConnectivity = true
-        self.session = URLSession(configuration: config, delegate: TrafficMeterDelegate.shared, delegateQueue: nil)
+        self.session = TrafficSession(configuration: config)
         self.authToken = authToken
-        self.poTokenProvider = poTokenProvider
         // Start observing network path changes so visitorData is cleared on network transitions.
         // Callbacks arrive on pathMonitor's private queue; actor re-entry via Task is safe.
         pathMonitor.pathUpdateHandler = { [weak self] path in
@@ -341,11 +232,10 @@ public actor InnerTubeAPI {
     }
 
     /// Package-internal initializer for testing only.
-    /// Accepts a custom `URLSession` so tests can inject a mock via `URLProtocol`.
-    init(authToken: String?, session: URLSession) {
+    /// Accepts a custom session so tests can inject a mock via `URLProtocol`.
+    init(authToken: String?, session: TrafficSession) {
         self.session = session
         self.authToken = authToken
-        self.poTokenProvider = nil
     }
 
     // MARK: - Private: Network path handler

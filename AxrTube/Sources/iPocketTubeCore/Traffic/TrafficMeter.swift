@@ -52,11 +52,12 @@ public final class TrafficMeter: Sendable {
     }
 }
 
-/// Ставится делегатом сетевых сессий приложения и только считает.
-final class TrafficMeterDelegate: NSObject, URLSessionTaskDelegate {
-    static let shared = TrafficMeterDelegate()
+/// Делегат сетевых сессий приложения. Считает байты; наследники добавляют своё
+/// поведение (например, запрет переадресации), не теряя счёта.
+open class TrafficMeterDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    public static let shared = TrafficMeterDelegate()
 
-    func urlSession(_ session: URLSession, task: URLSessionTask, didFinishCollecting metrics: URLSessionTaskMetrics) {
+    public final func urlSession(_ session: URLSession, task: URLSessionTask, didFinishCollecting metrics: URLSessionTaskMetrics) {
         for part in metrics.transactionMetrics where part.resourceFetchType == .networkLoad {
             let bytes = part.countOfRequestHeaderBytesSent + part.countOfRequestBodyBytesSent
                 + part.countOfResponseHeaderBytesReceived + part.countOfResponseBodyBytesReceived

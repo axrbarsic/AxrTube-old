@@ -24,7 +24,7 @@ extension InnerTubeAPI {
         var lastError: Error?
         var receivedMetadataResponse = false
         do {
-            let json = try await postPlayer(body: body(client: iosClientContext))
+            let json = try await postPlayer(body: body(client: iosClientContext), for: .enrichment)
             receivedMetadataResponse = true
             if let date = exactPublicationDate(from: json) { return date }
         } catch {
@@ -35,7 +35,7 @@ extension InnerTubeAPI {
         // variants that omit microformat on iOS. It uses the same legitimate
         // InnerTube client contract already used by downloads.
         do {
-            let json = try await post(endpoint: "player", body: body(client: webClientContext))
+            let json = try await post(endpoint: "player", body: body(client: webClientContext), for: .enrichment)
             receivedMetadataResponse = true
             if let date = exactPublicationDate(from: json) { return date }
         } catch {
@@ -54,7 +54,7 @@ extension InnerTubeAPI {
             request.timeoutInterval = Self.requestTimeoutInterval
             request.setValue(InnerTubeClients.Web.userAgent, forHTTPHeaderField: "User-Agent")
             request.setValue("text/html", forHTTPHeaderField: "Accept")
-            let (data, response) = try await session.data(for: request)
+            let (data, response) = try await session.data(for: request, .enrichment)
             guard let http = response as? HTTPURLResponse,
                   (200..<300).contains(http.statusCode),
                   let html = String(data: data, encoding: .utf8)
@@ -72,24 +72,12 @@ extension InnerTubeAPI {
     // MARK: - Player stream URLs
 
     public func fetchPlayerInfo(videoId: String) async throws -> PlayerInfo {
-        // Include serviceIntegrityDimensions.poToken in the request body when a token
-        // is stored — this tells YouTube's backend the request is pot-authenticated so
-        // the returned stream URLs can be accessed by the CDN with &pot= validation.
-        let hasPot = poToken != nil && poTokenVideoId == videoId
-        var body = makeBody(client: iosClientContext, includePoToken: hasPot)
+        var body = makeBody(client: iosClientContext)
         body["videoId"] = videoId
         body["racyCheckOk"] = true
         body["contentCheckOk"] = true
         let data = try await postPlayer(body: body)
-        var info = try parsePlayerInfo(from: data, videoId: videoId)
-        // Apply a WKWebView-extracted pot= token (Option B) when available.
-        // The token is stored by storeExternalPoToken() after the hidden WKWebView
-        // extracts it from the YouTube player's /player API request body.
-        if hasPot, let pot = poToken {
-            tubeLog.notice("[InnerTube] ✅ poToken applied to \(videoId, privacy: .public) via iOS client (len=\(pot.count))")
-            info = info.applyingPoToken(pot)
-        }
-        return info
+        return try parsePlayerInfo(from: data, videoId: videoId)
     }
 
     /// Fetches player info suitable for an iOS offline download.
@@ -102,58 +90,6 @@ extension InnerTubeAPI {
         try await fetchPlayerInfo(videoId: videoId)
     }
 
-    /// Fetches player info using the WebSafari client with `serviceIntegrityDimensions.poToken`
-    /// and the WKWebView's WEB session `visitorData` in the client context.
-    ///
-    /// Uses `postWebSafari` (not the generic `post()`) because the WebSafari POST method
-    /// sends a proper Safari browser User-Agent and `X-Goog-Visitor-Id` header — without
-    /// these, YouTube returns `playabilityStatus: "ERROR"` ("Video unavailable") with no
-    /// `streamingData` for all videos, regardless of content type.
-    ///
-    /// This mirrors yt-dlp's `web_safari` client approach for BotGuard token delivery:
-    /// pot= token in `serviceIntegrityDimensions`, visitorData in `context.client`,
-    /// html5Preference + signatureTimestamp in `playbackContext`.
-    ///
-    /// Returns a `PlayerInfo` with `&pot=<token>` appended to all format URLs.
-    public func fetchPlayerInfoWebWithPoToken(videoId: String, visitorData webVD: String?) async throws -> PlayerInfo {
-        let hasPot = poToken != nil && poTokenVideoId == videoId
-
-        // Inject the WKWebView's WEB session visitorData into context.client so
-        // YouTube can validate the minted pot= token against the correct session.
-        // Fall back to the API's own visitorData when webVD is not available.
-        var clientFields = (webSafariClientContext["client"] as? [String: Any]) ?? [:]
-        let apiVD = visitorData ?? ""
-        tubeLog.notice("[InnerTube] fetchPlayerInfoWebWithPoToken: apiVD.len=\(apiVD.count) webVD.len=\(webVD?.count ?? 0) match=\(apiVD == (webVD ?? ""))")
-        if let vd = webVD, !vd.isEmpty {
-            clientFields["visitorData"] = vd
-        } else if let vd = visitorData {
-            clientFields["visitorData"] = vd
-        }
-
-        let sts = await fetchSignatureTimestampIfNeeded()
-        var cpbc: [String: Any] = ["html5Preference": "HTML5_PREF_WANTS"]
-        if let sts { cpbc["signatureTimestamp"] = sts }
-
-        var body = makeBody(client: ["client": clientFields], includePoToken: hasPot)
-        body["videoId"] = videoId
-        body["racyCheckOk"] = true
-        body["contentCheckOk"] = true
-        body["playbackContext"] = ["contentPlaybackContext": cpbc]
-
-        // Pass webVD as X-Goog-Visitor-Id override: ensures the visitor ID in the header
-        // matches context.client.visitorData in the body and the minted pot= token identifier.
-        // Without this, postWebSafari sends api.visitorData (iOS session) in the header
-        // while the body has webVD (WEB session) — YouTube would tie CDN URLs to the iOS
-        // session but our token is minted for the WEB session → CDN validation fails (403).
-        let data = try await postWebSafari(body: body, visitorIdOverride: webVD)
-        var info = try parsePlayerInfo(from: data, videoId: videoId)
-        if hasPot, let pot = poToken {
-            tubeLog.notice("[InnerTube] ✅ poToken applied to \(videoId, privacy: .public) via WebSafari+pot client (len=\(pot.count))")
-            info = info.applyingPoToken(pot)
-        }
-        return info
-    }
-
     /// Fetches player info using the Android client.
     /// Used as the primary download fallback: Android CDN URLs are signed with
     /// `c=ANDROID` and are reliably downloadable with a standard Android UA.
@@ -163,7 +99,7 @@ extension InnerTubeAPI {
         body["videoId"] = videoId
         body["racyCheckOk"] = true
         body["contentCheckOk"] = true
-        let data = try await postAndroid(endpoint: "player", body: body)
+        let data = try await postAndroid(body: body)
         return try parsePlayerInfo(from: data, videoId: videoId)
     }
 
@@ -354,17 +290,12 @@ extension InnerTubeAPI {
     /// may cause YouTube to return an HLS manifest and adaptive streams without `rqh=1`.
     /// Falls back to `fetchPlayerInfo` (unauthenticated) when no auth token is stored.
     public func fetchPlayerInfoiOSAuthenticated(videoId: String) async throws -> PlayerInfo {
-        var body = makeBody(client: iosClientContext, includePoToken: true)
+        var body = makeBody(client: iosClientContext)
         body["videoId"] = videoId
         body["racyCheckOk"] = true
         body["contentCheckOk"] = true
         let data = try await postPlayerAuthenticated(body: body)
-        var info = try parsePlayerInfo(from: data, videoId: videoId)
-        if let pot = poToken, poTokenVideoId == videoId {
-            tubeLog.notice("[InnerTube] ✅ poToken applied to \(videoId, privacy: .public) via iOS-auth client (len=\(pot.count))")
-            info = info.applyingPoToken(pot)
-        }
-        return info
+        return try parsePlayerInfo(from: data, videoId: videoId)
     }
 
     public func fetchPlayerInfoAuthenticated(videoId: String) async throws -> PlayerInfo {
@@ -397,33 +328,7 @@ extension InnerTubeAPI {
             return body
         }
 
-        let firstData = try await postTV(endpoint: "player", body: buildBody(fields: clientFields))
-
-        // D-16 SABR probe: test if serverAbrStreamingUrl accepts a simple GET with Bearer.
-        // This is the endpoint the official YouTube TV app uses for all playback.
-        // If Bearer auth satisfies it and it returns video data or a redirect to a CDN URL
-        // without rqh=1, it could provide a playback path we can use via AVURLAsset or
-        // AVAssetResourceLoader without BotGuard/pot= tokens.
-        if let sabrStr = (firstData["streamingData"] as? [String: Any])?["serverAbrStreamingUrl"] as? String,
-           let sabrURL = URL(string: sabrStr),
-           let bearerToken = authToken {
-            tubeLog.notice("D-16 SABR URL (first 200): \(sabrStr.prefix(200), privacy: .public)")
-            let capturedToken = bearerToken
-            Task.detached {
-                var req = URLRequest(url: sabrURL)
-                req.setValue("Bearer \(capturedToken)", forHTTPHeaderField: "Authorization")
-                req.setValue(InnerTubeClients.TV.userAgent, forHTTPHeaderField: "User-Agent")
-                req.timeoutInterval = 8
-                if let (data, resp) = try? await URLSession(configuration: .ephemeral).data(for: req),
-                   let http = resp as? HTTPURLResponse {
-                    let ct = http.value(forHTTPHeaderField: "Content-Type") ?? "?"
-                    let preview = String(data: data.prefix(300), encoding: .utf8) ?? "(binary \(data.count) bytes)"
-                    tubeLog.notice("D-16 SABR GET Bearer: HTTP \(http.statusCode, privacy: .public) ct=\(ct, privacy: .public) body_preview=\(preview.prefix(200), privacy: .public)")
-                } else {
-                    tubeLog.notice("D-16 SABR GET Bearer: fail/timeout")
-                }
-            }
-        }
+        let firstData = try await postTV(endpoint: "player", body: buildBody(fields: clientFields), for: .streamAddress)
 
         // TV auth responses always contain responseContext.visitorData, even when unplayable.
         // On the very first call visitorData is nil, which causes YouTube to return no
@@ -436,7 +341,7 @@ extension InnerTubeAPI {
             visitorData = newVD
             var retryFields = (tvClientContext["client"] as? [String: Any]) ?? [:]
             retryFields["visitorData"] = newVD
-            let retryData = try await postTV(endpoint: "player", body: buildBody(fields: retryFields))
+            let retryData = try await postTV(endpoint: "player", body: buildBody(fields: retryFields), for: .streamAddress)
             return try parsePlayerInfo(from: retryData, videoId: videoId)
         }
 
@@ -451,7 +356,7 @@ extension InnerTubeAPI {
         body["videoId"] = videoId
         body["racyCheckOk"] = true
         body["contentCheckOk"] = true
-        let data = try await post(endpoint: "player", body: body)
+        let data = try await post(endpoint: "player", body: body, for: .recommendations)
         let cards = parseEndCards(from: data)
         tubeLog.notice("fetchEndCards id=\(videoId, privacy: .public) → \(cards.count, privacy: .public) cards")
         return cards
@@ -541,7 +446,7 @@ extension InnerTubeAPI {
         guard authToken != nil || sapisid != nil else { return nil }
         do {
             let body = await buildTrackingURLsBody(videoId: videoId)
-            let data = try await postWebSafari(body: body)
+            let data = try await postWebSafari(body: body, for: .watchHistory)
             guard
                 let tracking  = data["playbackTracking"] as? [String: Any],
                 let pbStr      = (tracking["videostatsPlaybackUrl"]  as? [String: Any])?["baseUrl"] as? String,
@@ -570,7 +475,7 @@ extension InnerTubeAPI {
             // Use the explicit token for this request only. Never seed actor auth
             // state from a caller-held token: that token may belong to a session
             // that was signed out while this task was in flight.
-            let data = try await postWebSafari(body: body, explicitBearerToken: token)
+            let data = try await postWebSafari(body: body, explicitBearerToken: token, for: .watchHistory)
             guard
                 let tracking  = data["playbackTracking"] as? [String: Any],
                 let pbStr      = (tracking["videostatsPlaybackUrl"]  as? [String: Any])?["baseUrl"] as? String,
@@ -907,7 +812,7 @@ extension InnerTubeAPI {
         // don't match what the server expects for the auth context, the server's body
         // is typically an "ok: false" / error code, but the HTTP status is still 200.
         do {
-            let (data, response) = try await session.data(for: request)
+            let (data, response) = try await session.data(for: request, .watchHistory)
             if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
                 tubeLog.warning("pingTrackingURL: HTTP \(http.statusCode) for \(url.absoluteString.prefix(120), privacy: .public)")
             } else {
@@ -921,7 +826,7 @@ extension InnerTubeAPI {
         } catch {
             tubeLog.warning("pingTrackingURL: transient error (\(error.localizedDescription, privacy: .public)) — retrying once")
             do {
-                let (data, response) = try await session.data(for: request)
+                let (data, response) = try await session.data(for: request, .watchHistory)
                 if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
                     tubeLog.error("pingTrackingURL: retry HTTP \(http.statusCode) for \(url.absoluteString.prefix(120), privacy: .public)")
                 } else {

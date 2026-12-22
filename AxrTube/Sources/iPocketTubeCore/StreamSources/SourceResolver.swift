@@ -33,15 +33,15 @@ public struct SourceResolver: Sendable {
         self.init(session: Self.probeSession) { try await $0.playerInfo(api, video: $1) }
     }
 
-    init(session: URLSession, fetch: @escaping Fetch) {
+    init(session: TrafficSession, fetch: @escaping Fetch) {
         self.fetch = fetch
         probe = StreamProbe(session: session)
     }
 
-    private static let probeSession: URLSession = {
+    private static let probeSession: TrafficSession = {
         let config = URLSessionConfiguration.ephemeral
         config.waitsForConnectivity = false
-        return URLSession(configuration: config, delegate: TrafficMeterDelegate.shared, delegateQueue: nil)
+        return TrafficSession(configuration: config)
     }()
 
     static func ladder(_ request: Request) -> [[StreamClient]] {

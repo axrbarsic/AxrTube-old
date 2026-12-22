@@ -1,14 +1,5 @@
 import Foundation
 
-// MARK: - PoTokenProvider
-
-/// Implemented by objects that can generate a Proof-of-Origin token for a given video ID.
-/// The token is used in the `/player` POST body and appended to CDN stream URLs.
-/// All implementations must be safe to call concurrently for different video IDs.
-public protocol PoTokenProvider: Sendable {
-    func token(for videoId: String) async throws -> String
-}
-
 // MARK: - LikeStatus
 
 /// The user's current like state for a video.
@@ -184,33 +175,6 @@ public struct PlayerInfo: Sendable {
             guard let urlStr = $0.url?.absoluteString else { return false }
             return urlStr.contains("/rqh/1") || urlStr.contains("rqh=1")
         }
-    }
-
-    /// Returns a copy of this `PlayerInfo` with `&pot=<token>` appended to every
-    /// non-nil format URL, `hlsURL`, and `dashURL`.
-    /// Call site in `PlaybackViewModel+Loading` applies this after `fetchPlayerInfo`
-    /// when `InnerTubeAPI.poToken` is valid. All injection is gated on `poToken != nil`
-    /// so the existing behaviour is unchanged until a provider is configured.
-    public func applyingPoToken(_ token: String) -> PlayerInfo {
-        func append(_ url: URL?) -> URL? {
-            guard let url else { return nil }
-            let sep = url.absoluteString.contains("?") ? "&" : "?"
-            return URL(string: url.absoluteString + "\(sep)pot=\(token)")
-        }
-        let patched = formats.map { fmt in
-            var copy = fmt
-            copy.url = append(fmt.url)
-            return copy
-        }
-        return PlayerInfo(
-            video: video,
-            formats: patched,
-            hlsURL: append(hlsURL),
-            dashURL: append(dashURL),
-            captionTracks: captionTracks,
-            trackingURLs: trackingURLs,
-            endCards: endCards
-        )
     }
 }
 

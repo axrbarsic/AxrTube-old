@@ -22,7 +22,7 @@ extension AuthService {
             "grant_type":    "refresh_token",
         ])
 
-        let (data, response) = try await URLSession.shared.data(for: req)
+        let (data, response) = try await TrafficSession.shared.data(for: req, .account)
         guard isCurrentAuthGeneration(expectedGeneration), !Task.isCancelled else {
             throw CancellationError()
         }

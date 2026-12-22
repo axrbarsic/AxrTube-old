@@ -20,9 +20,9 @@ public struct LocalSubscriptionFeedService: Sendable {
     typealias Transport = @Sendable (URLRequest) async throws -> Data
     private let transport: Transport
 
-    public init(session: URLSession = .shared) {
+    public init(session: TrafficSession = .shared) {
         transport = { request in
-            let (data, response) = try await session.data(for: request)
+            let (data, response) = try await session.data(for: request, .catalog)
             guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode)
             else { throw LocalSubscriptionFeedIssue.unavailable }
             return data

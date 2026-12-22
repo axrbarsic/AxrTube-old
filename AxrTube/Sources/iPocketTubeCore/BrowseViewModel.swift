@@ -286,7 +286,7 @@ public final class BrowseViewModel {
     /// `threshold` seconds ago (default 15 min). No-op while a fetch is already in flight.
     public func refreshIfStale(threshold: TimeInterval = 15 * 60) {
         // В боевом режиме раздел загружается, когда пользователь его открывает.
-        guard !isLoading, !TrafficGate.isCombat else { return }
+        guard !isLoading, PlaybackPolicy.current.allows(.refresh) else { return }
         let age = loadedAt.map { Date().timeIntervalSince($0) } ?? .infinity
         guard age > threshold else { return }
         let ageDesc = age.isFinite ? "\(Int(age))s" : "never loaded"
@@ -872,7 +872,7 @@ public final class BrowseViewModel {
     /// Channels section (enrichTask?.cancel() in loadContent).
     private func enrichChannelAvatars() async {
         let snapshot = subscribedChannels
-        guard !snapshot.isEmpty, !TrafficGate.isCombat else { return }
+        guard !snapshot.isEmpty, PlaybackPolicy.current.allows(.artwork) else { return }
         let missing = snapshot.filter { $0.thumbnailURL == nil }
         guard !missing.isEmpty else { return }
         browseLog.notice("enrichChannelAvatars: fetching avatars for \(missing.count) channels")

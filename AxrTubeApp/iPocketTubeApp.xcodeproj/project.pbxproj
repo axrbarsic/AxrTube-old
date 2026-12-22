@@ -64,8 +64,6 @@
 		AA11000000000000000024A2 /* VideoPlaybackBenchmarkUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA11000000000000000024A1 /* VideoPlaybackBenchmarkUITests.swift */; };
 		AA11000000000000000025A2 /* TimeToPlayBenchmarkUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA11000000000000000025A1 /* TimeToPlayBenchmarkUITests.swift */; };
 		AA1200000000000000002002 /* WKHLSCookieProxyUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA1200000000000000002001 /* WKHLSCookieProxyUITests.swift */; };
-		AA1300000000000000002002 /* BotGuardPoTokenUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA1300000000000000002001 /* BotGuardPoTokenUITests.swift */; };
-		AA1400000000000000002002 /* BotGuardLivePipelineUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA1400000000000000002001 /* BotGuardLivePipelineUITests.swift */; };
 		AA1500000000000000002002 /* SIDPlaybackStallingUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA1500000000000000002001 /* SIDPlaybackStallingUITests.swift */; };
 		AA1600000000000000002002 /* WKHLSReplayRegressionUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA1600000000000000002001 /* WKHLSReplayRegressionUITests.swift */; };
 		AA1700000000000000002002 /* WrongVideoRegressionUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA1700000000000000002001 /* WrongVideoRegressionUITests.swift */; };
@@ -111,7 +109,6 @@
 		TV00000000000000000000R02 /* TVWKHLSReplayRegressionUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = TV00000000000000000000R01 /* TVWKHLSReplayRegressionUITests.swift */; };
 		TW0000000000000000001A2 /* TOSPlayerSwipeNavigationUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = TW0000000000000000001A1 /* TOSPlayerSwipeNavigationUITests.swift */; };
 		0CFB9D11EA3C947600000002 /* SIDScrubberUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0CFB9D11EA3C947600000001 /* SIDScrubberUITests.swift */; };
-		0CFB9D11EA3C947600000004 /* BotGuardWVAdaptiveUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0CFB9D11EA3C947600000003 /* BotGuardWVAdaptiveUITests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -237,8 +234,6 @@
 		AA11000000000000000024A1 /* VideoPlaybackBenchmarkUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VideoPlaybackBenchmarkUITests.swift; sourceTree = "<group>"; };
 		AA11000000000000000025A1 /* TimeToPlayBenchmarkUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TimeToPlayBenchmarkUITests.swift; sourceTree = "<group>"; };
 		AA1200000000000000002001 /* WKHLSCookieProxyUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WKHLSCookieProxyUITests.swift; sourceTree = "<group>"; };
-		AA1300000000000000002001 /* BotGuardPoTokenUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BotGuardPoTokenUITests.swift; sourceTree = "<group>"; };
-		AA1400000000000000002001 /* BotGuardLivePipelineUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BotGuardLivePipelineUITests.swift; sourceTree = "<group>"; };
 		AA1500000000000000002001 /* SIDPlaybackStallingUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SIDPlaybackStallingUITests.swift; sourceTree = "<group>"; };
 		AA1600000000000000002001 /* WKHLSReplayRegressionUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WKHLSReplayRegressionUITests.swift; sourceTree = "<group>"; };
 		AA1700000000000000002001 /* WrongVideoRegressionUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WrongVideoRegressionUITests.swift; sourceTree = "<group>"; };
@@ -274,7 +269,6 @@
 		TV00000000000000000000R01 /* TVWKHLSReplayRegressionUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TVWKHLSReplayRegressionUITests.swift; sourceTree = "<group>"; };
 		TW0000000000000000001A1 /* TOSPlayerSwipeNavigationUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TOSPlayerSwipeNavigationUITests.swift; sourceTree = "<group>"; };
 		0CFB9D11EA3C947600000001 /* SIDScrubberUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SIDScrubberUITests.swift; sourceTree = "<group>"; };
-		0CFB9D11EA3C947600000003 /* BotGuardWVAdaptiveUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BotGuardWVAdaptiveUITests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
@@ -408,10 +402,7 @@
 				AA1100000000000000001E01 /* ScrubberUITests.swift */,
 				AA1100000000000000001F01 /* HLSResolutionUITests.swift */,
 				AA1200000000000000002001 /* WKHLSCookieProxyUITests.swift */,
-				AA1300000000000000002001 /* BotGuardPoTokenUITests.swift */,
-				AA1400000000000000002001 /* BotGuardLivePipelineUITests.swift */,
 				AA1500000000000000002001 /* SIDPlaybackStallingUITests.swift */,
-				0CFB9D11EA3C947600000003 /* BotGuardWVAdaptiveUITests.swift */,
 				0CFB9D11EA3C947600000001 /* SIDScrubberUITests.swift */,
 				AA1600000000000000002001 /* WKHLSReplayRegressionUITests.swift */,
 				AA1700000000000000002001 /* WrongVideoRegressionUITests.swift */,
@@ -881,10 +872,7 @@
 				AA1100000000000000001E02 /* ScrubberUITests.swift in Sources */,
 				AA1100000000000000001F02 /* HLSResolutionUITests.swift in Sources */,
 				AA1200000000000000002002 /* WKHLSCookieProxyUITests.swift in Sources */,
-				AA1300000000000000002002 /* BotGuardPoTokenUITests.swift in Sources */,
-				AA1400000000000000002002 /* BotGuardLivePipelineUITests.swift in Sources */,
 				AA1500000000000000002002 /* SIDPlaybackStallingUITests.swift in Sources */,
-				0CFB9D11EA3C947600000004 /* BotGuardWVAdaptiveUITests.swift in Sources */,
 				0CFB9D11EA3C947600000002 /* SIDScrubberUITests.swift in Sources */,
 				AA1600000000000000002002 /* WKHLSReplayRegressionUITests.swift in Sources */,
 				AA1700000000000000002002 /* WrongVideoRegressionUITests.swift in Sources */,

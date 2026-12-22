@@ -15,7 +15,7 @@ struct StreamProbe: Sendable {
 
     private enum Failure: Error { case verdict(Verdict) }
 
-    let session: URLSession
+    let session: TrafficSession
     var timeout: TimeInterval = 8
 
     func check(_ stream: ResolvedStream) async -> Verdict {
@@ -101,7 +101,7 @@ struct StreamProbe: Sendable {
     }
 
     private func data(_ url: URL, _ headers: [String: String]) async throws -> Data {
-        let (data, response) = try await session.data(for: request(url, headers))
+        let (data, response) = try await session.data(for: request(url, headers), .streamAddress)
         try accept(response)
         return data
     }
@@ -112,7 +112,7 @@ struct StreamProbe: Sendable {
 
     /// Нужен только ответ сервера: тело обрывается сразу после заголовков.
     private func status(_ url: URL, _ headers: [String: String]) async throws {
-        let (bytes, response) = try await session.bytes(for: request(url, headers))
+        let (bytes, response) = try await session.bytes(for: request(url, headers), .streamAddress)
         bytes.task.cancel()
         try accept(response)
     }

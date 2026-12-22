@@ -19,13 +19,7 @@ struct iPocketTubeTVApp: App {
 
     init() {
         let settingsStore = SettingsStore()
-        let poTokenProvider: (any PoTokenProvider)? = {
-            if let url = settingsStore.settings.poTokenServiceURL {
-                return ServerPoTokenProvider(serviceURL: url)
-            }
-            return BotGuardClient()
-        }()
-        let api = InnerTubeAPI(authToken: nil, poTokenProvider: poTokenProvider)
+        let api = InnerTubeAPI()
         _api                 = State(initialValue: api)
         _authService         = State(initialValue: AuthService())
         _browseViewModel     = State(initialValue: BrowseViewModel(api: api))

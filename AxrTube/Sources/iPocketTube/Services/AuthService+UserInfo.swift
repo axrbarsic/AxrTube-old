@@ -34,7 +34,7 @@ extension AuthService {
             ]
         ]
         req.httpBody = try JSONSerialization.data(withJSONObject: body)
-        let (data, response) = try await URLSession.shared.data(for: req)
+        let (data, response) = try await TrafficSession.shared.data(for: req, .account)
         guard isCurrentAuthGeneration(expectedGeneration), !Task.isCancelled else {
             throw CancellationError()
         }

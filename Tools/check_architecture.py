@@ -17,6 +17,14 @@ RULES = [
      "звуковую сессию приложения знает только DeviceAudioSystem"),
     (r"\bMPNowPlayingInfoCenter\b", {"NowPlayingController.swift", "TOSPlayerViewModel+NowPlaying.swift"},
      "экран блокировки обновляет только NowPlayingController"),
+    (r"\bURLSession\(|\bURLSession\.shared\b", {"TrafficSession.swift", "PlaylistDownloadBackend.swift"},
+     "в сеть выходит только TrafficSession: у запроса должно быть назначение"),
+    (r"(?<!\w)AsyncImage\(", {"GatedAsyncImage.swift"}, "картинки загружает GatedAsyncImage: он знает о режиме"),
+    (r"\bcombatMode\b", {"AppSettings.swift", "PlaybackPolicy.swift", "SettingsStore.swift", "VideoDownloadService.swift",
+                         "RootView.swift", "YTSettingsView.swift", "YTTopBar.swift", "YTHomeFeedView.swift", "YTVideoCard.swift",
+                         "GatedAsyncImage.swift", "VideoCardView.swift", "ThumbnailFillView.swift", "MiniPlayerView.swift",
+                         "PlayerView+YTSettings.swift", "PlayerView+Watch.swift", "PlayerView+Lifecycle.swift"},
+     "плеер и службы спрашивают PlaybackPolicy, а не настройку режима"),
 ]
 
 

@@ -33,12 +33,12 @@ public actor YouTubeClientCredentialsFetcher {
     )
 
     private var cached: YouTubeClientCredentials?
-    private let session: URLSession
+    private let session: TrafficSession
 
     public init() {
         let config = URLSessionConfiguration.default
         config.timeoutIntervalForRequest = 15
-        self.session = URLSession(configuration: config, delegate: TrafficMeterDelegate.shared, delegateQueue: nil)
+        self.session = TrafficSession(configuration: config)
     }
 
     /// Returns credentials, using the cache when available.
@@ -131,7 +131,7 @@ public actor YouTubeClientCredentialsFetcher {
     }
 
     private func fetchText(request: URLRequest) async -> String? {
-        guard let (data, response) = try? await session.data(for: request),
+        guard let (data, response) = try? await session.data(for: request, .account),
               let http = response as? HTTPURLResponse,
               (200..<300).contains(http.statusCode)
         else {

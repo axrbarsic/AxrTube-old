@@ -99,11 +99,11 @@ final class PlaybackQualityManager {
     @ObservationIgnored weak var delegate: (any QualityDelegate)?
     @ObservationIgnored let host: any PlaybackItemHost
     private var player: AVPlayer { host.player }
-    @ObservationIgnored let session: URLSession
+    @ObservationIgnored let session: TrafficSession
 
     // MARK: - Init
 
-    init(host: any PlaybackItemHost, session: URLSession = .shared) {
+    init(host: any PlaybackItemHost, session: TrafficSession = .shared) {
         self.host = host
         self.session = session
     }
@@ -300,7 +300,7 @@ final class PlaybackQualityManager {
         request.setValue("https://www.youtube.com", forHTTPHeaderField: "Origin")
         request.setValue("https://www.youtube.com/", forHTTPHeaderField: "Referer")
         request.timeoutInterval = 8
-        guard let (data, _) = try? await self.session.data(for: request),
+        guard let (data, _) = try? await self.session.data(for: request, .streamAddress),
               let text = String(data: data, encoding: .utf8) else {
             playerLog.notice("HLS manifest fetch failed — showing all quality options")
             return [:]

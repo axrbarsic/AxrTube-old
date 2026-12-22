@@ -14,14 +14,15 @@ struct CombatResolution: Sendable {
     static let headers = ["User-Agent": InnerTubeClients.Web.userAgent,
                           "Origin": "https://www.youtube.com", "Referer": "https://www.youtube.com/"]
 
-    static func resolve(api: InnerTubeAPI, videoID: String, preferred: String?) async throws -> Self {
+    static func resolve(api: InnerTubeAPI, videoID: String, preferred: String?,
+                        session: TrafficSession = .shared) async throws -> Self {
         let info = try await api.fetchStartupPlayerInfo(videoId: videoID)
         guard info.video.id == videoID else { throw URLError(.badServerResponse) }
         var master = ""
         if let url = info.hlsURL, url.scheme == "https" {
             var request = URLRequest(url: url, timeoutInterval: 20)
             request.allHTTPHeaderFields = headers
-            let (data, response) = try await URLSession.shared.data(for: request)
+            let (data, response) = try await session.data(for: request, .streamAddress)
             guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
             master = String(decoding: data, as: UTF8.self)
         }
@@ -165,7 +166,7 @@ extension PlaybackViewModel {
 
     /// Текст запрашивается только при открытой стенограмме.
     func loadCombatTranscriptIfNeeded() async {
-        guard settings.combatMode, let video = currentVideo, captionsManager.captionCues.isEmpty,
+        guard settings.policy.defersExtras, let video = currentVideo, captionsManager.captionCues.isEmpty,
               captionsManager.selectedCaption == nil else { return }
         let session = session
         if availableCaptions.isEmpty,
@@ -178,7 +179,7 @@ extension PlaybackViewModel {
 
     /// Рекомендации (~100–250 КБ) запрашиваются, только когда они понадобились.
     func loadCombatRecommendations() async {
-        guard settings.combatMode, relatedVideos.isEmpty, let video = currentVideo else { return }
+        guard settings.policy.defersExtras, relatedVideos.isEmpty, let video = currentVideo else { return }
         let session = session
         var found = (try? await api.fetchNextInfo(videoId: video.id))?.relatedVideos ?? []
         if found.isEmpty, !video.title.isEmpty { found = (try? await api.search(query: video.title))?.videos ?? [] }

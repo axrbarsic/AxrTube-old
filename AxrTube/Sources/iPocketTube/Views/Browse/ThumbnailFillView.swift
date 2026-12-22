@@ -114,7 +114,7 @@ final class RemoteImageLoader: @unchecked Sendable {
     private let lock = NSLock()
     private var inFlight: [URL: Task<UIImage?, Never>] = [:]
     private var failedAt: [URL: Date] = [:]
-    private let session: URLSession
+    private let session: TrafficSession
 
     private init() {
         memory.totalCostLimit = 80 * 1024 * 1024
@@ -123,7 +123,7 @@ final class RemoteImageLoader: @unchecked Sendable {
         config.requestCachePolicy = .returnCacheDataElseLoad
         config.timeoutIntervalForRequest = 15
         config.httpMaximumConnectionsPerHost = 8
-        session = URLSession(configuration: config)
+        session = TrafficSession(configuration: config)
     }
 
     func cached(_ url: URL) -> UIImage? {
@@ -132,7 +132,7 @@ final class RemoteImageLoader: @unchecked Sendable {
 
     /// Боевой режим включён: уже начатые загрузки тоже останавливаются.
     func cancelTransfers() {
-        session.getAllTasks { $0.forEach { $0.cancel() } }
+        session.cancelTransfers()
     }
 
     func image(for url: URL) async -> UIImage? {
@@ -160,7 +160,7 @@ final class RemoteImageLoader: @unchecked Sendable {
         lock.withLock {
             inFlight[url] = nil
             // Отказ боевого режима не ошибка: после него ссылку надо пробовать сразу.
-            if image == nil, !TrafficGate.isCombat { failedAt[url] = Date() } else { failedAt[url] = nil }
+            if image == nil, PlaybackPolicy.current.allows(.artwork) { failedAt[url] = Date() } else { failedAt[url] = nil }
         }
         if let image {
             let cost = Int(image.size.width * image.size.height * image.scale * image.scale * 4)
@@ -170,10 +170,10 @@ final class RemoteImageLoader: @unchecked Sendable {
 
     private func download(_ url: URL) async -> UIImage? {
         for attempt in 0..<3 {
-            let cacheOnly = TrafficGate.isCombat
+            let cacheOnly = !PlaybackPolicy.current.allows(.artwork)
             do {
                 let request = URLRequest(url: url, cachePolicy: cacheOnly ? .returnCacheDataDontLoad : .returnCacheDataElseLoad)
-                let (data, response) = try await session.data(for: request)
+                let (data, response) = try await session.data(for: request, .artwork)
                 let status = (response as? HTTPURLResponse)?.statusCode ?? 200
                 // 404/410 are final (missing size variant); retry only transient errors.
                 if status == 404 || status == 410 { return nil }

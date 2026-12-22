@@ -287,7 +287,8 @@ public actor VideoPublicationDateEnricher {
         resolver: @escaping @Sendable (String) async -> Date?
     ) async -> [Video] {
         let missingIDs = Array(Set(videos.compactMap { $0.publishedAt == nil ? $0.id : nil })).sorted()
-        guard !missingIDs.isEmpty else { return videos }
+        // Дата требует запроса на каждый ролик. Отказ режима не запоминается как неудача.
+        guard !missingIDs.isEmpty, PlaybackPolicy.current.allows(.enrichment) else { return videos }
 
         var resolved: [String: Date] = [:]
         var attempted = Set<String>()

@@ -103,7 +103,7 @@ struct AuthenticatedTrackingURLsTests {
     private func makeAPI(authToken: String? = "fake-token") -> InnerTubeAPI {
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [StubURLProtocol.self]
-        let session = URLSession(configuration: config)
+        let session = TrafficSession(configuration: config)
         return InnerTubeAPI(authToken: authToken, session: session)
     }
 

@@ -83,7 +83,7 @@ final class NowPlayingController {
     private func loadArtwork(_ url: URL, videoID: String, generation: UInt64) {
         artworkTask?.cancel()
         artworkTask = Task { [weak self] in
-            guard let (data, _) = try? await URLSession.shared.data(from: url),
+            guard let (data, _) = try? await TrafficSession.shared.data(from: url, .artwork),
                   let image = UIImage(data: data), let self, !Task.isCancelled,
                   self.source.accepts(generation: generation, itemKey: videoID) else { return }
             self.artwork = image

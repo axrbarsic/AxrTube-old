@@ -25,14 +25,14 @@ extension InnerTubeAPI {
     public func fetchCommentsPage(videoId: String) async throws -> CommentsPage {
         var body = makeBody(client: webClientContext)
         body["videoId"] = videoId
-        let nextData = try await post(endpoint: "next", body: body)
+        let nextData = try await post(endpoint: "next", body: body, for: .comments)
         guard let token = parseCommentsContinuationToken(from: nextData) else { return .empty }
         return try await fetchCommentsPage(continuation: token)
     }
 
     /// A following page, a different sort order, or a reply thread.
     public func fetchCommentsPage(continuation: String) async throws -> CommentsPage {
-        let data = try await post(endpoint: "next", body: makeBody(client: webClientContext, continuationToken: continuation))
+        let data = try await post(endpoint: "next", body: makeBody(client: webClientContext, continuationToken: continuation), for: .comments)
         return CommentsPageParser.page(from: data, comments: parseComments(from: data), text: { self.extractText($0) })
     }
 }

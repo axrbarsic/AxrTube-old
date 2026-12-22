@@ -143,12 +143,12 @@ extension HLSCachingProxy {
     /// Плейлист дорожки: обычный HLS или собранный по индексу прямого файла.
     func fetchPlaylist(_ url: URL, headers: [String: String], allowsMobileNetwork: Bool = true) async throws -> Data {
         guard DirectFileHLS.isFile(url) else {
-            return try await fetch(url, headers: headers, allowsMobileNetwork: allowsMobileNetwork).0
+            return try await fetch(url, .streamAddress, headers: headers, allowsMobileNetwork: allowsMobileNetwork).0
         }
         var length = DirectFileHLS.firstRead
         for _ in 0..<4 {
             let part = DirectFileHLS.url(url, range: 0...(length - 1))
-            let (data, _) = try await fetch(part, headers: headers, allowsMobileNetwork: allowsMobileNetwork)
+            let (data, _) = try await fetch(part, .streamAddress, headers: headers, allowsMobileNetwork: allowsMobileNetwork)
             switch DirectFileHLS.parse(data) {
             case .index(let index) where index.initLength > 0:
                 return Data(DirectFileHLS.playlist(url, index: index).utf8)

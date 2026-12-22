@@ -56,7 +56,7 @@ final class CombatRecoveryState {
 extension PlaybackViewModel {
     /// Вызывается вместо снятия ролика с воспроизведения. `false` — обычная обработка.
     func recoverCombatItem(_ item: AVPlayerItem) -> Bool {
-        guard settings.combatMode, player.currentItem === item, currentVideo != nil,
+        guard settings.policy.keepsSource, player.currentItem === item, currentVideo != nil,
               (item.asset as? AVURLAsset)?.url.isFileURL != true else { return false }
         scheduleCombatRecovery()
         return true
@@ -65,7 +65,7 @@ extension PlaybackViewModel {
     /// Пересобирает звук с той же секунды. Намеренную паузу не снимает:
     /// `requestPlaybackStart` проверяет желание пользователя сам.
     func scheduleCombatRecovery() {
-        guard settings.combatMode, let video = currentVideo, combatRecovery.task == nil else { return }
+        guard settings.policy.keepsSource, let video = currentVideo, combatRecovery.task == nil else { return }
         let state = combatRecovery
         if Date().timeIntervalSince(state.lastFailure) > CombatRetryPolicy.healthyInterval { state.attempts = 0 }
         state.lastFailure = Date()
@@ -116,7 +116,7 @@ extension PlaybackViewModel {
     /// Возврат на экран или кнопка Play после исчерпанных попыток.
     /// `true` — плеер пуст, и дальше его ведёт восстановление.
     func resumeCombatIfIdle(userInitiated: Bool) -> Bool {
-        guard settings.combatMode, player.currentItem == nil, currentVideo != nil, parkedVideoId == nil,
+        guard settings.policy.keepsSource, player.currentItem == nil, currentVideo != nil, parkedVideoId == nil,
               isLoading || error != nil else { return false }
         if userInitiated { _ = route.interruption.userRequestedPlay() }
         guard error != nil, userInitiated || route.allowsPlayback else { return true }

@@ -119,7 +119,7 @@ extension TOSPlayerViewModel: WebPlaybackAudioRecoveryDelegate {
                 cachedArtworkVideoID = videoId
                 cachedArtwork = nil
                 Task { [weak self, url = thumbnailURL, videoID = videoId] in
-                    guard let (data, _) = try? await URLSession.shared.data(from: url),
+                    guard let (data, _) = try? await TrafficSession.shared.data(from: url, .artwork),
                           let image = UIImage(data: data) else { return }
                     await MainActor.run { [weak self] in
                         guard let self, self.cachedArtworkVideoID == videoID else { return }

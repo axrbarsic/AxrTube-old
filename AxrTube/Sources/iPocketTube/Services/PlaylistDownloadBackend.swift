@@ -143,11 +143,7 @@ final class PlaylistDownloadBackend: NSObject, @unchecked Sendable,
         // Kept aligned with Brave Playlist's file downloader. The range header
         // avoids probe-only responses, while the playback session identifier
         // keeps a CDN request internally coherent across redirects.
-        var request = PlaylistDownloadPolicy.fileRequest(
-            url: url,
-            userAgent: userAgent,
-            playbackSessionID: UUID().uuidString
-        )
+        var request = PlaylistDownloadPolicy.fileRequest(url: url, userAgent: userAgent, playbackSessionID: UUID().uuidString)
         if let journal = try? rangeJournal(videoID: video.id, url: url) {
             if journal.isComplete {
                 publishCompletion(id: video.id, location: journal.dataURL, kind: .file, sessionID: nil)
@@ -172,7 +168,7 @@ final class PlaylistDownloadBackend: NSObject, @unchecked Sendable,
         task.taskDescription = PlaylistTaskIdentity(kind: .file, videoID: video.id).taskDescription
         tasksByVideo[video.id] = task
         task.priority = URLSessionTask.lowPriority
-        if !playbackPressure { task.resume() }
+        if !holdsTransfers { task.resume() }
     }
 
     func startHLS(video: Video, url: URL, userAgent: String, wifiOnly: Bool) {
@@ -189,8 +185,12 @@ final class PlaylistDownloadBackend: NSObject, @unchecked Sendable,
         task.taskDescription = PlaylistTaskIdentity(kind: .hls, videoID: video.id).taskDescription
         tasksByVideo[video.id] = task
         task.priority = URLSessionTask.lowPriority
-        if !playbackPressure { task.resume() }
+        if !holdsTransfers { task.resume() }
     }
+
+    /// Фоновые сессии система ведёт сама, мимо `TrafficSession`, поэтому политика
+    /// спрашивается перед каждым запуском.
+    private var holdsTransfers: Bool { playbackPressure || !PlaybackPolicy.current.allows(.download) }
 
     func setPlaybackPressure(_ pressured: Bool) {
         lock.withLock {
@@ -198,7 +198,7 @@ final class PlaylistDownloadBackend: NSObject, @unchecked Sendable,
             playbackPressure = pressured
             for task in tasksByVideo.values {
                 if pressured, task.state == .running { task.suspend() }
-                if !pressured, task.state == .suspended { task.resume() }
+                if !holdsTransfers, task.state == .suspended { task.resume() }
             }
         }
     }
@@ -266,8 +266,8 @@ final class PlaylistDownloadBackend: NSObject, @unchecked Sendable,
                 self.tasksByVideo[videoID] = task
                 accumulator.insert(videoID)
                 self.emit(.restored(videoID: videoID, progress: task.progress.fractionCompleted))
-                if task.state == .running, self.playbackPressure { task.suspend() }
-                if task.state == .suspended, !self.playbackPressure { task.resume() }
+                if task.state == .running, self.holdsTransfers { task.suspend() }
+                if task.state == .suspended, !self.holdsTransfers { task.resume() }
             }
         }
         for id in BackgroundSession.allCases {

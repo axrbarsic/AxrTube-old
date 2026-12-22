@@ -15,7 +15,7 @@ extension PlaybackViewModel {
     /// Uses `.immediate` priority so it jumps ahead of speculative card prefetches.
     /// Safe to call multiple times for the same video — the cache deduplicates.
     func prefetchQueueVideo(at index: Int) {
-        guard !settings.combatMode else { return }
+        guard settings.policy.allows(.preload) else { return }
         let queue = currentQueue
         let sponsorCats = settings.activeSponsorCategories
         let token = currentAuthToken
@@ -72,7 +72,7 @@ extension PlaybackViewModel {
     }
 
     private func playNextFromSuggestions() {
-        if settings.combatMode, relatedVideos.isEmpty {
+        if settings.policy.defersExtras, relatedVideos.isEmpty {
             navigationTask = session.run { [self] in
                 try await session.wait { await self.loadCombatRecommendations() }
                 guard !relatedVideos.isEmpty else { return }
@@ -170,7 +170,7 @@ extension PlaybackViewModel {
     /// is enabled, otherwise autoplays the first related video if autoplay is
     /// enabled, otherwise marks the video as ended.
     private func autoplayFromRecommendations() {
-        if settings.combatMode, relatedVideos.isEmpty, settings.autoplayEnabled || settings.shuffleEnabled {
+        if settings.policy.defersExtras, relatedVideos.isEmpty, settings.autoplayEnabled || settings.shuffleEnabled {
             let intent = route.interruption.generation
             navigationTask = session.run { [self] in
                 try await session.wait { await self.loadCombatRecommendations() }

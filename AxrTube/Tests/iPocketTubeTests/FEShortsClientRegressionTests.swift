@@ -87,7 +87,7 @@ struct FEShortsClientRegressionTests {
     private func makeTestAPI(authToken: String) -> InnerTubeAPI {
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [BodyCapturingURLProtocol.self]
-        let session = URLSession(configuration: config)
+        let session = TrafficSession(configuration: config)
         return InnerTubeAPI(authToken: authToken, session: session)
     }
 

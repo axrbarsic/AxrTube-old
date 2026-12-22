@@ -11,8 +11,10 @@ extension HLSCachingProxy {
         preferredRendition: String? = nil, fileMaster: String? = nil, expectedPin: UUID? = nil, allowsMobileNetwork: Bool = true,
         mayContinue: @Sendable () async -> Bool = { NetworkPathObserver.shared.isAvailable }
     ) async {
+        // Закреплённый ролик сохраняется на телефон, остальное — задел на «следующее».
+        let purpose: TrafficPurpose = expectedPin == nil ? .preload : .download
         guard await canPrefetch(videoID, expectedPin: expectedPin, check: mayContinue),
-              let (masterData, _) = try? await fetch(masterURL, headers: headers, allowsMobileNetwork: allowsMobileNetwork),
+              let (masterData, _) = try? await fetch(masterURL, purpose, headers: headers, allowsMobileNetwork: allowsMobileNetwork),
               await canPrefetch(videoID, expectedPin: expectedPin, check: mayContinue),
               var master = String(data: masterData, encoding: .utf8) else { return }
         if let fileMaster, let voice = HLSAudioVoice.entries(in: master, base: masterURL).first?.url {
@@ -61,7 +63,7 @@ extension HLSCachingProxy {
                 let name = HLSPlaylistText.resourceName(url, rendition: key)
                 if await cache.hasNamed(video: videoID, name: name) { continue }
                 guard await canPrefetch(videoID, expectedPin: expectedPin, check: mayContinue),
-                      let (data, _) = try? await fetch(url, headers: headers, allowsMobileNetwork: allowsMobileNetwork),
+                      let (data, _) = try? await fetch(url, purpose, headers: headers, allowsMobileNetwork: allowsMobileNetwork),
                       await canPrefetch(videoID, expectedPin: expectedPin, check: mayContinue),
                       await cache.storeNamed(data, video: videoID, name: name, expectedPin: expectedPin) else { break }
             }
@@ -70,7 +72,7 @@ extension HLSCachingProxy {
                 defer { start += info.segmentDurations[index] }
                 guard start < seconds, await canPrefetch(videoID, expectedPin: expectedPin, check: mayContinue) else { break }
                 if await cache.hasSegment(video: videoID, rendition: key, index: index) { continue }
-                guard let (segment, _) = try? await fetch(url, headers: headers, allowsMobileNetwork: allowsMobileNetwork),
+                guard let (segment, _) = try? await fetch(url, purpose, headers: headers, allowsMobileNetwork: allowsMobileNetwork),
                       await canPrefetch(videoID, expectedPin: expectedPin, check: mayContinue),
                       await cache.storeSegment(segment, video: videoID, rendition: key, index: index,
                                                expectedPin: expectedPin) else { break }

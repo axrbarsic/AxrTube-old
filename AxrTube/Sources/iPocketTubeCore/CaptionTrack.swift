@@ -62,9 +62,9 @@ public struct CaptionCue: Codable, Equatable, Hashable, Sendable {
 /// Downloads and parses a WebVTT subtitle track.
 /// Designed as an `actor` so concurrent fetches are safe.
 public actor WebVTTParser {
-    private let session: URLSession
+    private let session: TrafficSession
 
-    public init(session: URLSession = .shared) {
+    public init(session: TrafficSession = .shared) {
         self.session = session
     }
 
@@ -72,7 +72,7 @@ public actor WebVTTParser {
     public func fetchCues(from url: URL) async throws -> [CaptionCue] {
         var request = URLRequest(url: url)
         request.setValue("text/vtt, */*", forHTTPHeaderField: "Accept")
-        let (data, response) = try await session.data(for: request)
+        let (data, response) = try await session.data(for: request, .transcript)
         if let response = response as? HTTPURLResponse,
            !(200...299).contains(response.statusCode) {
             throw URLError(.badServerResponse)

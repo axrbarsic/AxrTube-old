@@ -125,7 +125,7 @@ extension PlaybackViewModel {
     /// На слабой сети один сегмент боевого режима может идти дольше 15 секунд.
     var startupTimeout: Duration {
         if isFullyCached && currentItemIsProxied { return .seconds(5) }
-        return .seconds(settings.combatMode ? 60 : 15)
+        return settings.policy.startTimeout
     }
 
     func cancelPlaybackProgressWatch() {

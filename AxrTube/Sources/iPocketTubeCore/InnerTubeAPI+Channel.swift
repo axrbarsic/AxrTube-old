@@ -20,7 +20,7 @@ extension InnerTubeAPI {
         var body = makeBody(client: webClientContext)
         body["browseId"] = resolvedId
         tubeLog.notice("fetchChannel browseId=\(resolvedId, privacy: .public)")
-        let data = try await post(endpoint: "browse", body: body)
+        let data = try await post(endpoint: "browse", body: body, for: .catalog)
         return try parseChannel(from: data, channelId: resolvedId)
     }
 
@@ -39,7 +39,7 @@ extension InnerTubeAPI {
         var body = makeBody(client: webClientContext)
         body["browseId"] = resolvedId
         body["params"] = "EgVhYm91dA=="  // About tab — header only, no video grid
-        let data = try await post(endpoint: "browse", body: body)
+        let data = try await post(endpoint: "browse", body: body, for: .artwork)
         let (channel, _) = try parseChannel(from: data, channelId: resolvedId)
         return channel.thumbnailURL
     }
@@ -52,7 +52,7 @@ extension InnerTubeAPI {
         }
         let videosParams = (body["params"] as? String) ?? "nil"
         tubeLog.notice("fetchChannelVideos browseId=\(channelId, privacy: .public) hasContinuation=\(continuationToken != nil, privacy: .public) params=\(videosParams, privacy: .public)")
-        let data = try await post(endpoint: "browse", body: body)
+        let data = try await post(endpoint: "browse", body: body, for: .catalog)
         return try parseVideoGroup(from: data, title: nil)
     }
 
@@ -79,7 +79,7 @@ extension InnerTubeAPI {
         body["url"] = handleURL
         tubeLog.notice("resolveChannelHandle url=\(handleURL, privacy: .public)")
         do {
-            let data = try await post(endpoint: "navigation/resolve_url", body: body)
+            let data = try await post(endpoint: "navigation/resolve_url", body: body, for: .catalog)
             // Standard shape: { "endpoint": { "browseEndpoint": { "browseId": "UCxxx" } } }
             let endpoint = data["endpoint"] as? [String: Any]
             if let browseId = (endpoint?["browseEndpoint"] as? [String: Any])?["browseId"] as? String,
@@ -111,7 +111,7 @@ extension InnerTubeAPI {
         var body = makeBody(client: webClientContext)
         body["query"] = query
         body["params"] = "EgIQAg%3D%3D" // search filter: channels only
-        let data = try await post(endpoint: "search", body: body)
+        let data = try await post(endpoint: "search", body: body, for: .catalog)
         let targetPath = "/" + handle.lowercased()
 
         var found: String? = nil

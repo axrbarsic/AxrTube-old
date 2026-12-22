@@ -100,7 +100,7 @@ extension PlaybackViewModel {
                 requestPlaybackStart(expectedItem: item, reason: "\(source) nudge")
             case .escalate:
                 // Перезагрузка выбросила бы недокачанный сегмент.
-                if settings.combatMode, now.timeIntervalSince(started) < 60 { continue }
+                if now.timeIntervalSince(started) < settings.policy.stallPatience { continue }
                 guard sourceSearchTask == nil, let video = currentVideo else { return }
                 playerLog.notice("[stall] \(source): stuck online after \(nudges) nudges — reloading stream")
                 let error = NSError(

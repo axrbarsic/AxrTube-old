@@ -23,7 +23,7 @@ extension AuthService {
             "scope":         scope,
         ])
 
-        let (data, response) = try await URLSession.shared.data(for: req)
+        let (data, response) = try await TrafficSession.shared.data(for: req, .account)
         guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
             throw AuthError.deviceCodeRequestFailed
         }
@@ -116,7 +116,7 @@ extension AuthService {
             "grant_type":    "http://oauth.net/grant_type/device/1.0",
         ])
 
-        let (data, response) = try await URLSession.shared.data(for: req)
+        let (data, response) = try await TrafficSession.shared.data(for: req, .account)
         guard isCurrentAuthGeneration(generation), !Task.isCancelled else {
             throw CancellationError()
         }

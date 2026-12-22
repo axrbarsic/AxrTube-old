@@ -27,7 +27,7 @@ extension InnerTubeAPI {
         }
         guard let url = URL(string: "https://www.youtube.com/") else { return nil }
         do {
-            let (data, _) = try await session.data(from: url)
+            let (data, _) = try await session.data(from: url, .streamAddress)
             // "STS" appears at byte ~606 KB in YouTube's homepage — scan the full page.
             guard let html = String(data: data, encoding: .utf8) else { return nil }
             let pattern = #""STS"\s*:\s*(\d+)"#
@@ -50,7 +50,7 @@ extension InnerTubeAPI {
 
     // MARK: - Body builders
 
-    func makeBody(client: [String: Any], continuationToken: String? = nil, includeVisitorData: Bool = false, includePoToken: Bool = false) -> [String: Any] {
+    func makeBody(client: [String: Any], continuationToken: String? = nil, includeVisitorData: Bool = false) -> [String: Any] {
         var body: [String: Any] = ["context": client]
         if let token = continuationToken {
             body["continuation"] = token
@@ -58,712 +58,188 @@ extension InnerTubeAPI {
         if includeVisitorData, let visitor = visitorData {
             body["visitorData"] = visitor
         }
-        if includePoToken, let pot = poToken {
-            body["serviceIntegrityDimensions"] = ["poToken": pot]
-        }
         return body
     }
 
     // MARK: - Attestation
 
-    /// Fetches a proof-of-origin attestation token via YouTube's att/get endpoint.
-    /// Sends the TV client context + Bearer auth + contentBindingContext so YouTube
-    /// can confirm the request originates from a legitimate TV session.
-    /// The returned `attestationToken` is included as `serviceIntegrityDimensions.poToken`
-    /// in subsequent TV auth player requests — YouTube may then return `hlsManifestUrl`
-    /// or standard CDN adaptive URLs rather than the SABR-only streaming response.
-    /// Returns nil silently on any failure so callers are unaffected.
+    /// Подтверждение TV-сессии из `att/get`; уходит в `serviceIntegrityDimensions`
+    /// следующего запроса TV-клиента. Без него запрос просто идёт как раньше.
     func fetchAttestationToken(videoId: String) async -> String? {
         guard let token = authToken else { return nil }
-        // Use playerBaseURL (googleapis.com) — www.youtube.com rejects Bearer tokens
-        // with 400, same as all other authenticated requests (see postTV).
-        guard let url = playerBaseURL.appendingPathComponent("att/get") as URL? else { return nil }
-        var request = URLRequest(url: url)
-        request.httpMethod = "POST"
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue(InnerTubeClients.TV.nameID, forHTTPHeaderField: "X-YouTube-Client-Name")
-        request.setValue(InnerTubeClients.TV.version, forHTTPHeaderField: "X-YouTube-Client-Version")
-        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        request.timeoutInterval = 8
         var clientFields = (tvClientContext["client"] as? [String: Any]) ?? [:]
-        if let vd = visitorData { clientFields["visitorData"] = vd }
-        var body: [String: Any] = ["context": ["client": clientFields]]
-        body["contentBindingContext"] = ["videoId": videoId]
-        request.httpBody = try? JSONSerialization.data(withJSONObject: body)
-        do {
-            let (data, response) = try await session.data(for: request)
-            let statusCode = (response as? HTTPURLResponse)?.statusCode ?? 0
-            guard (200..<300).contains(statusCode),
-                  let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-                tubeLog.notice("att/get: statusCode=\(statusCode, privacy: .public) — no JSON")
-                return nil
-            }
-            // Log top-level keys so we can see the real field name if it differs.
-            let topKeys = Array(json.keys.prefix(8))
-            tubeLog.notice("att/get: HTTP \(statusCode, privacy: .public) keys: \(topKeys, privacy: .public)")
-            guard let attToken = json["attestationToken"] as? String, !attToken.isEmpty else {
-                tubeLog.notice("att/get: no attestationToken in response keys=\(topKeys, privacy: .public)")
-                return nil
-            }
-            tubeLog.notice("att/get: ✅ attestationToken obtained (len=\(attToken.count, privacy: .public))")
-            return attToken
-        } catch {
-            tubeLog.notice("att/get: failed — \(error, privacy: .public)")
-            return nil
-        }
+        if let visitorData { clientFields["visitorData"] = visitorData }
+        let json = try? await send(
+            "att/get", to: playerBaseURL, client: InnerTubeClients.TV.nameID, InnerTubeClients.TV.version,
+            headers: ["Authorization": "Bearer \(token)"], timeout: 8,
+            body: ["context": ["client": clientFields], "contentBindingContext": ["videoId": videoId]], for: .streamAddress
+        )
+        return (json?["attestationToken"] as? String).flatMap { $0.isEmpty ? nil : $0 }
     }
 
     // MARK: - Transport
 
-    /// Player requests use the iOS client UA, googleapis.com base, and no auth header.
-    func postPlayer(body: [String: Any]) async throws -> [String: Any] {
-        guard var comps = URLComponents(url: playerBaseURL.appendingPathComponent("player"), resolvingAgainstBaseURL: false) else {
-            throw APIError.invalidURL("player")
-        }
-        comps.queryItems = [URLQueryItem(name: "key", value: apiKey)]
-        guard let url = comps.url else { throw APIError.invalidURL("player") }
-        var request = URLRequest(url: url)
-        request.httpMethod = "POST"
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue(iosUserAgent, forHTTPHeaderField: "User-Agent")
-        request.setValue(InnerTubeClients.iOS.nameID, forHTTPHeaderField: "X-YouTube-Client-Name")
-        request.setValue(InnerTubeClients.iOS.version, forHTTPHeaderField: "X-YouTube-Client-Version")
-        request.httpBody = try JSONSerialization.data(withJSONObject: body)
-        let playerVideoId = body["videoId"] as? String ?? ""
-        tubeLog.notice("POST /player (iOS) videoId=\(playerVideoId, privacy: .public)")
-        let (data, response) = try await session.data(for: request)
-        let statusCode = (response as? HTTPURLResponse)?.statusCode ?? 0
-        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
-            tubeLog.error("❌ HTTP \(statusCode, privacy: .public) for /player")
-            throw APIError.httpError(statusCode)
-        }
-        guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            tubeLog.error("❌ Non-dictionary JSON root for /player")
-            throw APIError.decodingError("Root JSON is not a dictionary")
-        }
-        if let error = json["error"] as? [String: Any] {
-            tubeLog.error("❌ API error in /player: \(String(describing: error["message"] ?? error), privacy: .public)")
-        } else {
-            let topKeys = Array(json.keys.prefix(6))
-            tubeLog.notice("✅ /player HTTP \(statusCode, privacy: .public) keys: \(topKeys, privacy: .public)")
-        }
-        return json
-    }
-
-    /// Authenticated iOS client player request on youtubei.googleapis.com.
-    /// Like `postPlayer` but adds a Bearer auth header when an auth token is available.
-    /// YouTube may return non-rqh=1 stream URLs and an HLS manifest for authenticated
-    /// iOS requests that it withholds from unauthenticated ones (e.g. embed-disabled videos).
-    /// Falls back to `postPlayer` (unauthenticated) if no token is stored.
-    func postPlayerAuthenticated(body: [String: Any]) async throws -> [String: Any] {
-        guard let token = authToken else {
-            return try await postPlayer(body: body)
-        }
-        guard let comps = URLComponents(url: playerBaseURL.appendingPathComponent("player"),
-                                        resolvingAgainstBaseURL: false) else {
-            throw APIError.invalidURL("player")
-        }
-        // Mirror postTV: Bearer auth on googleapis.com does not require ?key=.
-        // (Sending key= with Bearer is harmless but unnecessary; omit it like postTV does.)
-        guard let url = comps.url else { throw APIError.invalidURL("player") }
-        var request = URLRequest(url: url)
-        request.httpMethod = "POST"
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue(iosUserAgent, forHTTPHeaderField: "User-Agent")
-        request.setValue(InnerTubeClients.iOS.nameID, forHTTPHeaderField: "X-YouTube-Client-Name")
-        request.setValue(InnerTubeClients.iOS.version, forHTTPHeaderField: "X-YouTube-Client-Version")
-        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        request.httpBody = try JSONSerialization.data(withJSONObject: body)
-        let playerVideoId = body["videoId"] as? String ?? ""
-        tubeLog.notice("POST /player (iOS, auth) videoId=\(playerVideoId, privacy: .public)")
-        let (data, response) = try await session.data(for: request)
-        let statusCode = (response as? HTTPURLResponse)?.statusCode ?? 0
-        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
-            tubeLog.error("❌ HTTP \(statusCode, privacy: .public) for /player (iOS, auth)")
-            throw APIError.httpError(statusCode)
-        }
-        guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            tubeLog.error("❌ Non-dictionary JSON root for /player (iOS, auth)")
-            throw APIError.decodingError("Root JSON is not a dictionary")
-        }
-        if let error = json["error"] as? [String: Any] {
-            tubeLog.error("❌ API error in /player (iOS, auth): \(String(describing: error["message"] ?? error), privacy: .public)")
-        } else {
-            let topKeys = Array(json.keys.prefix(6))
-            tubeLog.notice("✅ /player (iOS, auth) HTTP \(statusCode, privacy: .public) keys: \(topKeys, privacy: .public)")
-        }
-        return json
-    }
-
-    /// Android VR (Oculus Quest) client player request on www.youtube.com.
-    /// Uses the correct client headers (nameID=28) so YouTube identifies the request
-    /// as an Oculus VR client. Per yt-dlp research, this client is exempt from rqh=1
-    /// PO-token enforcement that affects standard Android and iOS adaptive streams.
-    /// yt-dlp sends android_vr to www.youtube.com with the TV API key as a query param
-    /// and without an Origin header (Android apps don't send Origin). The previous version
-    /// of this function sent Origin: https://www.youtube.com without an API key — YouTube's
-    /// Android VR (Oculus Quest, clientName=ANDROID_VR, nameID=28) player request.
-    /// Uses the public Android/TV API key and includes X-Goog-Visitor-Id from the
-    /// actor's stored visitorData (populated by prior TVAuth/iOS responses). yt-dlp
-    /// bypasses bot-detection by downloading the YouTube webpage first to seed visitor
-    /// cookies; we approximate this by passing visitorData via the header.
-    func postAndroidVR(body: [String: Any]) async throws -> [String: Any] {
-        // yt-dlp android_vr uses the TV/Android API key (same value). nosec: published in yt-dlp.
-        let vrApiKey = "AIzaSyDCU8mBbAkSfXX4txZFpEpPEBoAOUMCxkU" // gitleaks:allow
-        guard var comps = URLComponents(url: baseURL.appendingPathComponent("player"),
-                                        resolvingAgainstBaseURL: false) else {
-            throw APIError.invalidURL("player")
-        }
-        comps.queryItems = [
-            URLQueryItem(name: "key", value: vrApiKey),
-            URLQueryItem(name: "prettyPrint", value: "false"),
-        ]
-        guard let url = comps.url else { throw APIError.invalidURL("player") }
-        var request = URLRequest(url: url)
-        request.httpMethod = "POST"
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        // yt-dlp sends Origin: https://www.youtube.com for android_vr (derived from
-        // api_hostname in generate_api_headers). This is required — omitting it causes
-        // YouTube to return a bot-detection LOGIN_REQUIRED response.
-        request.setValue("https://www.youtube.com", forHTTPHeaderField: "Origin")
-        request.setValue(InnerTubeClients.AndroidVR.userAgent, forHTTPHeaderField: "User-Agent")
-        request.setValue(InnerTubeClients.AndroidVR.nameID, forHTTPHeaderField: "X-YouTube-Client-Name")
-        request.setValue(InnerTubeClients.AndroidVR.version, forHTTPHeaderField: "X-YouTube-Client-Version")
-        // yt-dlp sends X-Goog-Visitor-Id populated from the YouTube webpage download.
-        // Without a valid visitor context, YouTube returns a bot-detection response.
-        // We use the visitorData captured from previous TVAuth/iOS player responses —
-        // it is in the same protobuf format and confirms we have a legitimate YouTube session.
-        if let vd = visitorData {
-            request.setValue(vd, forHTTPHeaderField: "X-Goog-Visitor-Id")
-            tubeLog.notice("POST /player [AndroidVR] using visitorData (len=\(vd.count, privacy: .public))")
-        } else {
-            tubeLog.notice("POST /player [AndroidVR] — no visitorData available (may bot-detect)")
-        }
-        // Use the shared session to carry any YouTube cookies set by previous TVAuth/iOS
-        // player responses — these help establish a legitimate session context for android_vr.
-        // (Previously used an ephemeral session which stripped all session state, causing
-        // YouTube to treat this as a raw API call from an unknown client.)
-        request.httpBody = try JSONSerialization.data(withJSONObject: body)
-        let videoId = body["videoId"] as? String ?? ""
-        tubeLog.notice("POST /player [AndroidVR] videoId=\(videoId, privacy: .public)")
-        let (data, response) = try await session.data(for: request)
-        let statusCode = (response as? HTTPURLResponse)?.statusCode ?? 0
-        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
-            tubeLog.error("❌ HTTP \(statusCode, privacy: .public) for /player [AndroidVR]")
-            throw APIError.httpError(statusCode)
-        }
-        guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            tubeLog.error("❌ Non-dictionary JSON root for /player [AndroidVR]")
-            throw APIError.decodingError("Root JSON is not a dictionary")
-        }
-        if let error = json["error"] as? [String: Any] {
-            tubeLog.error("❌ API error in /player [AndroidVR]: \(String(describing: error["message"] ?? error), privacy: .public)")
-        } else {
-            let topKeys = Array(json.keys.prefix(6))
-            tubeLog.notice("✅ /player [AndroidVR] HTTP \(statusCode, privacy: .public) keys: \(topKeys, privacy: .public)")
-        }
-        return json
-    }
-
-    /// visionOS player request using the public YouTube InnerTube API identity.
-    /// This client does not require the browser JS player for URL resolution.
-    func postVisionOS(body: [String: Any]) async throws -> [String: Any] {
-        let publicApiKey = "AIzaSyDCU8mBbAkSfXX4txZFpEpPEBoAOUMCxkU" // gitleaks:allow
-        guard var comps = URLComponents(
-            url: baseURL.appendingPathComponent("player"),
-            resolvingAgainstBaseURL: false
-        ) else {
-            throw APIError.invalidURL("player")
-        }
-        comps.queryItems = [
-            URLQueryItem(name: "key", value: publicApiKey),
-            URLQueryItem(name: "prettyPrint", value: "false"),
-        ]
-        guard let url = comps.url else { throw APIError.invalidURL("player") }
-        var request = URLRequest(url: url)
-        request.httpMethod = "POST"
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue("https://www.youtube.com", forHTTPHeaderField: "Origin")
-        request.setValue(InnerTubeClients.VisionOS.userAgent, forHTTPHeaderField: "User-Agent")
-        request.setValue(InnerTubeClients.VisionOS.nameID, forHTTPHeaderField: "X-YouTube-Client-Name")
-        request.setValue(InnerTubeClients.VisionOS.version, forHTTPHeaderField: "X-YouTube-Client-Version")
-        if let visitorData {
-            request.setValue(visitorData, forHTTPHeaderField: "X-Goog-Visitor-Id")
-        }
-        request.httpBody = try JSONSerialization.data(withJSONObject: body)
-
-        let (data, response) = try await session.data(for: request)
-        let statusCode = (response as? HTTPURLResponse)?.statusCode ?? 0
-        guard let http = response as? HTTPURLResponse,
-              (200..<300).contains(http.statusCode) else {
-            tubeLog.error("HTTP \(statusCode, privacy: .public) for /player [VisionOS]")
-            throw APIError.httpError(statusCode)
-        }
-        guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            throw APIError.decodingError("Root JSON is not a dictionary")
-        }
-        return json
-    }
-
-    /// Android client player request — used for download URL resolution.
-    /// Android client headers use googleapis.com like iOS, but with Android UA/client IDs.
-    func postAndroid(endpoint: String, body: [String: Any]) async throws -> [String: Any] {
-        guard var comps = URLComponents(url: playerBaseURL.appendingPathComponent(endpoint), resolvingAgainstBaseURL: false) else {
-            throw APIError.invalidURL(endpoint)
-        }
-        comps.queryItems = [URLQueryItem(name: "key", value: apiKey)]
-        guard let url = comps.url else { throw APIError.invalidURL(endpoint) }
-        var request = URLRequest(url: url)
-        request.httpMethod = "POST"
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue(InnerTubeClients.Android.userAgent, forHTTPHeaderField: "User-Agent")
-        request.setValue(InnerTubeClients.Android.nameID, forHTTPHeaderField: "X-YouTube-Client-Name")
-        request.setValue(InnerTubeClients.Android.version, forHTTPHeaderField: "X-YouTube-Client-Version")
-        request.httpBody = try JSONSerialization.data(withJSONObject: body)
-        let videoId = body["videoId"] as? String ?? ""
-        tubeLog.notice("POST /\(endpoint, privacy: .public) [Android] videoId=\(videoId, privacy: .public)")
-        let (data, response) = try await session.data(for: request)
-        let statusCode = (response as? HTTPURLResponse)?.statusCode ?? 0
-        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
-            tubeLog.error("❌ HTTP \(statusCode, privacy: .public) for /\(endpoint, privacy: .public) [Android]")
-            throw APIError.httpError(statusCode)
-        }
-        guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            tubeLog.error("❌ Non-dictionary JSON root for /\(endpoint, privacy: .public) [Android]")
-            throw APIError.decodingError("Root JSON is not a dictionary")
-        }
-        if let error = json["error"] as? [String: Any] {
-            tubeLog.error("❌ API error in /\(endpoint, privacy: .public) [Android]: \(String(describing: error["message"] ?? error), privacy: .public)")
-        } else {
-            let topKeys = Array(json.keys.prefix(6))
-            tubeLog.notice("✅ /\(endpoint, privacy: .public) [Android] HTTP \(statusCode, privacy: .public) keys: \(topKeys, privacy: .public)")
-        }
-        return json
-    }
-
-    func post(endpoint: String, body: [String: Any], useAuth: Bool = false) async throws -> [String: Any] {
-        guard var comps = URLComponents(url: baseURL.appendingPathComponent(endpoint), resolvingAgainstBaseURL: false) else {
-            throw APIError.invalidURL(endpoint)
-        }
-        let resolvedToken = useAuth ? authToken : nil
-        if resolvedToken == nil {
-            comps.queryItems = [URLQueryItem(name: "key", value: apiKey)]
-        }
-        guard let url = comps.url else { throw APIError.invalidURL(endpoint) }
-        var request = URLRequest(url: url)
-        request.httpMethod = "POST"
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue("https://www.youtube.com", forHTTPHeaderField: "Origin")
-        request.setValue(InnerTubeClients.Web.nameID, forHTTPHeaderField: "X-YouTube-Client-Name")
-        request.setValue(InnerTubeClients.Web.version, forHTTPHeaderField: "X-YouTube-Client-Version")
-        if let token = resolvedToken {
-            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        }
-        request.httpBody = try JSONSerialization.data(withJSONObject: body)
-        let authLabel = resolvedToken != nil ? "yes" : "no"
-        tubeLog.notice("POST /\(endpoint, privacy: .public) [WEB] auth=\(authLabel, privacy: .public)")
-        let (data, response) = try await session.data(for: request)
-        let statusCode = (response as? HTTPURLResponse)?.statusCode ?? 0
-        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
-            tubeLog.error("❌ HTTP \(statusCode, privacy: .public) for /\(endpoint, privacy: .public)")
-            throw APIError.httpError(statusCode)
-        }
-        guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            tubeLog.error("❌ Non-dictionary JSON root for /\(endpoint, privacy: .public)")
-            throw APIError.decodingError("Root JSON is not a dictionary")
-        }
-        let topKeys = Array(json.keys.prefix(6))
-        if let error = json["error"] as? [String: Any] {
-            tubeLog.error("❌ API error in /\(endpoint, privacy: .public): \(String(describing: error["message"] ?? error), privacy: .public)")
-        } else {
-            tubeLog.notice("✅ /\(endpoint, privacy: .public) HTTP \(statusCode, privacy: .public) keys: \(topKeys, privacy: .public)")
-        }
-        return json
-    }
-
-    /// WEB_CREATOR (YouTube Studio) player request.
-    /// Per yt-dlp documentation, this client is exempt from rqh=1 CDN enforcement —
-    /// adaptive stream URLs returned do NOT require a pot= proof-of-origin token.
-    /// Uses nameID=62 so YouTube identifies the request as the Studio creator client.
-    ///
-    /// Endpoint: www.youtube.com (same as MWEB/WebSafari — WEB_CREATOR is a web client).
-    /// Auth: SAPISIDHASH when available (computed from the SAPISID cookie obtained via
-    ///   the OAuthLogin/MergeSession flow after TV device sign-in).
-    ///   • googleapis.com + Bearer → HTTP 400 INVALID_ARGUMENT (WEB_CREATOR not supported there)
-    ///   • www.youtube.com + Bearer → HTTP 400 (expects SAPISID, not OAuth2 Bearer)
-    ///   • www.youtube.com + SAPISIDHASH → 200 with rqh=0 adaptive streams ✓
-    ///   • www.youtube.com + no auth → 200 + LOGIN_REQUIRED (no streamingData)
-    func postWebCreator(body: [String: Any]) async throws -> [String: Any] {
-        guard var comps = URLComponents(url: baseURL.appendingPathComponent("player"),
-                                        resolvingAgainstBaseURL: false) else {
-            throw APIError.invalidURL("player")
-        }
-        comps.queryItems = [URLQueryItem(name: "key", value: apiKey)]
-        guard let url = comps.url else { throw APIError.invalidURL("player") }
-        var request = URLRequest(url: url)
-        request.httpMethod = "POST"
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue("https://www.youtube.com", forHTTPHeaderField: "Origin")
-        // Chrome desktop UA — WEB_CREATOR is identified as a studio/web client.
-        request.setValue("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36,gzip(gfe)", forHTTPHeaderField: "User-Agent")
-        request.setValue(InnerTubeClients.WebCreator.nameID, forHTTPHeaderField: "X-YouTube-Client-Name")
-        request.setValue(InnerTubeClients.WebCreator.version, forHTTPHeaderField: "X-YouTube-Client-Version")
-        // SAPISIDHASH auth: `Authorization: SAPISIDHASH {timestamp}_{sha1("{ts} {SAPISID} {origin}")}`
-        // This is the yt-dlp web-client auth scheme — the only scheme www.youtube.com accepts
-        // for web client nameIDs. Falls through to unauthenticated (LOGIN_REQUIRED) when absent.
-        if let sid = sapisid {
-            request.setValue(InnerTubeAPI.sapisidhash(sapisid: sid), forHTTPHeaderField: "Authorization")
-            request.setValue("1", forHTTPHeaderField: "X-Origin")
-        } else if let token = authToken {
-            // Fallback: Bearer token + X-Goog-AuthUser header — the auth scheme yt-dlp uses
-            // when it has an OAuth token but no browser-cookie SAPISID.
-            // www.youtube.com accepts Bearer on web clients when X-Goog-AuthUser is present.
-            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-            request.setValue("0", forHTTPHeaderField: "X-Goog-AuthUser")
-        }
-        let authStatus: String
-        if sapisid != nil { authStatus = "SAPISIDHASH" }
-        else if authToken != nil { authStatus = "Bearer+AuthUser" }
-        else { authStatus = "unauthenticated" }
-        request.httpBody = try JSONSerialization.data(withJSONObject: body)
-        let videoId = body["videoId"] as? String ?? ""
-        tubeLog.notice("POST /player [WebCreator] videoId=\(videoId, privacy: .public) auth=\(authStatus, privacy: .public)")
-        let (data, response) = try await session.data(for: request)
-        let statusCode = (response as? HTTPURLResponse)?.statusCode ?? 0
-        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
-            var errSummary = ""
-            if let j = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-               let err = j["error"] as? [String: Any] {
-                let code = err["code"] ?? ""
-                let msg = (err["message"] as? String ?? "").prefix(120)
-                let status = err["status"] ?? ""
-                errSummary = "code=\(code) status=\(status) msg=\(msg)"
-            } else {
-                errSummary = String(data: data.prefix(120), encoding: .utf8) ?? "(non-utf8)"
-            }
-            tubeLog.error("❌ HTTP \(statusCode, privacy: .public) for /player [WebCreator] err=\(errSummary, privacy: .public)")
-            throw APIError.httpError(statusCode)
-        }
-        guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            tubeLog.error("❌ Non-dictionary JSON root for /player [WebCreator]")
-            throw APIError.decodingError("Root JSON is not a dictionary")
-        }
-        if let error = json["error"] as? [String: Any] {
-            tubeLog.error("❌ API error in /player [WebCreator]: \(String(describing: error["message"] ?? error), privacy: .public)")
-        } else {
-            let topKeys = Array(json.keys.prefix(6))
-            tubeLog.notice("✅ /player [WebCreator] HTTP \(statusCode, privacy: .public) keys: \(topKeys, privacy: .public)")
-        }
-        return json
-    }
-
-    /// WEB_EMBEDDED_PLAYER (nameID=56) player request on www.youtube.com.
-    /// Replaced the deprecated TVHTML5_SIMPLY_EMBEDDED_PLAYER (nameID=85) which YouTube
-    /// blocked in 2026. Uses client headers matching nameID=56 / version from InnerTubeClients.
-    func postTVEmbedded(body: [String: Any]) async throws -> [String: Any] {
-        guard var comps = URLComponents(url: baseURL.appendingPathComponent("player"),
-                                        resolvingAgainstBaseURL: false) else {
-            throw APIError.invalidURL("player")
-        }
-        comps.queryItems = [URLQueryItem(name: "key", value: apiKey)]
-        guard let url = comps.url else { throw APIError.invalidURL("player") }
-        var request = URLRequest(url: url)
-        request.httpMethod = "POST"
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue("https://www.youtube.com", forHTTPHeaderField: "Origin")
-        // WEB_EMBEDDED_PLAYER is a web client — use a browser UA so YouTube treats the
-        // request as a legitimate iframe embed and returns hlsManifestUrl in streamingData.
-        request.setValue(InnerTubeClients.Web.userAgent, forHTTPHeaderField: "User-Agent")
-        request.setValue(InnerTubeClients.TVEmbedded.nameID,
-                         forHTTPHeaderField: "X-YouTube-Client-Name")
-        request.setValue(InnerTubeClients.TVEmbedded.version,
-                         forHTTPHeaderField: "X-YouTube-Client-Version")
-        request.httpBody = try JSONSerialization.data(withJSONObject: body)
-        let videoId = body["videoId"] as? String ?? ""
-        tubeLog.notice("POST /player [TVEmbedded] videoId=\(videoId, privacy: .public)")
-        let (data, response) = try await session.data(for: request)
-        let statusCode = (response as? HTTPURLResponse)?.statusCode ?? 0
-        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
-            tubeLog.error("❌ HTTP \(statusCode, privacy: .public) for /player [TVEmbedded]")
-            throw APIError.httpError(statusCode)
-        }
-        guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            tubeLog.error("❌ Non-dictionary JSON root for /player [TVEmbedded]")
-            throw APIError.decodingError("Root JSON is not a dictionary")
-        }
-        if let error = json["error"] as? [String: Any] {
-            tubeLog.error("❌ API error in /player [TVEmbedded]: \(String(describing: error["message"] ?? error), privacy: .public)")
-        } else {
-            let topKeys = Array(json.keys.prefix(6))
-            tubeLog.notice("✅ /player [TVEmbedded] HTTP \(statusCode, privacy: .public) keys: \(topKeys, privacy: .public)")
-        }
-        return json
-    }
-
-    /// MWEB (m.youtube.com, iPad Safari, nameID=2) player request on www.youtube.com.
-    /// Uses the mobile web client which per yt-dlp does not require a PO Token for HLS
-    /// (`required=False`) and has no embed restriction — returns `hlsManifestUrl` for a
-    /// wider set of videos than WEB_EMBEDDED_PLAYER.
-    func postMWEB(body: [String: Any]) async throws -> [String: Any] {
-        guard var comps = URLComponents(url: baseURL.appendingPathComponent("player"),
-                                        resolvingAgainstBaseURL: false) else {
-            throw APIError.invalidURL("player")
-        }
-        comps.queryItems = [URLQueryItem(name: "key", value: apiKey)]
-        guard let url = comps.url else { throw APIError.invalidURL("player") }
-        var request = URLRequest(url: url)
-        request.httpMethod = "POST"
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue("https://www.youtube.com", forHTTPHeaderField: "Origin")
-        request.setValue(InnerTubeClients.MWEB.userAgent, forHTTPHeaderField: "User-Agent")
-        request.setValue(InnerTubeClients.MWEB.nameID, forHTTPHeaderField: "X-YouTube-Client-Name")
-        request.setValue(InnerTubeClients.MWEB.version, forHTTPHeaderField: "X-YouTube-Client-Version")
-        // Note: www.youtube.com uses cookie-based auth, not Bearer tokens.
-        // Sending Authorization: Bearer causes HTTP 400. Auth is omitted here.
-        request.httpBody = try JSONSerialization.data(withJSONObject: body)
-        let videoId = body["videoId"] as? String ?? ""
-        tubeLog.notice("POST /player [MWEB] videoId=\(videoId, privacy: .public)")
-        let (data, response) = try await session.data(for: request)
-        let statusCode = (response as? HTTPURLResponse)?.statusCode ?? 0
-        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
-            tubeLog.error("❌ HTTP \(statusCode, privacy: .public) for /player [MWEB]")
-            throw APIError.httpError(statusCode)
-        }
-        guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            tubeLog.error("❌ Non-dictionary JSON root for /player [MWEB]")
-            throw APIError.decodingError("Root JSON is not a dictionary")
-        }
-        if let error = json["error"] as? [String: Any] {
-            tubeLog.error("❌ API error in /player [MWEB]: \(String(describing: error["message"] ?? error), privacy: .public)")
-        } else {
-            let topKeys = Array(json.keys.prefix(6))
-            tubeLog.notice("✅ /player [MWEB] HTTP \(statusCode, privacy: .public) keys: \(topKeys, privacy: .public)")
-        }
-        return json
-    }
-
-    /// WEB client with macOS Safari UA — mirrors yt-dlp's `web_safari` client (nameID=1).
-    /// Unlike the Chrome-UA WEB client, this returns `hlsManifestUrl` for non-embeddable
-    /// videos. Uses the same www.youtube.com endpoint as postMWEB; no Bearer auth
-    /// (cookie-based auth in yt-dlp, but HLS manifest works without auth for VOD).
-    func postWebSafari(
-        body: [String: Any],
-        visitorIdOverride: String? = nil,
-        explicitBearerToken: String? = nil
+    /// Единственная отправка JSON в InnerTube. Клиенты ниже отличаются только
+    /// адресом, заголовками и способом входа.
+    private func send(
+        _ endpoint: String, to base: URL, client: String, _ version: String,
+        query: [String: String] = [:], headers: [String: String?] = [:], timeout: TimeInterval? = nil,
+        body: [String: Any], for purpose: TrafficPurpose
     ) async throws -> [String: Any] {
-        guard var comps = URLComponents(url: baseURL.appendingPathComponent("player"),
-                                        resolvingAgainstBaseURL: false) else {
-            throw APIError.invalidURL("player")
+        guard var comps = URLComponents(url: base.appendingPathComponent(endpoint), resolvingAgainstBaseURL: false) else {
+            throw APIError.invalidURL(endpoint)
         }
-        comps.queryItems = [URLQueryItem(name: "key", value: apiKey)]
-        guard let url = comps.url else { throw APIError.invalidURL("player") }
+        if !query.isEmpty {
+            comps.queryItems = query.sorted { $0.key < $1.key }.map { URLQueryItem(name: $0.key, value: $0.value) }
+        }
+        guard let url = comps.url else { throw APIError.invalidURL(endpoint) }
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
+        if let timeout { request.timeoutInterval = timeout }
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue("https://www.youtube.com", forHTTPHeaderField: "Origin")
-        request.setValue(InnerTubeClients.WebSafari.userAgent, forHTTPHeaderField: "User-Agent")
-        request.setValue(InnerTubeClients.WebSafari.nameID, forHTTPHeaderField: "X-YouTube-Client-Name")
-        request.setValue(InnerTubeClients.WebSafari.version, forHTTPHeaderField: "X-YouTube-Client-Version")
-        // fix9: SAPISID auth for postWebSafari.
-        // When SAPISID is available (recovered from WKWebView propagated cookies), use
-        // SAPISIDHASH auth so YouTube treats the request as authenticated — returning rqh=0
-        // adaptive stream URLs that the CDN serves without pot= enforcement.
-        // Without auth, YouTube returns rqh=1 URLs that require pot= and still 403 on the
-        // CDN probe when match=false (webVD ≠ apiVD). With SAPISID, Path A wins reliably.
-        // Falls back to Bearer+AuthUser (same as yt-dlp web OAuth pattern) when SAPISID is nil.
-        let authStatus: String
-        if let token = explicitBearerToken {
-            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-            request.setValue("0", forHTTPHeaderField: "X-Goog-AuthUser")
-            authStatus = "ExplicitBearer"
-        } else if let sid = sapisid {
-            request.setValue(InnerTubeAPI.sapisidhash(sapisid: sid), forHTTPHeaderField: "Authorization")
-            request.setValue("1", forHTTPHeaderField: "X-Origin")
-            authStatus = "SAPISIDHASH"
-        } else if let token = authToken {
-            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-            request.setValue("0", forHTTPHeaderField: "X-Goog-AuthUser")
-            authStatus = "Bearer+AuthUser"
-        } else {
-            authStatus = "unauthenticated"
-        }
-        // Use the override visitor ID (from WKWebView guide call) when provided, so the
-        // X-Goog-Visitor-Id header matches the context.client.visitorData in the body and
-        // the minted BotGuard pot= token identifier — required for CDN URL validation.
-        let effectiveVD = visitorIdOverride ?? visitorData
-        if let vd = effectiveVD {
-            request.setValue(vd, forHTTPHeaderField: "X-Goog-Visitor-Id")
-        }
+        request.setValue(client, forHTTPHeaderField: "X-YouTube-Client-Name")
+        request.setValue(version, forHTTPHeaderField: "X-YouTube-Client-Version")
+        for (name, value) in headers { if let value { request.setValue(value, forHTTPHeaderField: name) } }
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
-        let videoId = body["videoId"] as? String ?? ""
-        tubeLog.notice("POST /player [WebSafari] videoId=\(videoId, privacy: .public) auth=\(authStatus, privacy: .public)")
-        let (data, response) = try await session.data(for: request)
-        let statusCode = (response as? HTTPURLResponse)?.statusCode ?? 0
-        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
-            tubeLog.error("❌ HTTP \(statusCode, privacy: .public) for /player [WebSafari]")
-            throw APIError.httpError(statusCode)
+
+        let (data, response) = try await session.data(for: request, purpose)
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+        let failure = (json?["error"] as? [String: Any])?["message"] as? String
+        guard (200..<300).contains(status) else {
+            tubeLog.error("❌ /\(endpoint, privacy: .public) client=\(client, privacy: .public) HTTP \(status, privacy: .public) \(failure ?? "", privacy: .public)")
+            throw APIError.httpError(status)
         }
-        guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            tubeLog.error("❌ Non-dictionary JSON root for /player [WebSafari]")
-            throw APIError.decodingError("Root JSON is not a dictionary")
-        }
-        if let error = json["error"] as? [String: Any] {
-            tubeLog.error("❌ API error in /player [WebSafari]: \(String(describing: error["message"] ?? error), privacy: .public)")
+        guard let json else { throw APIError.decodingError("Root JSON is not a dictionary") }
+        if let failure {
+            tubeLog.error("❌ /\(endpoint, privacy: .public) client=\(client, privacy: .public): \(failure, privacy: .public)")
         } else {
-            let topKeys = Array(json.keys.prefix(6))
-            tubeLog.notice("✅ /player [WebSafari] HTTP \(statusCode, privacy: .public) keys: \(topKeys, privacy: .public)")
+            tubeLog.notice("✅ /\(endpoint, privacy: .public) client=\(client, privacy: .public)")
         }
         return json
     }
 
-    /// WEB client (nameID=1) on www.youtube.com authenticated with Bearer + X-Goog-AuthUser:0.
-    /// Mirrors yt-dlp's `web` OAuth client pattern — for signed-in users YouTube returns
-    /// adaptive stream URLs without `rqh=1`, so no PO token is needed.
-    /// Throws `APIError.notAuthenticated` when no `authToken` is present.
+    private static let origin = "https://www.youtube.com"
+    /// Ключ Android/TV-клиентов; опубликован в yt-dlp.
+    private static let androidKey = "AIzaSyDCU8mBbAkSfXX4txZFpEpPEBoAOUMCxkU" // gitleaks:allow
+
+    // MARK: Клиенты плеера
+
+    /// iOS: googleapis.com без входа.
+    func postPlayer(body: [String: Any], for purpose: TrafficPurpose = .streamAddress) async throws -> [String: Any] {
+        try await send("player", to: playerBaseURL, client: InnerTubeClients.iOS.nameID, InnerTubeClients.iOS.version,
+                       query: ["key": apiKey], headers: ["User-Agent": iosUserAgent], body: body, for: purpose)
+    }
+
+    /// iOS со входом. Для роликов с запретом встраивания YouTube отдаёт потоки только так.
+    func postPlayerAuthenticated(body: [String: Any]) async throws -> [String: Any] {
+        guard let token = authToken else { return try await postPlayer(body: body) }
+        return try await send("player", to: playerBaseURL, client: InnerTubeClients.iOS.nameID, InnerTubeClients.iOS.version,
+                              headers: ["User-Agent": iosUserAgent, "Authorization": "Bearer \(token)"],
+                              body: body, for: .streamAddress)
+    }
+
+    /// Android VR. Без `Origin` и visitorData YouTube принимает запрос за бота.
+    func postAndroidVR(body: [String: Any]) async throws -> [String: Any] {
+        try await send("player", to: baseURL, client: InnerTubeClients.AndroidVR.nameID, InnerTubeClients.AndroidVR.version,
+                       query: ["key": Self.androidKey, "prettyPrint": "false"],
+                       headers: ["Origin": Self.origin, "User-Agent": InnerTubeClients.AndroidVR.userAgent,
+                                 "X-Goog-Visitor-Id": visitorData],
+                       body: body, for: .streamAddress)
+    }
+
+    func postVisionOS(body: [String: Any]) async throws -> [String: Any] {
+        try await send("player", to: baseURL, client: InnerTubeClients.VisionOS.nameID, InnerTubeClients.VisionOS.version,
+                       query: ["key": Self.androidKey, "prettyPrint": "false"],
+                       headers: ["Origin": Self.origin, "User-Agent": InnerTubeClients.VisionOS.userAgent,
+                                 "X-Goog-Visitor-Id": visitorData],
+                       body: body, for: .streamAddress)
+    }
+
+    func postAndroid(body: [String: Any]) async throws -> [String: Any] {
+        try await send("player", to: playerBaseURL, client: InnerTubeClients.Android.nameID, InnerTubeClients.Android.version,
+                       query: ["key": apiKey], headers: ["User-Agent": InnerTubeClients.Android.userAgent],
+                       body: body, for: .streamAddress)
+    }
+
+    /// WEB_CREATOR (YouTube Studio): вход через SAPISIDHASH, иначе Bearer с X-Goog-AuthUser.
+    func postWebCreator(body: [String: Any]) async throws -> [String: Any] {
+        var headers: [String: String?] = [
+            "Origin": Self.origin,
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36,gzip(gfe)",
+        ]
+        headers.merge(webAuthHeaders()) { $1 }
+        return try await send("player", to: baseURL, client: InnerTubeClients.WebCreator.nameID, InnerTubeClients.WebCreator.version,
+                              query: ["key": apiKey], headers: headers, body: body, for: .streamAddress)
+    }
+
+    /// WEB_EMBEDDED_PLAYER: с браузерным User-Agent YouTube возвращает `hlsManifestUrl`.
+    func postTVEmbedded(body: [String: Any]) async throws -> [String: Any] {
+        try await send("player", to: baseURL, client: InnerTubeClients.TVEmbedded.nameID, InnerTubeClients.TVEmbedded.version,
+                       query: ["key": apiKey], headers: ["Origin": Self.origin, "User-Agent": InnerTubeClients.Web.userAgent],
+                       body: body, for: .streamAddress)
+    }
+
+    /// MWEB. Bearer здесь не отправляется: www.youtube.com отвечает на него 400.
+    func postMWEB(body: [String: Any]) async throws -> [String: Any] {
+        try await send("player", to: baseURL, client: InnerTubeClients.MWEB.nameID, InnerTubeClients.MWEB.version,
+                       query: ["key": apiKey], headers: ["Origin": Self.origin, "User-Agent": InnerTubeClients.MWEB.userAgent],
+                       body: body, for: .streamAddress)
+    }
+
+    /// WEB с User-Agent Safari: отдаёт `hlsManifestUrl` и для роликов без встраивания.
+    func postWebSafari(body: [String: Any], explicitBearerToken: String? = nil,
+                       for purpose: TrafficPurpose = .streamAddress) async throws -> [String: Any] {
+        var headers: [String: String?] = ["Origin": Self.origin, "User-Agent": InnerTubeClients.WebSafari.userAgent,
+                                          "X-Goog-Visitor-Id": visitorData]
+        let auth: [String: String?] = explicitBearerToken.map { ["Authorization": "Bearer \($0)", "X-Goog-AuthUser": "0"] }
+            ?? webAuthHeaders()
+        headers.merge(auth) { $1 }
+        return try await send("player", to: baseURL, client: InnerTubeClients.WebSafari.nameID, InnerTubeClients.WebSafari.version,
+                              query: ["key": apiKey], headers: headers, body: body, for: purpose)
+    }
+
+    /// WEB со входом по Bearer: адреса дорожек приходят без `rqh=1`.
     func postWebAuthenticated(body: [String: Any]) async throws -> [String: Any] {
         guard let token = authToken else { throw APIError.notAuthenticated }
-        guard var comps = URLComponents(url: baseURL.appendingPathComponent("player"),
-                                        resolvingAgainstBaseURL: false) else {
-            throw APIError.invalidURL("player")
-        }
-        comps.queryItems = [URLQueryItem(name: "key", value: apiKey)]
-        guard let url = comps.url else { throw APIError.invalidURL("player") }
-        var request = URLRequest(url: url)
-        request.httpMethod = "POST"
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue("https://www.youtube.com", forHTTPHeaderField: "Origin")
-        request.setValue(InnerTubeClients.Web.userAgent, forHTTPHeaderField: "User-Agent")
-        request.setValue(InnerTubeClients.Web.nameID, forHTTPHeaderField: "X-YouTube-Client-Name")
-        request.setValue(InnerTubeClients.Web.version, forHTTPHeaderField: "X-YouTube-Client-Version")
-        // yt-dlp web OAuth pattern: Bearer + X-Goog-AuthUser:0 for www.youtube.com endpoints.
-        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        request.setValue("0", forHTTPHeaderField: "X-Goog-AuthUser")
-        if let vd = visitorData {
-            request.setValue(vd, forHTTPHeaderField: "X-Goog-Visitor-Id")
-        }
-        request.httpBody = try JSONSerialization.data(withJSONObject: body)
-        let videoId = body["videoId"] as? String ?? ""
-        tubeLog.notice("POST /player [WebAuth] videoId=\(videoId, privacy: .public)")
-        let (data, response) = try await session.data(for: request)
-        let statusCode = (response as? HTTPURLResponse)?.statusCode ?? 0
-        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
-            var errSummary = ""
-            if let j = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-               let err = j["error"] as? [String: Any] {
-                let code = err["code"] ?? ""
-                let msg = (err["message"] as? String ?? "").prefix(120)
-                let status = err["status"] ?? ""
-                errSummary = "code=\(code) status=\(status) msg=\(msg)"
-            } else {
-                errSummary = String(data: data.prefix(120), encoding: .utf8) ?? "(non-utf8)"
-            }
-            tubeLog.error("❌ HTTP \(statusCode, privacy: .public) for /player [WebAuth] err=\(errSummary, privacy: .public)")
-            throw APIError.httpError(statusCode)
-        }
-        guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            tubeLog.error("❌ Non-dictionary JSON root for /player [WebAuth]")
-            throw APIError.decodingError("Root JSON is not a dictionary")
-        }
-        if let error = json["error"] as? [String: Any] {
-            tubeLog.error("❌ API error in /player [WebAuth]: \(String(describing: error["message"] ?? error), privacy: .public)")
-        } else {
-            let topKeys = Array(json.keys.prefix(6))
-            tubeLog.notice("✅ /player [WebAuth] HTTP \(statusCode, privacy: .public) keys: \(topKeys, privacy: .public)")
-        }
-        return json
+        return try await send("player", to: baseURL, client: InnerTubeClients.Web.nameID, InnerTubeClients.Web.version,
+                              query: ["key": apiKey],
+                              headers: ["Origin": Self.origin, "User-Agent": InnerTubeClients.Web.userAgent,
+                                        "Authorization": "Bearer \(token)", "X-Goog-AuthUser": "0",
+                                        "X-Goog-Visitor-Id": visitorData],
+                              body: body, for: .streamAddress)
     }
 
-    /// Unauthenticated TVHTML5 browse on www.youtube.com.    /// FE* category browse IDs (FEgaming, FEshorts, FEmusic, …) require the TVHTML5
-    /// client format but return 400 on youtubei.googleapis.com without a valid auth token.
-    /// Posting to www.youtube.com with TV client headers resolves this.
-    func postTVCategory(endpoint: String, body: [String: Any]) async throws -> [String: Any] {
-        guard var comps = URLComponents(url: baseURL.appendingPathComponent(endpoint),
-                                        resolvingAgainstBaseURL: false) else {
-            throw APIError.invalidURL(endpoint)
-        }
-        comps.queryItems = [URLQueryItem(name: "key", value: apiKey)]
-        guard let url = comps.url else { throw APIError.invalidURL(endpoint) }
-        var request = URLRequest(url: url)
-        request.httpMethod = "POST"
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue("https://www.youtube.com", forHTTPHeaderField: "Origin")
-        request.setValue(InnerTubeClients.TV.nameID, forHTTPHeaderField: "X-YouTube-Client-Name")
-        request.setValue(InnerTubeClients.TV.version, forHTTPHeaderField: "X-YouTube-Client-Version")
-        request.httpBody = try JSONSerialization.data(withJSONObject: body)
-        tubeLog.notice("POST /\(endpoint, privacy: .public) [TV-category]")
-        let (data, response) = try await session.data(for: request)
-        let statusCode = (response as? HTTPURLResponse)?.statusCode ?? 0
-        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
-            tubeLog.error("❌ HTTP \(statusCode, privacy: .public) for /\(endpoint, privacy: .public) [TV-category]")
-            throw APIError.httpError(statusCode)
-        }
-        guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            tubeLog.error("❌ Non-dictionary JSON root for /\(endpoint, privacy: .public) [TV-category]")
-            throw APIError.decodingError("Root JSON is not a dictionary")
-        }
-        if let error = json["error"] as? [String: Any] {
-            tubeLog.error("❌ API error in /\(endpoint, privacy: .public) [TV-category]: \(String(describing: error["message"] ?? error), privacy: .public)")
-        } else {
-            let topKeys = Array(json.keys.prefix(6))
-            tubeLog.notice("✅ /\(endpoint, privacy: .public) [TV-category] HTTP \(statusCode, privacy: .public) keys: \(topKeys, privacy: .public)")
-        }
-        return json
+    private func webAuthHeaders() -> [String: String?] {
+        if let sapisid { return ["Authorization": Self.sapisidhash(sapisid: sapisid), "X-Origin": "1"] }
+        if let authToken { return ["Authorization": "Bearer \(authToken)", "X-Goog-AuthUser": "0"] }
+        return [:]
     }
 
-    /// Authenticated InnerTube endpoint — TVHTML5 client on youtubei.googleapis.com.
-    /// Required for subscriptions, history, playlists, and personalised home: the OAuth
-    /// token issued by the TV device-code flow is matched to this client. The WEB client
-    /// on www.youtube.com rejects Bearer tokens (returns 400).
-    ///
-    /// Android alignment: when Bearer token is present, no ?key= param is sent
-    /// (mirrors RetrofitOkHttpHelper — authHeaders non-empty → skip key, apply Bearer headers).
-    /// When unauthenticated, the WEB key is used as on all other clients.
-    func postTV(
-        endpoint: String,
-        body: [String: Any],
-        useAuth: Bool = true,
-        explicitBearerToken: String? = nil
-    ) async throws -> [String: Any] {
-        guard var comps = URLComponents(url: playerBaseURL.appendingPathComponent(endpoint),
-                                        resolvingAgainstBaseURL: false) else {
-            throw APIError.invalidURL(endpoint)
-        }
-        // Android: no ?key= when Bearer present; WEB key for unauthenticated.
-        // `explicitBearerToken` lets callers bypass actor-state and supply a token directly.
-        let resolvedToken = explicitBearerToken ?? (useAuth ? authToken : nil)
-        let shouldAuthenticate = resolvedToken != nil
-        if !shouldAuthenticate {
-            comps.queryItems = [URLQueryItem(name: "key", value: apiKey)]
-        }
-        guard let url = comps.url else { throw APIError.invalidURL(endpoint) }
-        var request = URLRequest(url: url)
-        request.httpMethod = "POST"
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue(InnerTubeClients.TV.nameID, forHTTPHeaderField: "X-YouTube-Client-Name")
-        request.setValue(InnerTubeClients.TV.version, forHTTPHeaderField: "X-YouTube-Client-Version")
-        if let token = resolvedToken {
-            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        }
-        request.httpBody = try JSONSerialization.data(withJSONObject: body)
-        let authLabel = shouldAuthenticate ? "yes" : "no"
-        tubeLog.notice("POST /\(endpoint, privacy: .public) [TV] auth=\(authLabel, privacy: .public)")
-        let (data, response) = try await session.data(for: request)
-        let statusCode = (response as? HTTPURLResponse)?.statusCode ?? 0
-        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
-            tubeLog.error("❌ HTTP \(statusCode, privacy: .public) for /\(endpoint, privacy: .public) [TV]")
-            throw APIError.httpError(statusCode)
-        }
-        guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            tubeLog.error("❌ Non-dictionary JSON root for /\(endpoint, privacy: .public) [TV]")
-            throw APIError.decodingError("Root JSON is not a dictionary")
-        }
-        if let error = json["error"] as? [String: Any] {
-            tubeLog.error("❌ API error in /\(endpoint, privacy: .public) [TV]: \(String(describing: error["message"] ?? error), privacy: .public)")
-        } else {
-            let topKeys = Array(json.keys.prefix(6))
-            tubeLog.notice("✅ /\(endpoint, privacy: .public) [TV] HTTP \(statusCode, privacy: .public) keys: \(topKeys, privacy: .public)")
-        }
-        return json
+    // MARK: Остальные запросы
+
+    func post(endpoint: String, body: [String: Any], useAuth: Bool = false, for purpose: TrafficPurpose) async throws -> [String: Any] {
+        let token = useAuth ? authToken : nil
+        return try await send(endpoint, to: baseURL, client: InnerTubeClients.Web.nameID, InnerTubeClients.Web.version,
+                              query: token == nil ? ["key": apiKey] : [:],
+                              headers: ["Origin": Self.origin, "Authorization": token.map { "Bearer \($0)" }],
+                              body: body, for: purpose)
+    }
+
+    /// TV-клиент на www.youtube.com без входа: разделы FE* на googleapis.com отвечают 400.
+    func postTVCategory(endpoint: String, body: [String: Any], for purpose: TrafficPurpose) async throws -> [String: Any] {
+        try await send(endpoint, to: baseURL, client: InnerTubeClients.TV.nameID, InnerTubeClients.TV.version,
+                       query: ["key": apiKey], headers: ["Origin": Self.origin], body: body, for: purpose)
+    }
+
+    /// TV-клиент на googleapis.com: к нему привязан ключ входа с кодом на экране.
+    /// С Bearer параметр `key` не отправляется.
+    func postTV(endpoint: String, body: [String: Any], useAuth: Bool = true, explicitBearerToken: String? = nil,
+                for purpose: TrafficPurpose) async throws -> [String: Any] {
+        let token = explicitBearerToken ?? (useAuth ? authToken : nil)
+        return try await send(endpoint, to: playerBaseURL, client: InnerTubeClients.TV.nameID, InnerTubeClients.TV.version,
+                              query: token == nil ? ["key": apiKey] : [:],
+                              headers: ["Authorization": token.map { "Bearer \($0)" }], body: body, for: purpose)
     }
 }
 

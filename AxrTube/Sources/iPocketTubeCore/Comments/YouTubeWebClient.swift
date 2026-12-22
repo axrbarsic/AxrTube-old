@@ -20,7 +20,7 @@ public actor YouTubeWebClient {
     private(set) var session: YouTubeWebSession?
     /// Persists cookie rotations (Keychain lives in the app target).
     private var persist: (@Sendable (YouTubeWebSession?) -> Void)?
-    private let http: URLSession
+    private let http: TrafficSession
     private let log = Logger(subsystem: "com.void.ipockettube.app", category: "WebComments")
 
     public init(configuration: URLSessionConfiguration = .ephemeral) {
@@ -28,7 +28,7 @@ public actor YouTubeWebClient {
         config.httpCookieStorage = nil
         config.httpShouldSetCookies = false
         config.timeoutIntervalForRequest = 25
-        http = URLSession(configuration: config, delegate: TrafficMeterDelegate.shared, delegateQueue: nil)
+        http = TrafficSession(configuration: config)
     }
 
     public func configure(session: YouTubeWebSession?, persist: @escaping @Sendable (YouTubeWebSession?) -> Void) {
@@ -69,7 +69,7 @@ public actor YouTubeWebClient {
         var payload = body
         payload["context"] = Self.context()
         request.httpBody = try JSONSerialization.data(withJSONObject: payload)
-        let (data, response) = try await http.data(for: request)
+        let (data, response) = try await http.data(for: request, .comments)
         guard let httpResponse = response as? HTTPURLResponse else { throw Failure.decoding }
         absorbCookies(httpResponse)
         guard (200..<300).contains(httpResponse.statusCode) else {

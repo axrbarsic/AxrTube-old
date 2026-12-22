@@ -197,7 +197,7 @@ public actor VideoPreloadCache {
     ) {
         // Global kill-switch: DebugFlags.cachingDisabled covers both the hardcoded flag
         // and the --uitesting-disable-prefetch launch argument.
-        if DebugFlags.cachingDisabled || TrafficGate.isCombat { return }
+        if DebugFlags.cachingDisabled || !PlaybackPolicy.current.allows(.preload) { return }
         // Playlist IDs are not video IDs — skip them to avoid wasted /player calls.
         let isPlaylistId = videoId == "WL" || videoId == "LL" || videoId.hasPrefix("PL")
         if isPlaylistId { return }
@@ -291,12 +291,12 @@ public actor VideoPreloadCache {
             guard prefetchTasks[request.videoId] == nil else { continue }
             activeWorkerCount += 1
             let task = Task(priority: .background) {
-                await self.runPrefetch(
-                    videoId: request.videoId,
-                    sponsorCategories: request.sponsorCategories,
-                    authToken: request.authToken,
-                    authGeneration: request.authGeneration
-                )
+                await TrafficSession.$scope.withValue(.preload) {
+                    await self.runPrefetch(
+                        videoId: request.videoId, sponsorCategories: request.sponsorCategories,
+                        authToken: request.authToken, authGeneration: request.authGeneration
+                    )
+                }
                 self.prefetchTasks.removeValue(forKey: request.videoId)
                 self.activeWorkerCount = max(0, self.activeWorkerCount - 1)
                 self.drainQueue()

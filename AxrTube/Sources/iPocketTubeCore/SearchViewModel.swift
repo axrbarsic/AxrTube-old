@@ -226,7 +226,7 @@ public final class SearchViewModel {
     private func schedulePublicationEnrichment(generation: UInt) {
         publicationTask?.cancel()
         // Точная дата требует запроса на каждый ролик; в боевом режиме хватает даты из выдачи.
-        guard !TrafficGate.isCombat else { return }
+        guard PlaybackPolicy.current.allows(.enrichment) else { return }
         let snapshot = results
         let expectedIDs = snapshot.map(\.id)
         publicationTask = Task { [weak self, api] in
@@ -363,7 +363,7 @@ public final class ChannelViewModel {
 
     private func schedulePublicationEnrichment() {
         publicationTask?.cancel()
-        guard !TrafficGate.isCombat else { return }
+        guard PlaybackPolicy.current.allows(.enrichment) else { return }
         let snapshot = videos
         let expectedIDs = snapshot.map(\.id)
         publicationTask = Task { [weak self, api] in

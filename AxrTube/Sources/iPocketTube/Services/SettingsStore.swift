@@ -136,7 +136,7 @@ public final class SettingsStore {
     /// Режим публикует только основное хранилище приложения, не временные копии.
     private func publishTrafficMode() {
         guard defaults === UserDefaults.standard else { return }
-        TrafficGate.setCombat(settings.combatMode)
+        PlaybackPolicy.apply(settings.policy)
         #if canImport(UIKit)
         if settings.combatMode { RemoteImageLoader.shared.cancelTransfers() }
         #endif

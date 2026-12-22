@@ -9,7 +9,7 @@ private let qualityLog = CrashlyticsLogger(category: "Quality")
 extension PlaybackViewModel {
 
     public func selectFormat(_ format: VideoFormat?) {
-        guard !settings.combatMode else { return }
+        guard settings.policy.allowsVideo else { return }
         if let fmt = format {
             qualityLog.notice("[quality] selectFormat → \(fmt.qualityLabel) (\(fmt.codecShortLabel)) \(fmt.width)×\(fmt.height)@\(fmt.fps)fps")
         } else {

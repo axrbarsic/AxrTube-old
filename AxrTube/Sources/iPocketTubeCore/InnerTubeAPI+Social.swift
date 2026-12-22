@@ -14,7 +14,7 @@ extension InnerTubeAPI {
     public func like(videoId: String) async throws {
         var body = makeBody(client: tvClientContext)
         body["target"] = ["videoId": videoId]
-        _ = try await postTV(endpoint: "like/like", body: body)
+        _ = try await postTV(endpoint: "like/like", body: body, for: .action)
     }
 
     /// Sends a dislike for the given video (requires authentication).
@@ -22,7 +22,7 @@ extension InnerTubeAPI {
     public func dislike(videoId: String) async throws {
         var body = makeBody(client: tvClientContext)
         body["target"] = ["videoId": videoId]
-        _ = try await postTV(endpoint: "like/dislike", body: body)
+        _ = try await postTV(endpoint: "like/dislike", body: body, for: .action)
     }
 
     /// Removes any existing like or dislike for the given video (requires authentication).
@@ -30,7 +30,7 @@ extension InnerTubeAPI {
     public func removeLike(videoId: String) async throws {
         var body = makeBody(client: tvClientContext)
         body["target"] = ["videoId": videoId]
-        _ = try await postTV(endpoint: "like/removelike", body: body)
+        _ = try await postTV(endpoint: "like/removelike", body: body, for: .action)
     }
 
     /// Adds a video to the authenticated user's Watch Later playlist (id "WL").
@@ -41,7 +41,7 @@ extension InnerTubeAPI {
         var body = makeBody(client: tvClientContext)
         body["playlistId"] = "WL"
         body["actions"] = [["addedVideoId": videoId, "action": "ACTION_ADD_VIDEO"]]
-        _ = try await postTV(endpoint: "browse/edit_playlist", body: body)
+        _ = try await postTV(endpoint: "browse/edit_playlist", body: body, for: .action)
         tubeLog.notice("addToWatchLater videoId=\(videoId, privacy: .public)")
     }
 
@@ -52,7 +52,7 @@ extension InnerTubeAPI {
         var body = makeBody(client: tvClientContext)
         body["playlistId"] = "WL"
         body["actions"] = [["removedVideoId": videoId, "action": "ACTION_REMOVE_VIDEO"]]
-        _ = try await postTV(endpoint: "browse/edit_playlist", body: body)
+        _ = try await postTV(endpoint: "browse/edit_playlist", body: body, for: .action)
         tubeLog.notice("removeFromWatchLater videoId=\(videoId, privacy: .public)")
     }
 
@@ -78,7 +78,7 @@ extension InnerTubeAPI {
         let token = try watchLaterBearer(expectedAuthGeneration: expectedAuthGeneration)
         var body = makeBody(client: tvClientContext, continuationToken: continuationToken)
         if continuationToken == nil { body["browseId"] = "VLWL" }
-        let response = try await postTV(endpoint: "browse", body: body, explicitBearerToken: token)
+        let response = try await postTV(endpoint: "browse", body: body, explicitBearerToken: token, for: .catalog)
         try Task.checkCancellation()
         _ = try watchLaterBearer(expectedAuthGeneration: expectedAuthGeneration)
         guard response["error"] == nil else {
@@ -111,7 +111,7 @@ extension InnerTubeAPI {
         var body = makeBody(client: tvClientContext)
         body["playlistId"] = "WL"
         body["actions"] = [action]
-        let response = try await postTV(endpoint: "browse/edit_playlist", body: body, explicitBearerToken: token)
+        let response = try await postTV(endpoint: "browse/edit_playlist", body: body, explicitBearerToken: token, for: .action)
         try Task.checkCancellation()
         _ = try watchLaterBearer(expectedAuthGeneration: expectedAuthGeneration)
         guard Self.watchLaterMutationSucceeded(response) else {
@@ -135,7 +135,7 @@ extension InnerTubeAPI {
     public func sendFeedback(token: String) async throws {
         var body = makeBody(client: tvClientContext)
         body["feedbackTokens"] = [token]
-        _ = try await postTV(endpoint: "feedback", body: body)
+        _ = try await postTV(endpoint: "feedback", body: body, for: .action)
         tubeLog.notice("sendFeedback token=\(token.prefix(20), privacy: .public)…")
     }
 
@@ -157,7 +157,7 @@ extension InnerTubeAPI {
     public func sendFeedbackForVideo(videoId: String, iconType: String) async throws {
         var body = makeBody(client: webClientContext)
         body["videoId"] = videoId
-        let nextData = try await post(endpoint: "next", body: body)
+        let nextData = try await post(endpoint: "next", body: body, for: .action)
         guard let token = parseFeedbackToken(iconType: iconType, from: nextData) else {
             tubeLog.warning("sendFeedbackForVideo: no \(iconType, privacy: .public) token in /next for videoId=\(videoId, privacy: .public)")
             return
@@ -208,15 +208,15 @@ extension InnerTubeAPI {
             // (async let cannot be used here: [String:Any] is not Sendable in Swift 6.)
             var webBody = makeBody(client: webClientContext)
             webBody["videoId"] = videoId
-            let tvData  = try await postTV(endpoint: "next", body: tvBody)
-            let webData = try await post(endpoint: "next", body: webBody)
+            let tvData  = try await postTV(endpoint: "next", body: tvBody, for: .recommendations)
+            let webData = try await post(endpoint: "next", body: webBody, for: .recommendations)
             let videos   = parseRelatedVideos(from: webData)   // WEB client has compactVideoRenderer; TV client does not
             let status   = parseLikeStatus(from: tvData)
             let chapters = parseChapters(from: webData)
             tubeLog.notice("fetchNextInfo (auth) → related=\(videos.count, privacy: .public) chapters=\(chapters.count, privacy: .public)")
             return NextInfo(relatedVideos: videos, likeStatus: status, chapters: chapters)
         } else {
-            let data     = try await post(endpoint: "next", body: tvBody)
+            let data     = try await post(endpoint: "next", body: tvBody, for: .recommendations)
             let videos   = parseRelatedVideos(from: data)
             let chapters = parseChapters(from: data)
             tubeLog.notice("fetchNextInfo (anon) → related=\(videos.count, privacy: .public) chapters=\(chapters.count, privacy: .public)")
@@ -233,13 +233,13 @@ extension InnerTubeAPI {
     public func fetchComments(videoId: String) async throws -> [Comment] {
         var body = makeBody(client: webClientContext)
         body["videoId"] = videoId
-        let nextData = try await post(endpoint: "next", body: body)
+        let nextData = try await post(endpoint: "next", body: body, for: .comments)
         guard let token = parseCommentsContinuationToken(from: nextData) else {
             tubeLog.notice("fetchComments: no comments token for videoId=\(videoId, privacy: .public)")
             return []
         }
         let commentsBody = makeBody(client: webClientContext, continuationToken: token)
-        let commentsData = try await post(endpoint: "next", body: commentsBody)
+        let commentsData = try await post(endpoint: "next", body: commentsBody, for: .comments)
         let comments = parseComments(from: commentsData)
         tubeLog.notice("fetchComments videoId=\(videoId, privacy: .public) → \(comments.count, privacy: .public) comments")
         return comments

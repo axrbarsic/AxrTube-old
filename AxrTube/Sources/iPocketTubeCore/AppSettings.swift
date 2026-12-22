@@ -189,13 +189,6 @@ public struct AppSettings: Codable {
     // MARK: DeArrow
     public var deArrowEnabled: Bool
 
-    // MARK: Network
-    /// Optional URL of a self-hosted poToken microservice (e.g. youtube-trusted-session-generator).
-    /// When set, `ServerPoTokenProvider` is wired up to `InnerTubeAPI` so poToken is injected
-    /// into every `/player` request. Nil by default — no token is sent until the user configures
-    /// a server URL (see docs/potoken.md §Step 5).
-    public var poTokenServiceURL: URL?
-
     // MARK: Audio-only mode
     /// When `true`, videos load only the audio stream and display the thumbnail.
     /// ~90% data reduction vs 1080p. Live streams are excluded automatically.
@@ -441,7 +434,6 @@ public struct AppSettings: Codable {
         preferredCaptionLanguage = nil
         autoGenerateLocalTranscripts = false
         deArrowEnabled       = false
-        poTokenServiceURL    = nil
         audioOnlyMode        = false
         offlineAutoSaveMode  = .off
         offlineStorageLimitMB = 4096
@@ -526,7 +518,6 @@ extension AppSettings {
         case preferredCaptionLanguage
         case autoGenerateLocalTranscripts
         case deArrowEnabled
-        case poTokenServiceURL
         case audioOnlyMode
         case offlineAutoSaveMode
         case offlineStorageLimitMB
@@ -593,7 +584,6 @@ extension AppSettings {
         preferredCaptionLanguage     = c.safeDecode(String?.self,           forKey: .preferredCaptionLanguage,     default: d.preferredCaptionLanguage)
         autoGenerateLocalTranscripts = c.safeDecode(Bool.self,              forKey: .autoGenerateLocalTranscripts, default: d.autoGenerateLocalTranscripts)
         deArrowEnabled               = c.safeDecode(Bool.self,              forKey: .deArrowEnabled,               default: d.deArrowEnabled)
-        poTokenServiceURL            = c.safeDecode(URL?.self,              forKey: .poTokenServiceURL,            default: d.poTokenServiceURL)
         audioOnlyMode                = migrateAudioOnly ? false : legacyAudioOnly
         watchLaterAutoDownload       = c.safeDecode(Bool.self, forKey: .watchLaterAutoDownload, default: d.watchLaterAutoDownload)
         deleteSavedAfterWatching     = c.safeDecode(Bool.self, forKey: .deleteSavedAfterWatching, default: d.deleteSavedAfterWatching)

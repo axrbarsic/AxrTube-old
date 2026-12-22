@@ -5,7 +5,7 @@ extension InnerTubeAPI {
     public func searchChannels(query: String, limit: Int = 3) async throws -> [Channel] {
         var body = makeBody(client: webClientContext)
         body["query"] = query
-        let data = try await post(endpoint: "search", body: body)
+        let data = try await post(endpoint: "search", body: body, for: .catalog)
         return Array(SearchChannelParser.channels(in: data, text: { self.extractText($0) }).prefix(limit))
     }
 }

@@ -61,7 +61,7 @@ public actor HLSCachingProxy {
 
     let cache: StreamSegmentCache
     let log = Logger(subsystem: "com.void.ipockettube.app", category: "StreamCache")
-    let http: URLSession
+    let http: TrafficSession
     var server: LoopbackHTTPServer?
     private var serverStartTask: Task<UInt16?, Never>?
     private var serverHealthTask: Task<UInt16?, Never>?
@@ -89,16 +89,15 @@ public actor HLSCachingProxy {
     public static let estimateKey = "axr.streamCache.throughput"
     let estimateStorageKey: String
 
-    public init(cache: StreamSegmentCache, configuration: URLSessionConfiguration = .default,
-                estimateKey: String = HLSCachingProxy.estimateKey) {
+    public init(cache: StreamSegmentCache, configuration: URLSessionConfiguration = .default, estimateKey: String = HLSCachingProxy.estimateKey,
+                policy: @escaping @Sendable () -> PlaybackPolicy = { .current }) {
         self.cache = cache
         self.estimateStorageKey = estimateKey
-        let config = configuration
-        config.requestCachePolicy = .reloadIgnoringLocalCacheData
-        config.urlCache = nil
-        config.timeoutIntervalForRequest = 30
-        config.httpMaximumConnectionsPerHost = 8
-        http = URLSession(configuration: config, delegate: TrafficMeterDelegate.shared, delegateQueue: nil)
+        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
+        configuration.urlCache = nil
+        configuration.timeoutIntervalForRequest = 30
+        configuration.httpMaximumConnectionsPerHost = 8
+        http = TrafficSession(configuration: configuration, policy: policy)
         estimate = UserDefaults.standard.data(forKey: estimateKey)
             .flatMap { try? JSONDecoder().decode(ThroughputEstimate.self, from: $0) } ?? ThroughputEstimate()
     }
@@ -307,10 +306,10 @@ public actor HLSCachingProxy {
         return request
     }
 
-    func fetch(_ url: URL, headers: [String: String], allowsMobileNetwork: Bool = true) async throws -> (Data, String) {
+    func fetch(_ url: URL, _ purpose: TrafficPurpose, headers: [String: String], allowsMobileNetwork: Bool = true) async throws -> (Data, String) {
         let request = Self.originRequest(url, headers: headers, allowsMobileNetwork: allowsMobileNetwork)
         let started = Date()
-        let (data, response) = try await http.data(for: request)
+        let (data, response) = try await http.data(for: request, purpose)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         if status == 403 || status == 410 { throw URLError(.noPermissionsToReadFile) }
         guard !data.isEmpty, (200...299).contains(status) else {
@@ -340,6 +339,7 @@ public actor HLSCachingProxy {
         if let running = inFlight[key] { return await running.value?.payload }
         let url = pl.segments[index], headers = s.headers, video = s.video
         let rendition = pl.rendition, cachedMime = pl.mime
+        let purpose: TrafficPurpose = s.audioOnly || pl.isAudio ? .audio : .video
         // Registered before any suspension so concurrent callers share it.
         let task = Task<SegmentResponse?, Never> { [weak self] in
             guard let self else { return nil }
@@ -348,7 +348,7 @@ public actor HLSCachingProxy {
             }
             guard !s.cacheOnly, !Task.isCancelled, await self.matchesSession(id) else { return nil }
             let data: Data, mime: String
-            do { (data, mime) = try await self.fetch(url, headers: headers) } catch {
+            do { (data, mime) = try await self.fetch(url, purpose, headers: headers) } catch {
                 if (error as? URLError)?.code == .noPermissionsToReadFile {
                     await self.originRejected(session: id, playlist: pid)
                 }

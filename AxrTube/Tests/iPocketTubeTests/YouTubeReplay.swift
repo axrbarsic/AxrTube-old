@@ -24,11 +24,17 @@ final class YouTubeReplay: Sendable {
         Self.requests.withLock { $0[id] = nil }
     }
 
-    var session: URLSession {
+    var session: TrafficSession { session(policy: .normal) }
+
+    var configuration: URLSessionConfiguration {
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [ReplayProtocol.self]
         config.httpAdditionalHeaders = [Self.header: id]
-        return URLSession(configuration: config)
+        return config
+    }
+
+    func session(policy: PlaybackPolicy) -> TrafficSession {
+        TrafficSession(configuration: configuration, policy: { policy })
     }
 
     var requested: [URL] { Self.requests.withLock { $0[id] ?? [] } }

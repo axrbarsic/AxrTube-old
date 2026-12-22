@@ -10,7 +10,6 @@ struct AppEntry: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
     #endif
 
-    @State private var commentsProbeStarted = false
     @State private var api: InnerTubeAPI
     @State private var authService: AuthService
     @State private var browseViewModel: BrowseViewModel
@@ -37,13 +36,7 @@ struct AppEntry: App {
         PlaybackMetricsMonitor.start()
         #endif
         let settingsStore = SettingsStore()
-        let poTokenProvider: (any PoTokenProvider)? = {
-            if let url = settingsStore.settings.poTokenServiceURL {
-                return ServerPoTokenProvider(serviceURL: url)
-            }
-            return BotGuardClient()
-        }()
-        let api = InnerTubeAPI(authToken: nil, poTokenProvider: poTokenProvider)
+        let api = InnerTubeAPI()
         _api             = State(initialValue: api)
         let authService = AuthService()
         _authService = State(initialValue: authService)
@@ -292,10 +285,6 @@ struct AppEntry: App {
                             consumeDeepLinkFromLaunchArgs()
                             consumeChannelDeepLinkFromLaunchArgs()
                             consumeQueueInjectFromLaunchArgs()
-                            consumeBotGuardProbeFromLaunchArgs()
-                            #if DEBUG
-                            consumeCommentsProbeFromLaunchArgs()
-                            #endif
                             authService.handleForeground()
                             browseViewModel.refreshIfStale()
                         }
@@ -459,72 +448,6 @@ struct AppEntry: App {
                 object: nil,
                 userInfo: ["channelId": channelID, "channelTitle": ""]
             )
-        }
-    }
-
-    /// Handles `--uitesting-botguard-probe=<videoId>` launch argument.
-    ///
-    /// Runs the full BotGuardClient pipeline (Phases 1-5) for the given videoId in a
-    /// background task and logs the result. Intended for testing the WAA Create
-    /// descramble fix (Option A) without wiring BotGuardClient into the production
-    /// playback path.
-    ///
-    /// Log signatures to look for (AGENT-POST-RUN-CHECK):
-    ///   Phase 1 ✅  "[BotGuard] challenge ok, globalName='...' jsLen=..."
-    ///   Full ✅     "[BotGuardProbe] ✅ PIPELINE COMPLETE tokenLen=... videoId=..."
-    ///   Full ❌     "[BotGuardProbe] ❌ PIPELINE FAILED error=... videoId=..."
-    #if DEBUG
-    /// `--uitesting-comments-probe=<videoId>`: read-only check of what the
-    /// signed-in comment and notification endpoints return; writes
-    /// Documents/comments_probe.json.
-    private func consumeCommentsProbeFromLaunchArgs() {
-        guard let arg = ProcessInfo.processInfo.arguments.first(where: { $0.hasPrefix("--uitesting-comments-probe=") }),
-              !commentsProbeStarted else { return }
-        commentsProbeStarted = true
-        let videoID = String(arg.dropFirst("--uitesting-comments-probe=".count))
-        let api = api
-        Task {
-            // Let the auth snapshot reach the API first.
-            try? await Task.sleep(for: .seconds(4))
-            let data = await api.commentsCapabilityProbe(videoId: videoID)
-            guard let url = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first?
-                .appendingPathComponent("comments_probe.json") else { return }
-            try? data.write(to: url, options: .atomic)
-        }
-    }
-    #endif
-
-    @MainActor
-    private func consumeBotGuardProbeFromLaunchArgs() {
-        let args = ProcessInfo.processInfo.arguments
-        guard let arg = args.first(where: { $0.hasPrefix("--uitesting-botguard-probe=") }) else { return }
-        let videoID = String(arg.dropFirst("--uitesting-botguard-probe=".count))
-        guard !videoID.isEmpty else { return }
-        // Use fully-qualified os.Logger to avoid type ambiguity with iPocketTube imports.
-        let probeLog = os.Logger(subsystem: "com.void.ipockettube.app", category: "BotGuardProbe")
-        probeLog.notice("[BotGuardProbe] 🔵 starting probe for videoId=\(videoID)")
-        Task.detached {
-            let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
-            let resultURL = docs?.appendingPathComponent("bg_probe_result.txt")
-            // Write "started" immediately so we know the task launched.
-            try? "STARTED\nvideoId=\(videoID)\n".write(to: resultURL!, atomically: true, encoding: .utf8)
-            let client = BotGuardClient()
-            do {
-                let token = try await client.token(for: videoID)
-                let hasMinter = client.lastRunHasMinter
-                let itLen = client.lastRunIntegrityTokenLen
-                probeLog.notice("[BotGuardProbe] ✅ PIPELINE COMPLETE tokenLen=\(token.count) hasMinter=\(hasMinter) integrityTokenLen=\(itLen) videoId=\(videoID)")
-                if let url = resultURL {
-                    let result = "SUCCESS\ntokenLen=\(token.count)\nhasMinter=\(hasMinter)\nintegrityTokenLen=\(itLen)\nvideoId=\(videoID)\n"
-                    try? result.write(to: url, atomically: true, encoding: .utf8)
-                }
-            } catch {
-                probeLog.notice("[BotGuardProbe] ❌ PIPELINE FAILED error=\(String(describing: error)) videoId=\(videoID)")
-                if let url = resultURL {
-                    let result = "FAILED\nerror=\(error)\nvideoId=\(videoID)\n"
-                    try? result.write(to: url, atomically: true, encoding: .utf8)
-                }
-            }
         }
     }
 

@@ -85,7 +85,7 @@ struct LocalSubscriptionFeedServiceTests {
         await store.follow(channel)
 
         // Use a service with a session that will fail all RSS requests
-        let session = URLSession(configuration: {
+        let session = TrafficSession(configuration: {
             let config = URLSessionConfiguration.ephemeral
             config.protocolClasses = [AlwaysFailURLProtocol.self]
             return config

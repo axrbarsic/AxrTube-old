@@ -84,7 +84,7 @@ extension PlaybackViewModel {
     /// (fully cached or 3+ minutes ahead of the playhead), download the
     /// first minute of the next «Далее» video.
     private func prefetchUpNextIfReady(_ progress: StreamCacheProgress) {
-        guard !settings.combatMode, settings.prefetchUpNextEnabled, let current = currentVideo,
+        guard settings.policy.allows(.preload), settings.prefetchUpNextEnabled, let current = currentVideo,
               upNextPrefetchedFor != current.id else { return }
         let ahead = progress.ranges.first { $0.contains(currentTime) }.map { $0.upperBound - currentTime } ?? 0
         guard progress.isComplete || ahead >= 180 else { return }
@@ -140,7 +140,7 @@ extension PlaybackViewModel {
               seekTo == nil || player.currentItem === sourceItem,
               let source = try? JSONDecoder().decode(StreamSource.self, from: data) else { return false }
         let audioOnly = wantsAudioOnly(video)
-        let cacheOnly = settings.combatMode
+        let cacheOnly = !settings.policy.allowsVideo
         let started = try await session.waitForProxy {
             await HLSCachingProxy.shared.startSession(
                 videoID: video.id, masterURL: source.master, headers: source.headers,
@@ -197,7 +197,7 @@ extension PlaybackViewModel {
     /// Sound only for `video`: the user's per-video choice wins, otherwise
     /// «Экономия трафика» decides (always, or on a mobile network).
     func wantsAudioOnly(_ video: Video) -> Bool {
-        if settings.combatMode { return true }
+        if !settings.policy.allowsVideo { return true }
         if audioForcedFor == video.id { return true }
         return DataSaverPolicy.streamsAudioOnly(
             mode: settings.dataSaver, audioOnlySetting: settings.audioOnlyMode,
@@ -215,7 +215,7 @@ extension PlaybackViewModel {
     /// Preserve the request even if no ready item exists yet. Readiness of
     /// *every* primary/saved/quality item reconciles it against the actual route.
     func applyAudioOnlyDecision(userRequestedMode: Bool = false) {
-        if settings.combatMode {
+        if !settings.policy.allowsVideo {
             requestedAudioOnlyMode = true
             isAudioOnlyMode = true
             return
@@ -341,7 +341,7 @@ extension PlaybackViewModel {
 
     /// Per-video switch from the player: picture on or off for this video.
     func setVideoWanted(_ wanted: Bool) {
-        guard !settings.combatMode else { return }
+        guard settings.policy.allowsVideo else { return }
         guard let video = currentVideo else { return }
         let id = video.id
         guard video.localMediaKind != .audio else {

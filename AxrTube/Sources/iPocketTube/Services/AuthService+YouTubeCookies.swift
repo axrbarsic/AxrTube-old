@@ -1,4 +1,5 @@
 import Foundation
+import iPocketTubeCore
 import os
 
 // MARK: - YouTube Web Session Cookie Exchange
@@ -44,7 +45,7 @@ extension AuthService {
         // Diagnostic + gaiaId extraction: tokeninfo returns `sub` (numeric Gaia ID) when `openid`
         // scope is present. Required for the MultiBearer Multilogin request format.
         if let infoURL = URL(string: "https://www.googleapis.com/oauth2/v3/tokeninfo?access_token=\(token)"),
-           let (infoData, _) = try? await isolatedCookieSession().data(from: infoURL) {
+           let (infoData, _) = try? await isolatedCookieSession().data(from: infoURL, .account) {
             // Extract gaiaId from `sub` claim (only present when openid scope is in token)
             if let infoJSON = try? JSONSerialization.jsonObject(with: infoData) as? [String: Any],
                let sub = infoJSON["sub"] as? String, !sub.isEmpty {
@@ -62,11 +63,11 @@ extension AuthService {
         req1.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
 
         let config = URLSessionConfiguration.ephemeral
-        let noRedirectSession = URLSession(configuration: config, delegate: NoRedirectDelegate.shared, delegateQueue: nil)
+        let noRedirectSession = TrafficSession(configuration: config, delegate: NoRedirectDelegate.noRedirect)
 
         let response1: URLResponse
         do {
-            (_, response1) = try await noRedirectSession.data(for: req1)
+            (_, response1) = try await noRedirectSession.data(for: req1, .account)
         } catch {
             authLog.notice("[cookies] OAuthLogin request failed: \(error.localizedDescription)")
             return
@@ -93,7 +94,7 @@ extension AuthService {
         let mergeSession = isolatedCookieSession(delegate: cookieCapture)
         let mergeResponse: URLResponse
         do {
-            (_, mergeResponse) = try await mergeSession.data(from: mergeURL)
+            (_, mergeResponse) = try await mergeSession.data(from: mergeURL, .account)
         } catch {
             mergeSession.invalidateAndCancel()
             authLog.notice("[cookies] MergeSession request failed: \(error.localizedDescription)")
@@ -151,7 +152,7 @@ extension AuthService {
         let data: Data
         let response: URLResponse
         do {
-            (data, response) = try await isolatedCookieSession().data(for: request)
+            (data, response) = try await isolatedCookieSession().data(for: request, .account)
         } catch {
             authLog.notice("[cookies] Multilogin request failed: \(error.localizedDescription)")
             return
@@ -202,17 +203,17 @@ extension AuthService {
 }
 
 private func isolatedCookieSession(
-    delegate: URLSessionDelegate? = nil
-) -> URLSession {
+    delegate: TrafficMeterDelegate = .shared
+) -> TrafficSession {
     let configuration = URLSessionConfiguration.ephemeral
     configuration.httpShouldSetCookies = false
     configuration.httpCookieStorage = nil
-    return URLSession(configuration: configuration, delegate: delegate, delegateQueue: nil)
+    return TrafficSession(configuration: configuration, delegate: delegate)
 }
 
 /// Captures Set-Cookie headers from every MergeSession redirect without ever
 /// exposing them to the process-wide cookie store.
-private final class IsolatedCookieCaptureDelegate: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+private final class IsolatedCookieCaptureDelegate: TrafficMeterDelegate, URLSessionDataDelegate, @unchecked Sendable {
     private let lock = NSLock()
     private var capturedCookies: [HTTPCookie] = []
 
@@ -257,9 +258,9 @@ private final class IsolatedCookieCaptureDelegate: NSObject, URLSessionDataDeleg
 
 /// URLSession task delegate that prevents automatic redirect following.
 /// Used for the OAuthLogin step where we need the 302 Location header.
-private final class NoRedirectDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+private final class NoRedirectDelegate: TrafficMeterDelegate, @unchecked Sendable {
 
-    static let shared = NoRedirectDelegate()
+    static let noRedirect = NoRedirectDelegate()
 
     func urlSession(
         _ session: URLSession,

@@ -55,7 +55,7 @@ struct LivePlaylistPacer: Sendable {
 extension HLSCachingProxy {
     func livePlaylist(session id: String) async -> LoopbackHTTPServer.Response {
         guard let s = session, s.id == id, let track = s.direct else { return .init(status: 404) }
-        if s.live.needsFetch(now: Date()), let (data, _) = try? await fetch(track.url, headers: s.headers) {
+        if s.live.needsFetch(now: Date()), let (data, _) = try? await fetch(track.url, .streamAddress, headers: s.headers) {
             let text = String(decoding: data, as: UTF8.self)
             guard session?.id == id else { return .init(status: 404) }
             if text.hasPrefix("#EXTM3U") { session?.live.install(Self.absolute(text, base: track.url), now: Date()) }

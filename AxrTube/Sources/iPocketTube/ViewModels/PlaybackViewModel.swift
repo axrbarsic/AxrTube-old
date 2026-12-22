@@ -509,12 +509,12 @@ public final class PlaybackViewModel {
     public var currentVideoId: String? { currentVideo?.id }
 
     public func updateSettings(_ newSettings: AppSettings) {
-        let switching = settings.combatMode != newSettings.combatMode
+        let switching = settings.policy != newSettings.policy
         let streamModeChanged = settings.audioOnlyMode != newSettings.audioOnlyMode
             || settings.dataSaver != newSettings.dataSaver
         settings = newSettings
         // Звук на AirPlay отдаёт сам iPhone: приёмнику кэш телефона недоступен.
-        let external = !newSettings.combatMode
+        let external = newSettings.policy.allowsVideo
         if player.allowsExternalPlayback != external { player.allowsExternalPlayback = external }
         if switching {
             combatRecovery.reset()
@@ -560,7 +560,7 @@ public final class PlaybackViewModel {
                         RealtimeAudioScopeRegistry.shared.activate(attachment.context)
                     } catch {
                         // HLS has no audio tap: decode the cached segments instead.
-                        if (item.asset as? AVURLAsset)?.url.host == "127.0.0.1", !self.settings.combatMode {
+                        if (item.asset as? AVURLAsset)?.url.host == "127.0.0.1", self.settings.policy.allowsVideo {
                             let scope = StreamAudioScope(videoID: videoID, player: self.player)
                             scope.start()
                             self.streamAudioScope = scope
@@ -615,7 +615,7 @@ extension PlaybackViewModel: QualityEventHandler {
     }
 
     func qualityItemDidFail(error: Error?, quality: AppSettings.VideoQuality, hasAppliedH264Cap: Bool) async {
-        guard !Task.isCancelled, !settings.combatMode else { return }
+        guard !Task.isCancelled, settings.policy.allowsVideo else { return }
         isQualityChangePending = false
         let nsErr = (error as? NSError) ?? NSError(domain: "", code: 0)
         let action = qualityRecoveryAction(

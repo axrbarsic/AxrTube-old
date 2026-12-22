@@ -16,7 +16,7 @@ public actor PinnedStreamCompleter {
 
     private let cache: StreamSegmentCache
     private let proxy: HLSCachingProxy
-    private let http: URLSession
+    private let http: TrafficSession
     private let network: NetworkState
     private let log = Logger(subsystem: "com.void.ipockettube.app", category: "StreamCache")
     private var loop: Task<Void, Never>?
@@ -34,7 +34,7 @@ public actor PinnedStreamCompleter {
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
         configuration.urlCache = nil
         configuration.timeoutIntervalForRequest = 30
-        http = URLSession(configuration: configuration, delegate: TrafficMeterDelegate.shared, delegateQueue: nil)
+        http = TrafficSession(configuration: configuration)
     }
 
     public func setResolver(_ resolver: @escaping Resolver) { self.resolver = resolver }
@@ -200,7 +200,7 @@ public actor PinnedStreamCompleter {
                     guard await mayContinue() else { return false }
                     let request = HLSCachingProxy.originRequest(piece.url, headers: manifest.source.headers,
                                                                  allowsMobileNetwork: allowsMobile)
-                    guard let (data, response) = try? await http.data(for: request), !data.isEmpty,
+                    guard let (data, response) = try? await http.data(for: request, .download), !data.isEmpty,
                           let code = (response as? HTTPURLResponse)?.statusCode, (200...299).contains(code),
                           await mayContinue() else { return false }
                     switch piece {

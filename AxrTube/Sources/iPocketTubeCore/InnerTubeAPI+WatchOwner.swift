@@ -33,10 +33,10 @@ extension InnerTubeAPI {
         var body = makeBody(client: webClientContext)
         body["videoId"] = videoId
         let json: [String: Any]
-        if signedIn, let authed = try? await post(endpoint: "next", body: body, useAuth: true) {
+        if signedIn, let authed = try? await post(endpoint: "next", body: body, useAuth: true, for: .catalog) {
             json = authed
         } else {
-            json = try await post(endpoint: "next", body: body)
+            json = try await post(endpoint: "next", body: body, for: .catalog)
         }
         return WatchOwnerParser.parse(json, text: { self.extractText($0) })
     }
@@ -45,14 +45,14 @@ extension InnerTubeAPI {
     public func subscribe(channelId: String) async throws {
         var body = makeBody(client: tvClientContext)
         body["channelIds"] = [channelId]
-        _ = try await postTV(endpoint: "subscription/subscribe", body: body)
+        _ = try await postTV(endpoint: "subscription/subscribe", body: body, for: .action)
     }
 
     /// Unsubscribes the signed-in account from a channel.
     public func unsubscribe(channelId: String) async throws {
         var body = makeBody(client: tvClientContext)
         body["channelIds"] = [channelId]
-        _ = try await postTV(endpoint: "subscription/unsubscribe", body: body)
+        _ = try await postTV(endpoint: "subscription/unsubscribe", body: body, for: .action)
     }
 }
 

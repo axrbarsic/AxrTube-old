@@ -1,6 +1,7 @@
 import Foundation
 import Observation
 import OSLog
+import SwiftUI
 import iPocketTubeCore
 
 private let settingsLog = Logger(subsystem: appSubsystem, category: "Settings")
@@ -16,9 +17,13 @@ public final class SettingsStore {
 
     public var settings: AppSettings {
         didSet {
+            if oldValue.deleteSavedAfterWatching && !settings.deleteSavedAfterWatching {
+                SavedStreamService.shared.autoDeleteDisabled()
+            }
             if self.settings.hideShorts != oldValue.hideShorts {
                 settingsLog.notice("hideShorts \(oldValue.hideShorts ? "ON" : "OFF", privacy: .public) → \(self.settings.hideShorts ? "ON" : "OFF", privacy: .public)")
             }
+            if settings.combatMode != oldValue.combatMode { publishTrafficMode() }
             self.save()
         }
     }
@@ -125,6 +130,16 @@ public final class SettingsStore {
             self.useTOSPlayerOnIOS = false
         }
         persistSharedAppearance()
+        publishTrafficMode()
+    }
+
+    /// Режим публикует только основное хранилище приложения, не временные копии.
+    private func publishTrafficMode() {
+        guard defaults === UserDefaults.standard else { return }
+        TrafficGate.setCombat(settings.combatMode)
+        #if canImport(UIKit)
+        if settings.combatMode { RemoteImageLoader.shared.cancelTransfers() }
+        #endif
     }
 
     private func save() {
@@ -138,6 +153,13 @@ public final class SettingsStore {
     private func persistSharedAppearance() {
         sharedDefaults?.set(settings.themeName.rawValue, forKey: Self.sharedAppearanceKey)
         sharedDefaults?.set(settings.appearance.rawValue, forKey: Self.shareExtensionAppearanceKey)
+    }
+
+    /// Call from the active iPhone scene while legacy "system" still follows
+    /// the window trait. The saved explicit choice is the migration marker.
+    func pinLegacyPhoneAppearance(systemScheme: ColorScheme) {
+        guard settings.appearance == .system else { return }
+        settings.appearance = settings.appearance.resolvedPhoneAppearance(systemScheme: systemScheme)
     }
 
     public func reset() {

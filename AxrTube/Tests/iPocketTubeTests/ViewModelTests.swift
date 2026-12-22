@@ -47,7 +47,6 @@ final class MockInnerTubeAPI: InnerTubeAPIProtocol {
     var channelVideosResult: VideoGroup = VideoGroup(title: "ChVideos", videos: [])
     var searchResult: VideoGroup = VideoGroup(title: "Search", videos: [])
     var searchPageHandler: ((String?) -> VideoGroup)? = nil
-    var languageEvidenceByVideoID: [String: VideoLanguageEvidence] = [:]
     var exactPublicationDatesByVideoID: [String: Date] = [:]
     var exactPublicationDelayMillisecondsByVideoID: [String: Int] = [:]
     var suggestionsResult: [String] = []
@@ -181,24 +180,6 @@ final class MockInnerTubeAPI: InnerTubeAPIProtocol {
         if let e = errorToThrow { throw e }
         if let searchPageHandler { return searchPageHandler(continuationToken) }
         return searchResult
-    }
-
-    func search(
-        query: String,
-        continuationToken: String?,
-        filter: SearchFilter,
-        languagePreference: SearchLanguagePreference
-    ) async throws -> VideoGroup {
-        calls.append(Call(method: "search", args: [query, languagePreference == .russian ? "ru" : "all", continuationToken ?? "nil"]))
-        if let e = errorToThrow { throw e }
-        if let searchPageHandler { return searchPageHandler(continuationToken) }
-        return searchResult
-    }
-
-    func fetchVideoLanguageEvidence(videoId: String) async throws -> VideoLanguageEvidence {
-        calls.append(Call(method: "fetchVideoLanguageEvidence", args: [videoId]))
-        if let e = errorToThrow { throw e }
-        return languageEvidenceByVideoID[videoId] ?? VideoLanguageEvidence(defaultAudioLanguage: "ru")
     }
 
     func fetchExactPublicationDate(videoId: String) async throws -> Date? {
@@ -1071,7 +1052,6 @@ struct SearchViewModelTests {
         ]
         let vm = makeSearchViewModel(api: mock)
         // Test explicit page loading; strict mode can pre-scan multiple pages.
-        vm.setRussianOnlySearchEnabled(false)
         vm.query = "ranked results"
         vm.search()
         await waitForTasks(until: {
@@ -1122,7 +1102,6 @@ struct SearchViewModelTests {
         mock.searchPageHandler = { $0 == "token123" ? page2 : page1 }
 
         let vm = makeSearchViewModel(api: mock)
-        vm.setRussianOnlySearchEnabled(false)
         vm.query = "test"
         vm.search()
         await waitForTasks()
@@ -1181,7 +1160,6 @@ struct SearchViewModelTests {
             nextPageToken: "stale-token"
         )
         let vm = makeSearchViewModel(api: mock)
-        vm.setRussianOnlySearchEnabled(false)
         vm.query = "Michael Naki"
         vm.search()
         await waitForTasks(until: { vm.results.count == 1 })
@@ -1210,7 +1188,6 @@ struct SearchViewModelTests {
             nextPageToken: "page-two"
         )
         let vm = makeSearchViewModel(api: mock)
-        vm.setRussianOnlySearchEnabled(false)
         vm.query = "query"
         vm.search()
         await waitForTasks(until: { vm.results.first?.id == "old_result" })
@@ -1252,74 +1229,16 @@ struct SearchViewModelTests {
         #expect(vm.results.map(\.id) == ["same-id", "unique-id"])
     }
 
-    @Test("Strict search accepts Russian evidence and rejects explicit English or unknown")
-    func strictLanguageEvidence() async {
+    @Test("Search shows the service page without per-video language lookups")
+    func searchIsUnfiltered() async {
         let mock = MockInnerTubeAPI()
-        mock.searchResult = VideoGroup(title: "Results", videos: [
-            Video(id: "spoken-ru", title: "ChatGPT", channelTitle: "Channel"),
-            Video(id: "spoken-en", title: "Русский заголовок", channelTitle: "Channel"),
-            Video(id: "unknown-language", title: "King Kong", channelTitle: "Channel"),
-        ])
-        mock.languageEvidenceByVideoID = [
-            "spoken-ru": VideoLanguageEvidence(defaultAudioLanguage: "ru-RU"),
-            "spoken-en": VideoLanguageEvidence(defaultAudioLanguage: "en-US"),
-            "unknown-language": VideoLanguageEvidence(),
-        ]
-
+        mock.searchResult = VideoGroup(title: "Results", videos: [makeVideo("any-en"), makeVideo("any-unknown")])
         let vm = makeSearchViewModel(api: mock)
-        vm.query = "ChatGPT"
-        vm.search()
-        await waitForTasks(until: { !vm.isLoading })
-
-        #expect(vm.results.map(\.id) == ["spoken-ru"])
-    }
-
-    @Test("Disabling strict search returns the complete unfiltered page")
-    func unrestrictedToggle() async {
-        let mock = MockInnerTubeAPI()
-        mock.searchResult = VideoGroup(title: "Results", videos: [
-            makeVideo("unrestricted-en"), makeVideo("unrestricted-unknown"),
-        ])
-        mock.languageEvidenceByVideoID = [
-            "unrestricted-en": VideoLanguageEvidence(defaultAudioLanguage: "en"),
-            "unrestricted-unknown": VideoLanguageEvidence(),
-        ]
-        let vm = makeSearchViewModel(api: mock)
-        vm.setRussianOnlySearchEnabled(false)
         vm.query = "King Kong"
         vm.search()
         await waitForTasks(until: { !vm.isLoading })
-
-        #expect(Set(vm.results.map(\.id)) == Set(["unrestricted-en", "unrestricted-unknown"]))
-        #expect(!mock.calls.contains { $0.method == "fetchVideoLanguageEvidence" })
-    }
-
-    @Test("Strict pagination refills bounded pages and preserves dedupe and ordering")
-    func strictPaginationRefill() async {
-        let mock = MockInnerTubeAPI()
-        mock.searchPageHandler = { token in
-            switch token {
-            case nil:
-                return VideoGroup(title: "P1", videos: [makeVideo("refill-en"), makeVideo("refill-ru-a")], nextPageToken: "p2")
-            case "p2":
-                return VideoGroup(title: "P2", videos: [makeVideo("refill-ru-a"), makeVideo("refill-ru-b")], nextPageToken: nil)
-            default:
-                return VideoGroup(title: "Empty", videos: [])
-            }
-        }
-        mock.languageEvidenceByVideoID = [
-            "refill-en": VideoLanguageEvidence(defaultAudioLanguage: "en"),
-            "refill-ru-a": VideoLanguageEvidence(defaultAudioLanguage: "ru"),
-            "refill-ru-b": VideoLanguageEvidence(automaticCaptionLanguages: ["ru"]),
-        ]
-        let vm = makeSearchViewModel(api: mock)
-        vm.query = "topic"
-        vm.search()
-        await waitForTasks(until: { !vm.isLoading })
-
-        #expect(vm.results.map(\.id) == ["refill-ru-a", "refill-ru-b"])
-        #expect(vm.results.count == 2)
-        #expect(mock.calls.filter { $0.method == "search" }.count == 2)
+        #expect(Set(vm.results.map(\.id)) == ["any-en", "any-unknown"])
+        #expect(mock.calls.filter { $0.method == "search" }.count == 1)
     }
 }
 

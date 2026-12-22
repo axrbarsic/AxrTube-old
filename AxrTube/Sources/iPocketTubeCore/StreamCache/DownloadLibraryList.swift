@@ -13,9 +13,14 @@ public struct DownloadLibraryItem: Identifiable, Equatable, Sendable {
     public enum State: Equatable, Sendable {
         case ready
         case downloading(Double)
+        case pending(PendingReason, Double)
         case paused(Double)
         case failed
         case notDownloaded
+    }
+
+    public enum PendingReason: Equatable, Sendable {
+        case queued, reconnecting, waitingForWiFi, saving
     }
 
     public var id: String
@@ -35,7 +40,7 @@ public struct DownloadLibraryItem: Identifiable, Equatable, Sendable {
     public var isAudio: Bool { source == .file(.audio) || savedAudioOnly }
     public var isInProgress: Bool {
         switch state {
-        case .downloading, .paused, .failed: true
+        case .downloading, .pending, .paused, .failed: true
         default: false
         }
     }
@@ -49,7 +54,7 @@ public enum DownloadLibraryList {
             DownloadLibraryItem(
                 id: "saved::\(s.videoId)", videoID: s.videoId, title: s.title, channelTitle: s.channelTitle,
                 thumbnailURL: s.thumbnailURL, duration: s.duration, source: .saved,
-                state: s.isComplete ? .ready : .downloading(s.progress), bytes: s.bytes, date: s.pinnedAt,
+                state: s.isComplete ? .ready : .pending(.queued, s.progress), bytes: s.bytes, date: s.pinnedAt,
                 savedAudioOnly: s.isAudioOnly, watched: s.watchedAt != nil
             )
         }
@@ -69,7 +74,11 @@ public enum DownloadLibraryList {
             case .completed: state = .ready
             case .failed: state = .failed
             case .paused: state = .paused(f.progress)
-            default: state = .downloading(f.progress)
+            case .queued, .fetching: state = .pending(.queued, f.progress)
+            case .reconnecting: state = .pending(.reconnecting, f.progress)
+            case .waitingForWiFi: state = .pending(.waitingForWiFi, f.progress)
+            case .saving, .finalizationPending: state = .pending(.saving, f.progress)
+            case .downloading, .cancelled: state = .downloading(f.progress)
             }
             result.append(DownloadLibraryItem(
                 id: "file::\(f.id)", videoID: f.videoId, title: f.title, channelTitle: f.channelTitle,
@@ -115,10 +124,23 @@ public enum DownloadLibraryList {
         case .ready:
             let base = item.bytes > 0 ? "\(kind) · \(size)" : kind
             return item.watched ? base + " · просмотрено" : base
-        case .downloading(let p): return "Скачивается · \(Int(p * 100))%"
-        case .paused(let p): return "Пауза · \(Int(p * 100))%"
+        case .downloading(let progress): return "Скачивается · \(percent(progress))%"
+        case .pending(let reason, let progress):
+            let title = switch reason {
+            case .queued: "В очереди"
+            case .reconnecting: "Ожидает соединения"
+            case .waitingForWiFi: "Ожидает Wi-Fi"
+            case .saving: "Сохраняется на телефоне"
+            }
+            let amount = percent(progress)
+            return amount > 0 ? "\(title) · сохранено \(amount)%" : title
+        case .paused(let progress): return "Пауза · \(percent(progress))%"
         case .failed: return "Не удалось скачать"
         case .notDownloaded: return "Смотреть позже · не скачано"
         }
+    }
+
+    private static func percent(_ progress: Double) -> Int {
+        progress.isFinite ? Int(min(max(progress, 0), 0.99) * 100) : 0
     }
 }

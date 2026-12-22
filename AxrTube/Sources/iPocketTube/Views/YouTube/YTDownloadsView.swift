@@ -19,6 +19,7 @@ struct YTDownloadsView: View {
     @State private var transcriptVideo: Video?
     @State private var saved = SavedStreamService.shared
     @State private var filter: DownloadLibraryList.Filter = .all
+    @State private var saveMessage: String?
 
     private var items: [DownloadLibraryItem] {
         DownloadLibraryList.items(saved: library.entries, files: downloadStore.entries, watchLater: saved.watchLater)
@@ -32,7 +33,7 @@ struct YTDownloadsView: View {
             LazyVStack(alignment: .leading, spacing: 0) {
                 if saved.syncError != nil {
                     YTFeedMessage(title: "Не удалось обновить «Смотреть позже»", actionTitle: "Повторить") {
-                        Task { await saved.syncWatchLater(force: true) }
+                        Task { await saved.retryWatchLater() }
                     }
                     .accessibilityIdentifier("saved.syncError")
                 }
@@ -54,10 +55,16 @@ struct YTDownloadsView: View {
                         if playing { YTDownloadNowPlaying(vm: playerState.vm) }
                     }
                 }
+                if saved.hasMoreWatchLater {
+                    Button("Загрузить ещё из «Смотреть позже»") { Task { await saved.loadMoreWatchLater() } }
+                        .disabled(saved.isSyncing)
+                        .accessibilityIdentifier("saved.loadMore")
+                }
             }
             .padding(.bottom, 24)
         }
         .background(YTColor.background)
+        .toast(message: $saveMessage)
         .refreshable { await saved.syncWatchLater(force: true) }
         .task { await saved.syncWatchLater() }
         .navigationTitle("Сохранённое")
@@ -131,6 +138,7 @@ struct YTDownloadsView: View {
                                         in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                     }
                     .buttonStyle(.plain)
+                .accessibilityAddTraits(selected ? .isSelected : [])
                 }
             }
             .padding(.horizontal, 12)
@@ -173,17 +181,23 @@ struct YTDownloadsView: View {
             play: { play(item, file: file, withVideo: false) },
             watchVideo: item.source == .file(.audio) ? nil : { play(item, file: file, withVideo: true) },
             transcript: { transcriptVideo = file?.video ?? library.entry(item.videoID)?.video ?? watchLaterVideo(item) },
-            pauseOrResume: file.flatMap { entry in
-                switch item.state {
-                case .downloading where entry.kind == .video: { downloadService.pause(videoID: entry.videoId) }
-                case .paused: { retry(entry) }
-                default: nil
-                }
-            },
+            pauseOrResume: file.flatMap(pauseOrResume),
             retry: item.state == .failed ? file.map { entry in { retry(entry) } } : nil,
-            download: item.source == .watchLater ? { saved.download(watchLaterVideo(item)) } : nil,
+            download: item.source == .watchLater ? {
+                saved.download(watchLaterVideo(item)) { result in
+                    if let message = result.message { saveMessage = message }
+                }
+            } : nil,
             delete: { pendingDelete = item }
         )
+    }
+
+    private func pauseOrResume(_ entry: DownloadedVideo) -> (() -> Void)? {
+        if entry.status == .paused { return { retry(entry) } }
+        if entry.kind == .video, entry.status.isActive, entry.status != .saving {
+            return { downloadService.pause(videoID: entry.videoId) }
+        }
+        return nil
     }
 
     private func fileEntry(_ item: DownloadLibraryItem) -> DownloadedVideo? {
@@ -227,25 +241,16 @@ struct YTDownloadsView: View {
         iPocketTubeHaptics.shared.perform(.primaryAction)
         let files = items.compactMap(fileEntry)
         for item in items where item.source == .saved || item.source == .watchLater {
-            if playerState.currentVideo?.id == item.videoID, item.source == .saved { playerState.stop(discardItem: true) }
+            if item.source == .saved, playerState.vm.currentVideo?.id == item.videoID,
+               playerState.vm.currentItemIsProxied { playerState.stop(discardItem: true) }
             if keepWatchLater {
                 saved.removeLocal(item.videoID)
             } else {
                 saved.remove(item.videoID)
             }
         }
-        guard !files.isEmpty else { return }
-        let ids = Set(files.map(\.videoId))
-        OfflineRemovalTransaction.perform(
-            removingVideoIDs: ids,
-            currentVideoID: playerState.currentVideo?.id,
-            stopPlayback: { playerState.stop(discardItem: true) },
-            cancelDownloads: {
-                downloadService.cancel(videoIDs: Set(files.filter { $0.kind == .video }.map(\.videoId)))
-                for entry in files where entry.kind == .audio { audioDownloadService.cancel(videoID: entry.videoId) }
-            },
-            removeFiles: { files.forEach { downloadStore.remove(videoId: $0.videoId, kind: $0.kind) } }
-        )
+        OfflineDownloadRemoval.perform(files, store: downloadStore, video: downloadService,
+                                       audio: audioDownloadService, collection: keepWatchLater, player: playerState)
     }
 
     static func videosWord(_ n: Int) -> String {

@@ -22,15 +22,13 @@ struct LocalSubscriptionFeedServiceTests {
         LocalChannel(id: id, title: title)
     }
 
-    /// Builds a `LocalSubscriptionFeedService` backed by `RouterURLProtocol`,
-    /// seeding its routes for this test. `RouterURLProtocol.routes` is a
-    /// shared static — callers must clear it (e.g. `defer { RouterURLProtocol.routes = [:] }`)
-    /// so a route set here can't leak into a concurrently-running test.
+    /// Each test owns its routes (including while run concurrently).
     private func makeService(with routes: [String: Data]) -> LocalSubscriptionFeedService {
-        RouterURLProtocol.routes = routes
-        let config = URLSessionConfiguration.ephemeral
-        config.protocolClasses = [RouterURLProtocol.self]
-        return LocalSubscriptionFeedService(session: URLSession(configuration: config))
+        LocalSubscriptionFeedService { request in
+            guard let key = request.url?.absoluteString, let body = routes[key]
+            else { throw URLError(.notConnectedToInternet) }
+            return body
+        }
     }
 
     // MARK: - Empty store
@@ -165,7 +163,6 @@ struct LocalSubscriptionFeedServiceTests {
         let shortsURL  = YouTubeRSS.shortsFeedURL(for: channelId).absoluteString
 
         let service = makeService(with: [uploadsURL: uploadsXML, shortsURL: shortsXML])
-        defer { RouterURLProtocol.routes = [:] }
         let videos = await service.fetchFeed(store: store, cache: cache, api: api)
 
         let vid1 = videos.first(where: { $0.id == "vid1" })
@@ -187,10 +184,112 @@ struct LocalSubscriptionFeedServiceTests {
 
         // Shorts URL returns failure; uploads URL returns data normally.
         let service = makeService(with: [uploadsURL: uploadsXML])
-        defer { RouterURLProtocol.routes = [:] }
         let videos = await service.fetchFeed(store: store, cache: cache, api: api)
 
         #expect(videos.allSatisfy { !$0.isShort }, "No video should be marked isShort when Shorts feed is unavailable")
+    }
+
+    @Test("Manual refresh bypasses both the 15-minute cache and HTTP cache")
+    func forcedRefreshReplacesFreshData() async throws {
+        let id = "UCforce"
+        let store = makeStore(), cache = makeCache(), api = MockInnerTubeAPI()
+        await store.follow(makeChannel(id: id))
+        await cache.store(videos: [Video(id: "old", title: "Old", channelTitle: "C")], for: id)
+        let xml = rssXML(channelId: id, videoIds: ["fresh"])
+        let service = LocalSubscriptionFeedService { request in
+            #expect(request.cachePolicy == .reloadIgnoringLocalCacheData)
+            return xml
+        }
+        #expect(try await service.load(store: store, cache: cache, api: api, forceRefresh: false).videos.map(\.id) == ["old"])
+        let fresh = try await service.load(store: store, cache: cache, api: api, forceRefresh: true)
+        #expect(fresh.videos.map(\.id) == ["fresh"])
+        #expect(fresh.failures.isEmpty)
+        #expect(await cache.videos(for: id)?.map(\.id) == ["fresh"])
+    }
+
+    @Test("Mixed failures preserve expired good channels; a successful empty Atom feed replaces its own snapshot")
+    func outageDoesNotPoisonOtherChannels() async throws {
+        let store = makeStore(), api = MockInnerTubeAPI()
+        let clock = FeedClock()
+        let cache = LocalSubscriptionFeedCache(now: { clock.read() })
+        let good = "UCgood", empty = "UCempty", bad = "UCbad", offline = "UCoffline"
+        for id in [good, empty, bad, offline] {
+            await store.follow(makeChannel(id: id))
+            await cache.store(videos: [Video(id: id, title: id, channelTitle: id)], for: id)
+        }
+        clock.advance(by: 3_600)
+        #expect(await cache.videos(for: bad) == nil)
+        api.errorToThrow = URLError(.notConnectedToInternet)
+        let service = makeService(with: [
+            YouTubeRSS.feedURL(for: good).absoluteString: rssXML(channelId: good, videoIds: ["new"]),
+            YouTubeRSS.feedURL(for: bad).absoluteString: Data("<html><body>error</body></html>".utf8),
+            YouTubeRSS.feedURL(for: empty).absoluteString: rssXML(channelId: empty, videoIds: []),
+        ])
+        let snapshot = try await service.load(store: store, cache: cache, api: api, forceRefresh: false)
+        #expect(Set(snapshot.videos.map(\.id)) == ["new", bad, offline])
+        #expect(snapshot.failures == [bad: .invalidFeed, offline: .unavailable])
+        #expect(await cache.videos(for: bad) == nil, "failure did not extend the TTL")
+        #expect(await cache.videos(for: empty)?.isEmpty == true)
+        #expect(!api.calls.contains { $0.method == "fetchChannelVideos" && $0.args.first == empty })
+        let healthy = makeService(with: [YouTubeRSS.feedURL(for: bad).absoluteString: rssXML(channelId: bad, videoIds: ["back"])])
+        let recovered = try await healthy.load(store: store, cache: cache, api: api, forceRefresh: false)
+        #expect(recovered.videos.contains { $0.id == "back" })
+    }
+
+    @Test("Incomplete and non-feed XML cannot replace a complete Atom snapshot")
+    func rejectsMalformedPrimary() throws {
+        for xml in ["<feed xmlns=\"http://www.w3.org/2005/Atom\"><entry></feed>",
+                    "<feed xmlns=\"http://www.w3.org/2005/Atom\"><entry/></feed>", "<html/>", "<feed/>", "<feed/><"] {
+            #expect(throws: LocalSubscriptionFeedIssue.invalidFeed) {
+                try parseCompleteYouTubeRSS(Data(xml.utf8), channelId: "UC")
+            }
+        }
+        #expect(try parseCompleteYouTubeRSS(rssXML(channelId: "UC", videoIds: []), channelId: "UC").videos.isEmpty)
+    }
+
+    @Test("Cancellation is propagated, never treated as an empty/fallback result")
+    func cancellationIsNotAnEmptyResponse() async throws {
+        let store = makeStore(), cache = makeCache(), api = MockInnerTubeAPI()
+        let id = "UCcancel"
+        await store.follow(makeChannel(id: id))
+        await cache.store(videos: [Video(id: "old", title: "Old", channelTitle: "C")], for: id)
+        let service = LocalSubscriptionFeedService { _ in throw URLError(.cancelled) }
+        await #expect(throws: CancellationError.self) {
+            try await service.load(store: store, cache: cache, api: api, forceRefresh: true)
+        }
+        #expect(api.calls.isEmpty)
+        #expect(await cache.videos(for: id)?.map(\.id) == ["old"])
+    }
+
+    @Test("A superseded channel request cannot overwrite newer data or resurrect an unfollowed channel")
+    func lateResponsesDoNotWin() async throws {
+        let cache = makeCache()
+        guard case .fetch(let older) = await cache.begin("UC", force: true),
+              case .fetch(let newer) = await cache.begin("UC", force: true) else {
+            Issue.record("Expected network requests"); return
+        }
+        let current = Video(id: "new", title: "T", channelTitle: "C")
+        #expect(await cache.commit([current], channel: "UC", attempt: newer))
+        #expect(await !cache.commit([], channel: "UC", attempt: older))
+        guard case .fetch(let unfollowed) = await cache.begin("UC", force: true) else { Issue.record(); return }
+        await cache.retainChannels([])
+        #expect(await !cache.commit([current], channel: "UC", attempt: unfollowed))
+        #expect(await cache.videos(for: "UC") == nil)
+    }
+
+    @Test("At 125 channels RSS is bounded and there is no API fan-out")
+    func largeLibrariesAreBounded() async throws {
+        let store = makeStore(), cache = makeCache(), api = MockInnerTubeAPI()
+        for i in 0..<125 { await store.follow(makeChannel(id: "UC\(i)")) }
+        let meter = FeedRequestMeter()
+        let service = LocalSubscriptionFeedService { request in
+            await meter.visit()
+            throw URLError(.notConnectedToInternet)
+        }
+        let result = try await service.load(store: store, cache: cache, api: api, forceRefresh: true)
+        #expect(result.failures.count == 125)
+        #expect(await meter.peak <= 2 * LocalSubscriptionFeedService.concurrentChannels)
+        #expect(api.calls.isEmpty)
     }
 
     // MARK: - RSS XML builder
@@ -230,28 +329,22 @@ private final class AlwaysFailURLProtocol: URLProtocol {
     override func stopLoading() {}
 }
 
-// MARK: - RouterURLProtocol
+/// Test stores use isolated defaults and never call iCloud. The injected clock
+/// makes expiration checks deterministic without sleeping for wall-clock time.
+private final class FeedClock: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = Date(timeIntervalSince1970: 1_800_000_000)
+    func read() -> Date { lock.withLock { value } }
+    func advance(by seconds: TimeInterval) { lock.withLock { value.addTimeInterval(seconds) } }
+}
 
-/// URLProtocol that returns pre-registered `Data` for matching URL strings,
-/// and fails all other requests. Used to mock RSS feeds in tests.
-private final class RouterURLProtocol: URLProtocol {
-    /// Map from URL absolute string → response body. Set before creating the session.
-    nonisolated(unsafe) static var routes: [String: Data] = [:]
-
-    override class func canInit(with request: URLRequest) -> Bool { true }
-    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
-
-    override func startLoading() {
-        let key = request.url?.absoluteString ?? ""
-        if let data = Self.routes[key] {
-            let response = HTTPURLResponse(url: request.url!, statusCode: 200,
-                                           httpVersion: "HTTP/1.1", headerFields: nil)!
-            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-            client?.urlProtocol(self, didLoad: data)
-            client?.urlProtocolDidFinishLoading(self)
-        } else {
-            client?.urlProtocol(self, didFailWithError: URLError(.fileDoesNotExist))
-        }
+private actor FeedRequestMeter {
+    private var current = 0
+    private(set) var peak = 0
+    func visit() async {
+        current += 1
+        peak = max(current, peak)
+        await Task.yield()
+        current -= 1
     }
-    override func stopLoading() {}
 }

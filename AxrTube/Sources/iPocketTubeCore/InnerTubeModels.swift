@@ -198,15 +198,9 @@ public struct PlayerInfo: Sendable {
             return URL(string: url.absoluteString + "\(sep)pot=\(token)")
         }
         let patched = formats.map { fmt in
-            VideoFormat(
-                label: fmt.label,
-                width: fmt.width,
-                height: fmt.height,
-                fps: fmt.fps,
-                mimeType: fmt.mimeType,
-                url: append(fmt.url),
-                bitrate: fmt.bitrate
-            )
+            var copy = fmt
+            copy.url = append(fmt.url)
+            return copy
         }
         return PlayerInfo(
             video: video,

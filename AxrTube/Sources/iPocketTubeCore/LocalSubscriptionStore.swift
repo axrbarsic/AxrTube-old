@@ -23,10 +23,12 @@ public actor LocalSubscriptionStore: UserDefaultsBackedStore {
 
     private var channels: [String: LocalChannel] = [:]
     let defaults: UserDefaults
+    private let syncsToCloud: Bool
 
     // MARK: - Init
 
     private init() {
+        self.syncsToCloud = true
         self.defaults = .standard
         if let loaded = Self.loadFrom(.standard) { channels = loaded }
     }
@@ -35,7 +37,9 @@ public actor LocalSubscriptionStore: UserDefaultsBackedStore {
     /// Pass a unique `suiteName` string to get a fully isolated store with no
     /// shared UserDefaults state — mirrors VideoStateStore(suiteName:).
     init(suiteName: String) {
-        self.defaults = UserDefaults(suiteName: suiteName) ?? .standard
+        self.syncsToCloud = false
+        guard let suite = UserDefaults(suiteName: suiteName) else { preconditionFailure("Invalid test suite") }
+        self.defaults = suite
         if let loaded = Self.loadFrom(self.defaults) { channels = loaded }
     }
 
@@ -49,7 +53,8 @@ public actor LocalSubscriptionStore: UserDefaultsBackedStore {
     /// Returns all followed channels sorted alphabetically by title.
     public func allChannels() -> [LocalChannel] {
         channels.values.sorted {
-            $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending
+            let order = $0.title.localizedCaseInsensitiveCompare($1.title)
+            return order == .orderedSame ? $0.id < $1.id : order == .orderedAscending
         }
     }
 
@@ -91,6 +96,7 @@ public actor LocalSubscriptionStore: UserDefaultsBackedStore {
     func decodeValue(_ decoded: [String: LocalChannel]) { channels = decoded }
 
     func afterPersist() {
+        guard syncsToCloud else { return }
         let value = channels
         Task { await iCloudSyncManager.shared.push(.subscriptions, value) }
     }

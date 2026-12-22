@@ -12,8 +12,17 @@ extension PlaybackViewModel {
     /// the partly downloaded segment and the forward buffer are kept.
     /// Single-flight: a new stall on the same item reuses the running watcher.
     func beginStallRecovery(item: AVPlayerItem, source: String) {
-        guard player.currentItem === item, audioInterruptionState.allowsAutomaticPlayback,
-              !videoEnded else { return }
+        let generation = playbackGeneration
+        guard item.status == .readyToPlay, canRecoverStall(item, generation: generation) else { return }
+        // A real download (not a loopback URL that can still fetch remote
+        // segments) must never enter network-based recovery.
+        if currentVideo?.localFileURL?.isFileURL == true, (item.asset as? AVURLAsset)?.url.isFileURL == true {
+            watchPlaybackProgress(of: item, timeout: .seconds(5), timeoutError: .localStalled)
+            if player.timeControlStatus == .paused, pendingSeekTarget == nil, !isScrubbing {
+                requestPlaybackStart(expectedItem: item, reason: "downloaded media stall")
+            }
+            return
+        }
         if stallRecoveryTask != nil, stallRecoveryItem === item { return }
         stallRecoveryTask?.cancel()
         stallRecoveryItem = item
@@ -22,7 +31,7 @@ extension PlaybackViewModel {
         stallRecoveryTask = Task { @MainActor [weak self, weak item] in
             defer { self?.finishStallRecovery(id: id) }
             guard let item else { return }
-            await self?.runStallRecovery(item: item, source: source)
+            await self?.runStallRecovery(item: item, generation: generation, source: source)
         }
     }
 
@@ -40,15 +49,15 @@ extension PlaybackViewModel {
         stallRecoveryID = nil
     }
 
-    private func runStallRecovery(item: AVPlayerItem, source: String) async {
-        let generation = playbackGeneration
+    private func runStallRecovery(item: AVPlayerItem, generation: UInt, source: String) async {
         let started = Date()
         var lastEnd = Self.bufferedEnd(of: item, at: currentTime)
         var lastGrowth = started
         var lastNudge = started
         var nudges = 0
         var lastResumeAhead: TimeInterval = -1
-        // Bounded: after 15 minutes the regular failure paths take over.
+        // Let AVPlayer keep partial data during a long outage, but do not
+        // leave a foreground session silently waiting when the budget ends.
         while !Task.isCancelled, Date().timeIntervalSince(started) < 900 {
             try? await Task.sleep(for: .seconds(1))
             guard canRecoverStall(item, generation: generation) else { return }
@@ -91,6 +100,8 @@ extension PlaybackViewModel {
                 guard canRecoverStall(item, generation: generation) else { return }
                 requestPlaybackStart(expectedItem: item, reason: "\(source) nudge")
             case .escalate:
+                // Перезагрузка выбросила бы недокачанный сегмент.
+                if settings.combatMode, now.timeIntervalSince(started) < 60 { continue }
                 guard exhaustiveRetryTask == nil, let video = currentVideo else { return }
                 playerLog.notice("[stall] \(source): stuck online after \(nudges) nudges — reloading stream")
                 let error = NSError(
@@ -100,6 +111,10 @@ extension PlaybackViewModel {
                 startExhaustiveRetry(video: video, error: error)
                 return
             }
+        }
+        if canRecoverStall(item, generation: generation), playbackSceneState == .active,
+           player.timeControlStatus != .playing, !isScrubbing, pendingSeekTarget == nil {
+            failCurrentPlaybackItem(item, generation: generation, problem: .streamStalled)
         }
     }
 
@@ -127,8 +142,10 @@ extension PlaybackViewModel {
     }
 
     func startExhaustiveRetry(video: Video, error: Error?) {
+        if settings.combatMode { scheduleCombatRecovery(); return }
         exhaustiveRetryTask?.cancel()
         let generation = playbackGeneration
+        exhaustiveRetryGeneration = generation
         let id = UUID()
         exhaustiveRetryID = id
         exhaustiveRetryTask = Task { @MainActor [weak self] in

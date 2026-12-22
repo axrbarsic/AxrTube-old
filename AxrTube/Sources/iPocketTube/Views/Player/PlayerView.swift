@@ -16,6 +16,7 @@ import UIKit
 
 public struct PlayerView: View {
     public let video: Video
+    let presentationRequestID: UUID?
     #if os(iOS)
     @Environment(PlayerStateStore.self) var playerState
     var vm: PlaybackViewModel { playerState.vm }
@@ -131,7 +132,12 @@ public struct PlayerView: View {
     }
 
     public init(video: Video, api: InnerTubeAPI) {
+        self.init(video: video, api: api, presentationRequestID: nil)
+    }
+
+    init(video: Video, api: InnerTubeAPI, presentationRequestID: UUID?) {
         self.video = video
+        self.presentationRequestID = presentationRequestID
         #if !os(iOS)
         _vm = State(initialValue: PlaybackViewModel(api: api))
         #endif

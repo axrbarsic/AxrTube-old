@@ -75,7 +75,7 @@ public final class PinnedStreamLibrary {
     public static let audioOnlyMarker = "pin-audio-only"
 
     @discardableResult
-    public func pin(_ video: Video, progress: Double, isComplete: Bool, audioOnly: Bool = false,
+    public func pin(_ video: Video, progress _: Double, isComplete _: Bool, audioOnly: Bool = false,
                     whileAuthorized: @MainActor () -> Bool = { true }) async -> Bool {
         guard whileAuthorized(), entry(video.id) == nil, mutations[video.id] == nil else { return false }
         let operation = UUID()
@@ -91,30 +91,47 @@ public final class PinnedStreamLibrary {
             await cache.unpin(video.id)
             return false
         }
+        var savedProgress = 0.0
         var complete = false
-        if isComplete, let manifest = await PinnedStreamManifest.read(video.id, cache: cache) {
-            (_, complete) = await manifest.state(video.id, cache: cache)
+        if let manifest = await PinnedStreamManifest.read(video.id, cache: cache) {
+            (savedProgress, complete) = await manifest.state(video.id, cache: cache)
         }
         let bytes = await cache.pinnedBytes(video.id)
         guard mutations[video.id] == operation else { return false }
         guard whileAuthorized() else { await cache.unpin(video.id); return false }
-        entries.insert(PinnedStream(
+        let entry = PinnedStream(
             videoId: video.id, title: video.title, channelTitle: video.channelTitle,
             thumbnailURL: video.thumbnailURL, duration: video.duration ?? 0, pinnedAt: Date(),
-            progress: Self.clamped(progress, complete: complete), isComplete: complete, bytes: bytes,
+            progress: Self.clamped(savedProgress, complete: complete), isComplete: complete, bytes: bytes,
             audioOnly: audioOnly
-        ), at: 0)
-        save()
+        )
+        let updated = [entry] + entries
+        do { try writeManifest(updated) } catch {
+            await cache.unpin(video.id)
+            return false
+        }
+        entries = updated
         return true
     }
 
-    public func remove(_ videoID: String) async {
+    /// Entry checks and manifest replacement run without an actor suspension:
+    /// an expired auto-delete cannot unlink a newly saved or active item.
+    @discardableResult
+    public func remove(_ videoID: String, expectedPin: Date? = nil,
+                       whileAuthorized: @MainActor () -> Bool = { true }) async -> Bool {
+        let existing = entry(videoID)
+        guard whileAuthorized(), expectedPin == nil || existing?.pinnedAt == expectedPin,
+              existing != nil || mutations[videoID] != nil else { return false }
+        // A remote-only playlist entry does not establish ownership of an
+        // unindexed directory on disk. An in-flight explicit pin does.
+        let updated = entries.filter { $0.videoId != videoID }
+        do { try writeManifest(updated) } catch { return false }
         let operation = UUID()
         mutations[videoID] = operation
-        entries.removeAll { $0.videoId == videoID }
-        save()
+        entries = updated
         await cache.unpin(videoID)
         if mutations[videoID] == operation { mutations[videoID] = nil }
+        return true
     }
 
     /// Rechecks entries written by earlier builds, which counted segments but
@@ -128,30 +145,26 @@ public final class PinnedStreamLibrary {
         }
     }
 
-    /// Progress from a playing session. A sound-only session cannot report
-    /// for a video save; a video session upgrades a sound-only save.
+    /// The pinned format belongs to the user's save, not to the current player.
+    /// Only matching playback may supply provisional progress. A different
+    /// viewing mode can still make the required on-disk renditions complete.
     public func updateFromPlayback(_ videoID: String, progress: Double, isComplete: Bool, audioOnlySession: Bool) async {
-        guard let entry = entry(videoID), let pin = await cache.pinGeneration(videoID),
+        guard let entry = entry(videoID), !entry.isComplete, let pin = await cache.pinGeneration(videoID),
               self.entry(videoID)?.pinnedAt == entry.pinnedAt else { return }
-        if audioOnlySession, !entry.isAudioOnly { return }
-        if !audioOnlySession, entry.isAudioOnly {
-            guard await cache.storeNamed(Data("0".utf8), video: videoID, name: Self.audioOnlyMarker, expectedPin: pin),
-                  let index = entries.firstIndex(where: { $0.videoId == videoID && $0.pinnedAt == entry.pinnedAt }) else { return }
-            entries[index].audioOnly = false
-            entries[index].isComplete = false
-            save()
-        }
-        var complete = false
+        guard audioOnlySession == entry.isAudioOnly || isComplete else { return }
+        var measured = (audioOnlySession == entry.isAudioOnly ? progress : entry.progress, false)
         if isComplete, let manifest = await PinnedStreamManifest.read(videoID, cache: cache) {
-            (_, complete) = await manifest.state(videoID, cache: cache)
+            measured = await manifest.state(videoID, cache: cache)
         }
-        guard self.entry(videoID)?.pinnedAt == entry.pinnedAt else { return }
-        await update(videoID, progress: progress, isComplete: complete)
+        guard let current = self.entry(videoID), current.pinnedAt == entry.pinnedAt, !current.isComplete else { return }
+        await update(videoID, progress: measured.0, isComplete: measured.1, expectedPin: pin)
     }
 
     public func update(_ videoID: String, progress: Double, isComplete: Bool, expectedPin: UUID? = nil) async {
         if let expectedPin, await cache.pinGeneration(videoID) != expectedPin { return }
         guard let index = entries.firstIndex(where: { $0.videoId == videoID }) else { return }
+        // Background/playback reports queued before completion cannot reopen it.
+        if expectedPin != nil, entries[index].isComplete, !isComplete { return }
         let clamped = Self.clamped(progress, complete: isComplete)
         guard entries[index].progress != clamped || entries[index].isComplete != isComplete else { return }
         // Re-measure disk usage on completion and every 5 %, not per segment.
@@ -174,7 +187,11 @@ public final class PinnedStreamLibrary {
     public var totalBytes: Int64 { entries.reduce(0) { $0 + $1.bytes } }
 
     private func save() {
-        try? FileManager.default.createDirectory(at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-        if let data = try? JSONEncoder().encode(entries) { try? data.write(to: fileURL, options: .atomic) }
+        try? writeManifest(entries)
+    }
+
+    private func writeManifest(_ entries: [PinnedStream]) throws {
+        try FileManager.default.createDirectory(at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try JSONEncoder().encode(entries).write(to: fileURL, options: .atomic)
     }
 }

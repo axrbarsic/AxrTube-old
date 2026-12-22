@@ -17,21 +17,18 @@ public final class SearchViewModel {
     public private(set) var suggestions: [String] = []
     public private(set) var history: [SearchHistoryEntry] = []
     public private(set) var isLoading: Bool = false
-    public private(set) var russianOnlySearchEnabled: Bool = true
     public var error: Error?
 
     private let api: any InnerTubeAPIProtocol
     private let historyStore: SearchHistoryStore
     private var nextPageToken: String?
+    private var consumedPageTokens = Set<String>()
     private var searchTask: Task<Void, Never>?
     private var publicationTask: Task<Void, Never>?
     private var suggestTask: Task<Void, Never>?
     private var historyLoadTask: Task<Void, Never>?
     private var hideObserverTasks: [Task<Void, Never>] = []
     private var searchGeneration: UInt = 0
-    private static let strictSearchPageBudget = 3
-    private static let strictSearchTargetCount = 8
-    private static let languageEnrichmentConcurrency = 4
 
     public var hasActiveSearch: Bool { activeQuery != nil }
     public var canLoadMore: Bool { nextPageToken != nil }
@@ -177,15 +174,6 @@ public final class SearchViewModel {
         beginSearch(query: activeQuery, recordHistory: false)
     }
 
-    /// Applies the persisted setting live. An active query is restarted from page one
-    /// so unrestricted and strict result sets can never contaminate each other.
-    public func setRussianOnlySearchEnabled(_ enabled: Bool) {
-        guard russianOnlySearchEnabled != enabled else { return }
-        russianOnlySearchEnabled = enabled
-        guard let activeQuery else { return }
-        beginSearch(query: activeQuery, recordHistory: false)
-    }
-
     public func loadMore() {
         guard let activeQuery, let token = nextPageToken, !isLoading else { return }
         let generation = searchGeneration
@@ -211,89 +199,34 @@ public final class SearchViewModel {
         defer {
             if generation == searchGeneration { isLoading = false }
         }
-        let preference: SearchLanguagePreference = russianOnlySearchEnabled ? .russian : .unrestricted
-        var token = continuationToken
-        var accepted: [Video] = []
-        var fetchedTokens = Set<String>()
-        var pagesFetched = 0
-
-        repeat {
-            let requestToken = token
-            do {
-                let group = try await retryWithBackoff(label: "SearchVM") {
-                    try await api.search(
-                        query: query,
-                        continuationToken: requestToken,
-                        filter: filter,
-                        languagePreference: preference
-                    )
-                }
-                guard isCurrentSearch(generation, query: query) else { return }
-                let page = preference == .russian ? await russianVideos(from: group.videos) : group.videos
-                guard isCurrentSearch(generation, query: query) else { return }
-                accepted.append(contentsOf: page)
-                if let requestToken { fetchedTokens.insert(requestToken) }
-                token = group.nextPageToken.flatMap { !$0.isEmpty && !fetchedTokens.contains($0) ? $0 : nil }
-                pagesFetched += 1
-            } catch {
-                guard isCurrentSearch(generation, query: query) else { return }
-                self.error = error
-                // Keep completed pages and retain the failed continuation so it can be retried.
-                guard pagesFetched > 0 else { return }
-                break
+        do {
+            let group = try await retryWithBackoff(label: "SearchVM") {
+                try await api.search(query: query, continuationToken: continuationToken, filter: filter)
             }
-        } while preference == .russian
-            && Set(accepted.map(\.id)).count < Self.strictSearchTargetCount
-            && token != nil
-            && pagesFetched < Self.strictSearchPageBudget
-
-        results = VideoPublicationSortPolicy.merging(
-            existing: continuationToken == nil ? [] : results,
-            page: accepted,
-            for: .search
-        )
-        nextPageToken = token
-        schedulePublicationEnrichment(generation: generation)
+            guard isCurrentSearch(generation, query: query) else { return }
+            if let continuationToken { consumedPageTokens.insert(continuationToken) } else { consumedPageTokens = [] }
+            results = VideoPublicationSortPolicy.merging(
+                existing: continuationToken == nil ? [] : results,
+                page: group.videos,
+                for: .search
+            )
+            // Уже использованный курсор означал бы бесконечную подгрузку одной страницы.
+            nextPageToken = group.nextPageToken.flatMap { !$0.isEmpty && !consumedPageTokens.contains($0) ? $0 : nil }
+            schedulePublicationEnrichment(generation: generation)
+        } catch {
+            guard isCurrentSearch(generation, query: query) else { return }
+            self.error = error
+        }
     }
 
     private func isCurrentSearch(_ generation: UInt, query: String) -> Bool {
         !Task.isCancelled && generation == searchGeneration && activeQuery == query
     }
 
-    /// Enriches a page in bounded batches. The cache coalesces duplicate video IDs
-    /// across pagination and repeated searches; the final result is published once.
-    private func russianVideos(from videos: [Video]) async -> [Video] {
-        var evidenceByID: [String: VideoLanguageEvidence] = [:]
-        var start = videos.startIndex
-        while start < videos.endIndex {
-            let end = videos.index(start, offsetBy: Self.languageEnrichmentConcurrency, limitedBy: videos.endIndex)
-                ?? videos.endIndex
-            let batch = Array(videos[start..<end])
-            await withTaskGroup(of: (String, VideoLanguageEvidence).self) { group in
-                for video in batch {
-                    group.addTask { [api] in
-                        let evidence = await VideoLanguageEvidenceCache.shared.evidence(for: video.id) {
-                            try await api.fetchVideoLanguageEvidence(videoId: video.id)
-                        }
-                        return (video.id, evidence)
-                    }
-                }
-                for await (id, evidence) in group { evidenceByID[id] = evidence }
-            }
-            if Task.isCancelled { return [] }
-            start = end
-        }
-
-        return videos.filter {
-            VideoLanguageClassifier.includes(
-                evidence: evidenceByID[$0.id] ?? .init(),
-                preference: .russian
-            )
-        }
-    }
-
     private func schedulePublicationEnrichment(generation: UInt) {
         publicationTask?.cancel()
+        // Точная дата требует запроса на каждый ролик; в боевом режиме хватает даты из выдачи.
+        guard !TrafficGate.isCombat else { return }
         let snapshot = results
         let expectedIDs = snapshot.map(\.id)
         publicationTask = Task { [weak self, api] in
@@ -430,6 +363,7 @@ public final class ChannelViewModel {
 
     private func schedulePublicationEnrichment() {
         publicationTask?.cancel()
+        guard !TrafficGate.isCombat else { return }
         let snapshot = videos
         let expectedIDs = snapshot.map(\.id)
         publicationTask = Task { [weak self, api] in

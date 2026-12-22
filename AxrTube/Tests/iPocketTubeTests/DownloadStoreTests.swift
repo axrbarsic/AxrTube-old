@@ -10,7 +10,8 @@ struct DownloadStoreTests {
         for ids: Set<String> in [["playing"], ["playing", "other"]] {
             var events: [String] = []
             OfflineRemovalTransaction.perform(
-                removingVideoIDs: ids, currentVideoID: "playing",
+                removingFiles: ids.map { URL(fileURLWithPath: "/fixtures/" + $0) },
+                playingFile: URL(fileURLWithPath: "/fixtures/playing"),
                 stopPlayback: { events.append("stop") },
                 cancelDownloads: { events.append("cancel") },
                 removeFiles: { events.append("remove") }
@@ -23,7 +24,8 @@ struct DownloadStoreTests {
     func removalKeepsOtherPlayback() {
         var events: [String] = []
         OfflineRemovalTransaction.perform(
-            removingVideoIDs: ["other"], currentVideoID: "playing",
+            removingFiles: [URL(fileURLWithPath: "/fixtures/other")],
+            playingFile: URL(fileURLWithPath: "/fixtures/playing"),
             stopPlayback: { events.append("stop") },
             cancelDownloads: { events.append("cancel") },
             removeFiles: { events.append("remove") }
@@ -79,7 +81,7 @@ struct DownloadStoreTests {
         let video = fixture()
         let fileURL = store.destinationURL(for: video.id, kind: .audio)
         try Data(repeating: 0x11, count: 16).write(to: fileURL)
-        store.complete(video: video, kind: .audio, fileURL: fileURL, fileSizeBytes: 16)
+        try store.complete(video: video, kind: .audio, fileURL: fileURL, fileSizeBytes: 16)
 
         #expect(store.containsCompleted(videoId: video.id, kind: .audio))
         #expect(store.begin(video: video, kind: .audio) == false)
@@ -94,7 +96,7 @@ struct DownloadStoreTests {
         let first = DownloadStore(baseDirectory: dir)
         let fileURL = first.destinationURL(for: video.id, kind: .video)
         try Data(repeating: 0x22, count: 32).write(to: fileURL)
-        first.complete(video: video, kind: .video, fileURL: fileURL, fileSizeBytes: 32)
+        try first.complete(video: video, kind: .video, fileURL: fileURL, fileSizeBytes: 32)
 
         let reopened = DownloadStore(baseDirectory: dir)
         let entry = reopened.entry(videoId: video.id, kind: .video)
@@ -111,21 +113,23 @@ struct DownloadStoreTests {
         let video = fixture(id: "finalization-window")
         let first = DownloadStore(baseDirectory: dir)
         #expect(first.begin(video: video, kind: .audio))
+        let sample = try #require(Bundle.module.url(forResource: "progressive-audio", withExtension: "m4a"))
+        let audio = try Data(contentsOf: sample)
         first.update(
             videoId: video.id,
             kind: .audio,
             status: .finalizationPending,
             progress: 1,
-            fileSizeBytes: 48
+            fileSizeBytes: Int64(audio.count)
         )
         let finalURL = first.destinationURL(for: video.id, kind: .audio)
-        try Data(repeating: 0x77, count: 48).write(to: finalURL, options: .atomic)
+        try audio.write(to: finalURL, options: .atomic)
 
         let reopened = DownloadStore(baseDirectory: dir)
         let entry = reopened.entry(videoId: video.id, kind: .audio)
         #expect(entry?.status == .completed)
         #expect(entry?.progress == 1)
-        #expect(entry?.fileSizeBytes == 48)
+        #expect(entry?.fileSizeBytes == Int64(audio.count))
         #expect(entry?.errorMessage == nil)
     }
 
@@ -156,7 +160,7 @@ struct DownloadStoreTests {
         let first = DownloadStore(baseDirectory: dir)
         let fileURL = first.destinationURL(for: video.id, kind: .audio)
         try Data(repeating: 0x44, count: 24).write(to: fileURL)
-        first.complete(video: video, kind: .audio, fileURL: fileURL, fileSizeBytes: 24)
+        try first.complete(video: video, kind: .audio, fileURL: fileURL, fileSizeBytes: 24)
         try FileManager.default.removeItem(at: fileURL)
 
         let reopened = DownloadStore(baseDirectory: dir)
@@ -250,8 +254,8 @@ struct DownloadStoreTests {
 
         let reopened = DownloadStore(baseDirectory: dir)
         let entry = reopened.entry(videoId: video.id, kind: .audio)
-        #expect(entry?.status == .reconnecting)
-        #expect(entry?.resumePolicy == .automatic)
+        #expect(entry?.status == .failed)
+        #expect(entry?.resumePolicy == .manual)
         #expect(entry?.progress == 0.25)
         #expect(entry?.fileSizeBytes == 4_096)
         #expect(reopened.partialSizeBytes >= 4_096)
@@ -294,7 +298,7 @@ struct DownloadStoreTests {
         let video = fixture()
         let fileURL = store.destinationURL(for: video.id, kind: .video)
         try Data(repeating: 0x33, count: 64).write(to: fileURL)
-        store.complete(video: video, kind: .video, fileURL: fileURL, fileSizeBytes: 64)
+        try store.complete(video: video, kind: .video, fileURL: fileURL, fileSizeBytes: 64)
 
         #expect(store.totalSizeBytes == 64)
         #expect(store.canStore(additionalBytes: 35, limitBytes: 100))
@@ -401,9 +405,9 @@ struct DownloadStoreTests {
         let video = fixture()
         let fileURL = store.destinationURL(for: video.id, kind: .audio)
         try Data(repeating: 0x66, count: 8).write(to: fileURL)
-        store.complete(video: video, kind: .audio, fileURL: fileURL, fileSizeBytes: 8)
+        try store.complete(video: video, kind: .audio, fileURL: fileURL, fileSizeBytes: 8)
         let firstDate = store.entry(videoId: video.id, kind: .audio)?.downloadedAt
-        store.complete(video: video, kind: .audio, fileURL: fileURL, fileSizeBytes: 8)
+        try store.complete(video: video, kind: .audio, fileURL: fileURL, fileSizeBytes: 8)
 
         #expect(firstDate != nil)
         #expect(store.entry(videoId: video.id, kind: .audio)?.downloadedAt == firstDate)

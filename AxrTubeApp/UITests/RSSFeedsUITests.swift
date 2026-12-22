@@ -35,21 +35,17 @@ final class RSSFeedsUITests: XCTestCase {
 
     // MARK: - Helpers
 
-    /// Navigates to the Library tab and selects the RSS Feeds segment.
-    /// Throws XCTSkip if the Library tab or segment picker is not found.
+    /// RSS feeds are on the native You tab, including while signed out.
     private func openRSSFeedsTab() throws {
-        UITestHelpers.tapTab(named: "Library", in: app)
-
-        let picker = app.segmentedControls["library.sectionPicker"].firstMatch
-        guard picker.waitForExistence(timeout: 5) else {
-            try captureAndSkip("library.sectionPicker not found — Library tab may not have loaded", in: app)
-        }
-
-        let rssSegment = app.buttons["library.picker.rss feeds"].firstMatch
-        guard rssSegment.waitForExistence(timeout: 3) else {
-            try captureAndSkip("RSS Feeds segment not found in Library picker", in: app)
-        }
-        rssSegment.tap()
+        let you = app.buttons["tab.you"].firstMatch
+        XCTAssertTrue(you.waitForExistence(timeout: 5), "You tab is required")
+        guard you.exists else { return }
+        you.tap()
+        let rss = app.buttons["you.rssFeeds"].firstMatch
+        if !rss.isHittable { app.swipeUp() }
+        XCTAssertTrue(rss.waitForExistence(timeout: 5), "RSS route is required")
+        guard rss.exists else { return }
+        rss.tap()
     }
 
     private var addFeedButton: XCUIElement {
@@ -62,14 +58,9 @@ final class RSSFeedsUITests: XCTestCase {
 
     // MARK: - Tests
 
-    /// Verifies the RSS Feeds segment exists in the Library section picker.
-    func testRSSFeedsSegmentExists() throws {
-        UITestHelpers.tapTab(named: "Library", in: app)
-        let rssSegment = app.buttons["library.picker.rss feeds"].firstMatch
-        guard rssSegment.waitForExistence(timeout: 5) else {
-            try captureAndSkip("RSS Feeds segment not found — Library picker may not have loaded", in: app)
-        }
-        XCTAssertTrue(rssSegment.exists, "RSS Feeds segment must be present in the Library picker")
+    func testRSSFeedsRouteExists() throws {
+        try openRSSFeedsTab()
+        XCTAssertTrue(manageFeedsButton.waitForExistence(timeout: 5))
     }
 
     /// Verifies tapping the RSS Feeds segment shows either empty state or video list without crashing.

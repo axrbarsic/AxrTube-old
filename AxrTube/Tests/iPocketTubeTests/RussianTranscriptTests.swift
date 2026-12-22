@@ -212,7 +212,7 @@ struct RussianTranscriptTests {
                 return RussianTranscriptResult(cues: [], wasCached: false)
             },
             russianTranscriptPriorityUpdater: { time in
-                Task { await priorities.record(time) }
+                priorities.record(time)
             }
         )
         let identity = manager.beginPlaybackItem("seek-video")
@@ -221,13 +221,17 @@ struct RussianTranscriptTests {
             for: identity,
             preferredLanguage: nil
         ))
+        // The actual fetch task installs the gated translation before returning.
+        // The production priority callback is itself synchronous on the main actor.
         await manager.captionFetchTask?.value
+        let translation = manager.russianTranslationTask
+        #expect(translation != nil)
         manager.updateCaptionCue(for: 125)
-        try? await Task.sleep(for: .milliseconds(20))
-        #expect(await priorities.values == [125])
+        #expect(priorities.values == [125])
         #expect(manager.captionCues.isEmpty)
         manager.cancel()
         await gate.release()
+        await translation?.value
     }
 
     @Test("Offline preparation is retryable and never reveals English")
@@ -427,7 +431,8 @@ private actor TranslationGate {
     }
 }
 
-private actor PriorityRecorder {
+@MainActor
+private final class PriorityRecorder {
     private(set) var values: [TimeInterval] = []
     func record(_ value: TimeInterval) { values.append(value) }
 }

@@ -1,11 +1,8 @@
 import SwiftUI
 import iPocketTubeCore
-import OSLog
 #if os(iOS)
 @preconcurrency import Translation
 #endif
-
-private let rootLog = Logger(subsystem: "com.void.ipockettube.app", category: "RootView")
 
 // MARK: - RootView
 //
@@ -23,6 +20,8 @@ public struct RootView: View {
     #if os(iOS)
     @Environment(PlayerStateStore.self) private var playerState
     @Environment(AudioDownloadService.self) private var audioDownloadService
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.colorScheme) private var sceneColorScheme
     #endif
     @State private var downloadToast: String?
 
@@ -45,7 +44,12 @@ public struct RootView: View {
         }
         .iPocketTubeScreenSurface()
         #if os(iOS)
+        .foregroundColor(store.settings.appearance == .matrix ? YTColor.matrixBodyText : nil)
         .preferredColorScheme(store.settings.appearance.colorScheme)
+        .onChange(of: scenePhase, initial: true) { _, phase in
+            guard phase == .active else { return }
+            store.pinLegacyPhoneAppearance(systemScheme: sceneColorScheme)
+        }
         .onChange(of: store.settings.appearance, initial: true) { _, appearance in
             YTTheme.shared.setMatrixEnabled(appearance == .matrix)
         }
@@ -76,6 +80,16 @@ public struct RootView: View {
         }
         .onChange(of: auth.authSnapshot) { _, _ in
             SavedStreamService.shared.authenticationChanged()
+        }
+        .onChange(of: store.settings.combatMode, initial: true) { old, active in
+            cardDownloadService.setCombatMode(active)
+            audioDownloadService.setCombatMode(active)
+            if old != active {
+                downloadToast = active ? "Боевой режим: только звук" : "Боевой режим выключен"
+            }
+        }
+        .task(id: store.settings.combatMode) {
+            await SavedStreamService.shared.reconcileTrafficMode()
         }
         .task(id: store.settings.offlineStorageLimitMB) {
             await HLSCachingProxy.shared.setCacheCeiling(megabytes: store.settings.offlineStorageLimitMB)
@@ -183,42 +197,15 @@ struct MainTabView: View {
 
     var body: some View {
         #if os(iOS)
-        // Read these in body so SwiftUI's @Observable tracker registers the dependency.
-        // If only accessed inside the Binding.get closure, changes won't trigger a body re-render
-        // and updateUIViewController won't be called, so the cover never dismisses.
-        let fullScreenVideo: Video? = playerState.presentation == .fullScreen ? playerState.currentVideo : nil
-        let _ = rootLog.notice("[MainTabView] body re-render — presentation=\(String(describing: playerState.presentation)) fullScreenVideo=\(fullScreenVideo?.id ?? "nil")")
-        let fullScreenBinding = Binding<Video?>(
-            get: { fullScreenVideo },
-            set: { newValue in
-                // Only transition to mini player when the cover is dismissed while
-                // presentation is still .fullScreen. If stop() already moved us to
-                // .hidden, the async onDismiss callback must not resurrect the mini
-                // player by calling minimize() — that is the race condition that
-                // caused the mini-player X button to unexpectedly restore fullscreen.
-                guard newValue == nil, playerState.presentation == .fullScreen else { return }
-                playerState.minimize()
-            }
-        )
-        // TOS full-screen cover binding — mirrors the AVPlayer binding above.
-        // When the user swipes down or the system dismisses the cover while TOS is
-        // still in .fullScreen, this setter calls minimize() so audio continues in
-        // TOSMiniPlayerView. If tosState.stop() already moved us to .hidden the
-        // setter is a no-op (guard prevents spurious minimize).
-        let tosFullScreenVideo: Video? = tosState.presentation == .fullScreen ? tosState.currentVideo : nil
-        let tosFullScreenBinding = Binding<Video?>(
-            get: { tosFullScreenVideo },
-            set: { newValue in
-                guard newValue == nil, tosState.presentation == .fullScreen else { return }
-                tosState.minimize()
-            }
-        )
+        // Observe each request so UIKit is notified when playback state changes.
+        let fullScreenRequest = playerState.playerCoverRequest
+        let tosFullScreenRequest = tosState.playerCoverRequest
         #endif
         TabView(selection: Binding(
             get: { selectedTab },
             set: { newValue in
                 #if os(iOS)
-                let newValue = newValue.resolved(hideShorts: store.settings.hideShorts)
+                let newValue = newValue.resolved(hideShorts: !store.settings.showShorts)
                 #endif
                 guard newValue != selectedTab else { return }
                 iPocketTubeHaptics.shared.perform(.tabSelection)
@@ -226,7 +213,7 @@ struct MainTabView: View {
             }
         )) {
             #if os(iOS)
-            ForEach(YTTab.visible(hideShorts: store.settings.hideShorts)) { tab in
+            ForEach(YTTab.visible(hideShorts: !store.settings.showShorts)) { tab in
                 NavigationStack {
                     YTTabRoot(tab: tab, isSelected: tab == selectedTab, searchRequest: tab == selectedTab ? $searchRequest : .constant(0))
                 }
@@ -252,7 +239,7 @@ struct MainTabView: View {
             }
             .background((selectedTab == .shorts ? Color.black : YTColor.background).ignoresSafeArea(edges: .bottom))
         }
-        .onChange(of: store.settings.hideShorts) { _, hidden in
+        .onChange(of: !store.settings.showShorts) { _, hidden in
             selectedTab = selectedTab.resolved(hideShorts: hidden)
         }
         #endif
@@ -272,19 +259,19 @@ struct MainTabView: View {
         .translationTask(playerState.vm.russianTranscriptTranslation.configuration) { session in
             await playerState.vm.russianTranscriptTranslation.prepareTranslation(using: session)
         }
-        .landscapePlayerCover(item: fullScreenBinding, dismissStore: playerState, replacePresentedItem: false) { video in
-            PlayerView(video: video, api: api)
+        .landscapePlayerCover(request: fullScreenRequest, dismissStore: playerState) { request in
+            if case let .native(id) = request.id {
+                PlayerView(video: request.video, api: api, presentationRequestID: id)
+            }
         }
         // TOS player full-screen cover — presented when tosState.presentation == .fullScreen.
-        // TOSPlayerView reads tosState from the environment (injected via AppEntry) so the
-        // WKWebView that was created by TOSPlayerStateStore.play(video:api:) is reused here.
-        .landscapePlayerCover(item: tosFullScreenBinding, dismissStore: tosState) { video in
-            TOSPlayerView(video: video, api: api) {
+        .landscapePlayerCover(request: tosFullScreenRequest, dismissStore: tosState) { request in
+            TOSPlayerView(video: request.video, api: api) {
                 // Fatal IFrame error (embedding disabled / not found) — mark this
                 // video so PlayerRouter routes it to AVPlayer (and any future taps
                 // on the same video), then re-open it through the router.
-                tosState.markFallback(videoId: video.id)
-                playerRouter.open(video: video, api: api)
+                tosState.markFallback(videoId: request.video.id)
+                playerRouter.open(video: request.video, api: api)
             }
         }
         .onChange(of: browseVM.deepLinkedVideo) { _, video in
@@ -331,7 +318,7 @@ struct MainTabView: View {
         VStack(spacing: 0) {
             Rectangle().fill(YTColor.divider).frame(height: 0.5)
             HStack(spacing: 0) {
-                ForEach(YTTab.visible(hideShorts: store.settings.hideShorts)) { tab in
+                ForEach(YTTab.visible(hideShorts: !store.settings.showShorts)) { tab in
                     Button {
                         guard selectedTab != tab else {
                             // YouTube: re-tapping the open tab scrolls to top, then refreshes.
@@ -435,7 +422,7 @@ struct MainSidebarView: View {
                 if auth.isSignedIn {
                     Divider()
                     HStack {
-                        AsyncImage(url: auth.accountAvatarURL) { img in img.resizable() } placeholder: { Color.gray }
+                        GatedAsyncImage(url: auth.accountAvatarURL) { img in img.resizable() } placeholder: { Color.gray }
                             .frame(width: 28, height: 28)
                             .clipShape(Circle())
                         Text(auth.accountName ?? "Account")

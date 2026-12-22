@@ -2,14 +2,15 @@
 import SwiftUI
 import iPocketTubeCore
 
-/// YouTube iOS Home: topic chips, then the feed in service order with a
-/// Shorts shelf. Pull-to-refresh and re-tapping the Home tab replace the
-/// whole feed with a fresh response and return to the top.
+/// Home renders topic chips, service-ranked video cards and a Shorts shelf.
 struct YTHomeFeedView: View {
     @State private var model: YouTubeHomeFeedModel
     @State private var selectedPlaylist: Video?
     @State private var shorts: ShortsLaunch?
     @State private var isAtTop = true
+    @State private var isVisible = false
+    /// Обновление повторным тапом по вкладке показывает тот же индикатор, что и свайп.
+    @State private var isTabRefreshing = false
     @Environment(AuthService.self) private var auth
     @Environment(SettingsStore.self) private var store
     @Environment(PlayerRouter.self) private var playerRouter
@@ -28,6 +29,12 @@ struct YTHomeFeedView: View {
                 LazyVStack(alignment: .leading, spacing: 0, pinnedViews: []) {
                     Color.clear.frame(height: 0).id(Self.topID)
                     chips
+                    if isTabRefreshing {
+                        ProgressView().controlSize(.regular)
+                            .frame(maxWidth: .infinity).frame(height: 52)
+                            .transition(.opacity.combined(with: .move(edge: .top)))
+                            .accessibilityIdentifier("home.refreshing")
+                    }
                     feed
                 }
             }
@@ -43,7 +50,7 @@ struct YTHomeFeedView: View {
             .onReceive(NotificationCenter.default.publisher(for: .ytTabReselected)) { note in
                 guard (note.object as? String) == YTTab.home.rawValue else { return }
                 if isAtTop {
-                    model.load()
+                    refreshFromTab()
                 } else {
                     withAnimation { proxy.scrollTo(Self.topID, anchor: .top) }
                 }
@@ -58,19 +65,39 @@ struct YTHomeFeedView: View {
                 .ignoresSafeArea()
         }
         .task(id: auth.authSnapshot) {
-            model.setAdmission(admission)
             await model.applyAuthSnapshot(auth.authSnapshot)
         }
-        .onChange(of: store.settings.russianOnlySearchEnabled) { _, _ in
-            model.setAdmission(admission)
+        .onAppear {
+            isVisible = true
+            refreshVisibleSnapshotIfStale()
         }
-        .onChange(of: scenePhase) { _, phase in
-            if phase == .active { model.refreshIfStale() }
+        .onDisappear { isVisible = false }
+        .onChange(of: scenePhase) { _, _ in
+            refreshVisibleSnapshotIfStale()
         }
         .onReceive(NotificationCenter.default.publisher(for: .hideVideoFromFeed)) { note in
             if let id = note.userInfo?["videoId"] as? String { model.remove(videoID: id) }
         }
         .accessibilityIdentifier("home.feed")
+    }
+
+    /// Повторные тапы во время обновления не начинают его заново.
+    private func refreshFromTab() {
+        guard !isTabRefreshing, !model.isLoading else { return }
+        iPocketTubeHaptics.shared.perform(.contentSelection)
+        withAnimation(.easeOut(duration: 0.2)) { isTabRefreshing = true }
+        Task {
+            await model.refresh()
+            withAnimation(.easeOut(duration: 0.2)) { isTabRefreshing = false }
+        }
+    }
+
+    private func refreshVisibleSnapshotIfStale() {
+        // The auth task owns the first load. Don't replace rows under someone
+        // who returns from background partway down Home.
+        // В боевом режиме лента обновляется только по жесту пользователя.
+        guard !store.settings.combatMode, isVisible, isAtTop, scenePhase == .active, model.loadedAt != nil else { return }
+        model.refreshIfStale()
     }
 
     // MARK: Chips
@@ -106,15 +133,9 @@ struct YTHomeFeedView: View {
     @ViewBuilder
     private var feed: some View {
         let items = regularVideos
-        if items.isEmpty && model.isLoading {
-            ForEach(0..<3, id: \.self) { _ in YTVideoCardSkeleton() }
-        } else if items.isEmpty, let error = model.errorMessage {
-            YTFeedMessage(title: error, actionTitle: "Повторить") { model.load() }
-        } else if items.isEmpty {
-            YTFeedMessage(
-                title: store.settings.russianOnlySearchEnabled ? "Нет роликов на русском" : "Здесь пока ничего нет",
-                actionTitle: "Обновить"
-            ) { model.load() }
+        let shelfVideos = shortsShelf
+        if items.isEmpty && shelfVideos.isEmpty {
+            emptyFeed
         } else {
             if let error = model.errorMessage {
                 Text(error)
@@ -125,7 +146,6 @@ struct YTHomeFeedView: View {
             }
             let shelfAfter = min(2, items.count)
             let prefetchIDs = Set([items.dropLast(4).last?.id, items.last?.id].compactMap { $0 })
-            let shelfVideos = shortsShelf
             ForEach(items.prefix(shelfAfter)) { card($0, prefetchIDs: prefetchIDs) }
             if !shelfVideos.isEmpty {
                 YTShortsShelf(videos: shelfVideos) { video in
@@ -134,29 +154,58 @@ struct YTHomeFeedView: View {
             }
             ForEach(items.dropFirst(shelfAfter)) { card($0, prefetchIDs: prefetchIDs) }
             if model.isLoadingMore {
-                ProgressView().frame(maxWidth: .infinity).padding()
+                pagingProgress
+            } else if model.hasMore && !model.isLoading {
+                Button {
+                    model.loadMore()
+                } label: {
+                    Text(model.didFailLoadingMore ? "Не удалось загрузить ещё. Повторить" : "Загрузить ещё")
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(YTColor.accent)
+                .accessibilityIdentifier("home.loadMore")
             }
-            // Keeps paging when a short (filtered) feed ends above the fold.
-            Color.clear.frame(height: 1)
-                .id(model.videos.count)
-                .onAppear { model.loadMore() }
         }
+    }
+
+    @ViewBuilder
+    private var emptyFeed: some View {
+        if model.isLoading || (model.loadedAt == nil && model.errorMessage == nil) {
+            ForEach(0..<3, id: \.self) { _ in YTVideoCardSkeleton() }
+        } else if let error = model.errorMessage {
+            YTFeedMessage(title: error, actionTitle: "Повторить") { model.load() }
+        } else if model.isLoadingMore {
+            pagingProgress
+        } else if model.hasMore {
+            YTFeedMessage(
+                title: model.didFailLoadingMore ? "Не удалось загрузить ещё" : "На этой странице нет подходящих роликов",
+                actionTitle: model.didFailLoadingMore ? "Повторить" : "Загрузить ещё",
+                action: model.loadMore
+            )
+            .accessibilityIdentifier("home.loadMore")
+        } else {
+            YTFeedMessage(
+                title: "Здесь пока ничего нет",
+                actionTitle: "Обновить"
+            ) { model.load() }
+        }
+    }
+
+    private var pagingProgress: some View {
+        ProgressView().frame(maxWidth: .infinity).padding()
+            .accessibilityIdentifier("home.loadingMore")
     }
 
     private func card(_ video: Video, prefetchIDs: Set<String>) -> some View {
         YTVideoCard(video: video, onSelect: { open(video) })
             .onAppear {
-                if prefetchIDs.contains(video.id) { model.loadMore() }
+                if prefetchIDs.contains(video.id) && !model.didFailLoadingMore { model.loadMore() }
             }
     }
 
     // MARK: Filtering
-
-    /// The Russian-only policy is applied inside the model before a page is
-    /// shown, so the feed never rebuilds while languages are being checked.
-    private var admission: FeedAdmission {
-        store.settings.russianOnlySearchEnabled ? .russianOnly(api: api) : .all
-    }
 
     private var regularVideos: [Video] {
         FeedCatalogPolicy.visibleVideos(model.regularVideos, showShorts: store.settings.showShorts)

@@ -9,13 +9,55 @@ private let playerLog = CrashlyticsLogger(category: "Player")
 
 // MARK: - AVPlayer Observers
 
+private enum PlaybackItemEvent: Sendable {
+    case ended
+    case timeJumped
+    case stalled
+    case failed(domain: String, code: Int)
+}
+
+/// Opaque tokens are only used by NotificationCenter's thread-safe removal API.
+private struct PlaybackItemNotificationTokens: @unchecked Sendable {
+    let values: [NSObjectProtocol]
+}
+
+private func playbackItemEvents(_ item: AVPlayerItem) -> AsyncStream<PlaybackItemEvent> {
+    // Register synchronously, before the caller can issue a playback command.
+    AsyncStream { continuation in
+        let center = NotificationCenter.default
+        let tokens = PlaybackItemNotificationTokens(values: [
+            center.addObserver(forName: AVPlayerItem.didPlayToEndTimeNotification, object: item, queue: nil) { _ in
+                continuation.yield(.ended)
+            },
+            center.addObserver(forName: AVPlayerItem.timeJumpedNotification, object: item, queue: nil) { _ in
+                continuation.yield(.timeJumped)
+            },
+            center.addObserver(forName: AVPlayerItem.playbackStalledNotification, object: item, queue: nil) { _ in
+                continuation.yield(.stalled)
+            },
+            center.addObserver(forName: AVPlayerItem.failedToPlayToEndTimeNotification, object: item, queue: nil) { note in
+                let underlying = note.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? NSError
+                continuation.yield(.failed(domain: underlying?.domain ?? "AVPlayerItem", code: underlying?.code ?? 0))
+            }
+        ])
+        continuation.onTermination = { _ in
+            for token in tokens.values { center.removeObserver(token) }
+        }
+    }
+}
+
 extension PlaybackViewModel {
 
     func detachItemLifecycle() {
-        endObserverTask?.cancel()
-        endObserverTask = nil
-        stallObserverTask?.cancel()
-        stallObserverTask = nil
+        itemLifecycleTask?.cancel()
+        itemLifecycleTask = nil
+        #if canImport(UIKit)
+        recentAirPlayBufferStall = nil
+        #endif
+        breakWatchedContinuity()
+        watchedPlayerItem = nil
+        watchedGeneration = nil
+        cancelPlaybackProgressWatch()
     }
 
     /// Transport subscriptions follow the installed AVPlayerItem, regardless of
@@ -23,29 +65,37 @@ extension PlaybackViewModel {
     func observeItemLifecycle(_ item: AVPlayerItem) {
         detachItemLifecycle()
         let generation = playbackGeneration
-        endObserverTask = Task { @MainActor [weak self, weak item] in
-            guard let item else { return }
-            let notifications = NotificationCenter.default.notifications(
-                named: AVPlayerItem.didPlayToEndTimeNotification, object: item
-            )
-            for await _ in notifications {
-                guard let self, self.ownsPlayback(generation),
-                      self.player.currentItem === item else { return }
-                self.handlePlaybackEnd()
-            }
+        if player.currentItem === item {
+            moveWatchedOwner(to: currentVideo?.id)
+            watchedPlayerItem = item
+            watchedGeneration = generation
         }
-        stallObserverTask = Task { @MainActor [weak self, weak item] in
-            guard let item else { return }
-            let notifications = NotificationCenter.default.notifications(
-                named: AVPlayerItem.playbackStalledNotification, object: item
-            )
-            for await _ in notifications {
-                guard let self, self.ownsPlayback(generation),
+        let events = playbackItemEvents(item)
+        itemLifecycleTask = Task { @MainActor [weak self, weak item] in
+            for await event in events {
+                guard let self, let item, self.ownsPlayback(generation),
                       self.player.currentItem === item else { return }
-                guard self.audioInterruptionState.allowsAutomaticPlayback else { continue }
-                self.stallCount += 1
-                playerLog.notice("[stall] active item stalled #\(self.stallCount) at \(self.currentTime)s")
-                self.beginStallRecovery(item: item, source: "item stalled")
+                switch event {
+                case .ended:
+                    self.handlePlaybackEnd()
+                case .timeJumped:
+                    self.breakWatchedContinuity()
+                case .stalled:
+                    guard self.audioInterruptionState.allowsAutomaticPlayback else { continue }
+                    #if canImport(UIKit)
+                    if self.hasAirPlayAudioOutput && self.player.timeControlStatus == .playing { continue }
+                    self.noteAirPlayTimelineTransition()
+                    self.noteAirPlayBufferStall(for: item)
+                    #endif
+                    self.stallCount += 1
+                    playerLog.notice("[stall] active item stalled #\(self.stallCount) at \(self.currentTime)s")
+                    self.beginStallRecovery(item: item, source: "item stalled")
+                case .failed(let domain, let code):
+                    playerLog.error("AVPlayerItem failed before end (\(domain): \(code))")
+                    if self.repairLocalTransport(item, generation: generation, seekTo: self.pendingSeekTarget) { continue }
+                    self.failCurrentPlaybackItem(item, generation: generation, problem: .failedWhilePlaying)
+                    return
+                }
             }
         }
     }
@@ -59,6 +109,7 @@ extension PlaybackViewModel {
         timeObserver = player.addPeriodicTimeObserver(forInterval: interval, queue: .main) { [weak self] time in
             MainActor.assumeIsolated {
                 guard let self else { return }
+                self.sampleWatchedPlayback()
                 let seconds = time.seconds
                 // Don't overwrite the slider position or trigger SponsorBlock auto-seeks
                 // while the user is scrubbing. Auto-seeks call seek() → showControls() →
@@ -70,9 +121,11 @@ extension PlaybackViewModel {
                 // AVPlayerItem is not yet ready and player.currentTime() may return 0
                 // or a stale value. currentTime is restored by qualityItemDidBecomeReady.
                 guard !self.isQualityChangePending else { return }
-                self.applyObservedPlaybackTime(seconds)
-                self.checkSponsorSkip(at: seconds)
-                self.updateCaptionCue(for: seconds)
+                let rawPositionAccepted = self.applyObservedPlaybackTime(seconds)
+                // A transient receiver clock reset is not a reason to skip a
+                // segment at the start of the video or move its captions.
+                if rawPositionAccepted { self.checkSponsorSkip(at: self.currentTime) }
+                self.updateCaptionCue(for: self.currentTime)
                 if self.statsForNerdsVisible { self.updateStatsSnapshot() }
             }
         }
@@ -82,7 +135,7 @@ extension PlaybackViewModel {
     /// This is safe to call repeatedly on foreground and Downloads appearance and
     /// never installs a second periodic observer.
     func synchronizePlaybackTimeFromPlayer(reason: String) {
-        guard player.currentItem != nil, !isScrubbing, !isQualityChangePending else { return }
+        guard player.currentItem != nil, !isScrubbing, !isQualityChangePending, pendingSeekTarget == nil else { return }
         let observed = player.currentTime().seconds
         applyObservedPlaybackTime(observed)
         #if canImport(UIKit)
@@ -98,11 +151,18 @@ extension PlaybackViewModel {
         #endif
     }
 
-    private func applyObservedPlaybackTime(_ observed: TimeInterval) {
+    @discardableResult
+    private func applyObservedPlaybackTime(_ observed: TimeInterval) -> Bool {
+        #if canImport(UIKit)
+        let sample = airPlayObservedPosition(observed)
+        #else
+        let sample = observed
+        #endif
         currentTime = PlaybackPositionPolicy.reconciledObservedPosition(
-            observed: observed,
+            observed: sample,
             current: currentTime
         )
+        return observed.isFinite && currentTime == observed
     }
 
     func setupRateObserver() {
@@ -160,6 +220,8 @@ extension PlaybackViewModel {
                     let playbackGeneration = self.playbackGeneration
                     let observedItem = self.player.currentItem
                     #if canImport(UIKit)
+                    let startingOnAirPlay = self.hasAirPlayAudioOutput
+                    self.noteAirPlayTimelineTransition()
                     AudioDiagnostics.shared.record(
                         event: "rate.zero.pendingClassification",
                         decision: "waitForSystemAudioEvent",
@@ -184,6 +246,38 @@ extension PlaybackViewModel {
                         #endif
                         return
                     }
+                    #if canImport(UIKit)
+                    // A dropped AirPlay route owns this episode; a stale zero
+                    // from that receiver must not start playback on a speaker.
+                    if startingOnAirPlay, !self.hasAirPlayAudioOutput { return }
+                    if let observedItem, self.hasAirPlayAudioOutput, observedItem.status == .readyToPlay {
+                        let bufferEmpty = observedItem.isPlaybackBufferEmpty
+                        let recentStall = self.hasRecentAirPlayBufferStall(for: observedItem)
+                        let decision = AirPlayZeroRatePolicy.decide(
+                            airPlayAudioOutput: true, itemReady: true,
+                            timeControl: self.player.timeControlStatus,
+                            waitingReason: self.player.reasonForWaitingToPlay,
+                            bufferIsEmpty: bufferEmpty, recentMatchingStall: recentStall
+                        )
+                        let seconds = self.player.currentTime().seconds
+                        let bucket = seconds.isFinite && seconds >= 0 && seconds < 86_400
+                            ? String(Int(seconds) / 5 * 5) : "unavailable"
+                        AudioDiagnostics.shared.record(
+                            event: "airplay.rate.zero.classified",
+                            decision: "\(decision) bufferEmpty=\(bufferEmpty) itemStalled=\(recentStall) t5=\(bucket)",
+                            player: self.player, recoveryGeneration: classificationGeneration
+                        )
+                        switch decision {
+                        case .preserveUnattributedPause:
+                            self.performUnattributedAirPlayPause(item: observedItem)
+                            return
+                        case .leavePlayerAlone:
+                            return // Retain a native wait or an already-playing transport.
+                        case .useExistingRecovery:
+                            break
+                        }
+                    }
+                    #endif
                     if !PlaybackLifecyclePolicy.shouldRunStallRecovery(
                         scene: self.playbackSceneState,
                         hasTrueAudioInterruption: self.isHandlingAudioInterruption,
@@ -191,8 +285,8 @@ extension PlaybackViewModel {
                     ) {
                         // Side-button lock is a scene transition, not proof that the
                         // AVPlayerItem or output graph is corrupt. Keep the same item,
-                        // session and play intent; only reassert the rate if iOS briefly
-                        // published zero without an interruption. Never seek/rebuild.
+                        // session and play intent. Reassert the rate after a brief
+                        // zero; the local AirPlay verifier may correct a proven rewind.
                         #if canImport(UIKit)
                         AudioDiagnostics.shared.record(
                             event: "rate.zero.sceneTransition",
@@ -202,8 +296,14 @@ extension PlaybackViewModel {
                             itemID: self.currentVideo?.id
                         )
                         #endif
-                        self.requestPlaybackStart(reason: "scene or buffer recovery")
                         #if canImport(UIKit)
+                        let airPlayAnchor = observedItem.flatMap { self.captureLocalAirPlayResumePosition($0) }
+                        #endif
+                        let resumed = self.requestPlaybackStart(reason: "scene or buffer recovery")
+                        #if canImport(UIKit)
+                        if resumed, let airPlayAnchor, let observedItem {
+                            self.verifyLocalAirPlayResumePosition(airPlayAnchor, item: observedItem)
+                        }
                         self.updateNowPlayingInfo()
                         self.updateNowPlayingPlayback()
                         #endif
@@ -269,8 +369,11 @@ extension PlaybackViewModel {
         airPlayObserver = player.observe(\.isExternalPlaybackActive, options: [.new]) { [weak self] _, change in
             guard let self, let active = change.newValue else { return }
             Task { @MainActor [weak self] in
-                self?.isAirPlaying = active
-                if active { self?.switchToOriginForExternalPlayback() }
+                guard let self, self.player.isExternalPlaybackActive == active else { return }
+                AudioDiagnostics.shared.record(
+                    event: "airplay.external.changed", decision: "external=\(active)", player: self.player
+                )
+                self.reconcileAirPlayRoute()
             }
         }
     }

@@ -13,6 +13,8 @@ final class StreamAudioScope: AudioScopeSource, @unchecked Sendable {
     private let lock = OSAllocatedUnfairLock(initialState: [Int: TSAudioEnvelope.Signal]())
     private let timeline = OSAllocatedUnfairLock<StreamAudioTimeline?>(initialState: nil)
     private var worker: Task<Void, Never>?
+    /// Время последней отрисовки: без зрителя (фон, другой экран) разбор стоит.
+    private let drawnAt = OSAllocatedUnfairLock(initialState: Date.distantPast)
 
     init(videoID: String, player: AVPlayer) {
         identity = RealtimeAudioScopeRegistry.shared.nextIdentity(videoID: videoID)
@@ -25,8 +27,10 @@ final class StreamAudioScope: AudioScopeSource, @unchecked Sendable {
     func start() {
         worker = Task.detached(priority: .utility) { [weak self] in
             while !Task.isCancelled {
-                await self?.prepareNearby()
-                try? await Task.sleep(for: .milliseconds(400))
+                guard let self else { return }
+                let isDrawn = self.drawnAt.withLock { Date().timeIntervalSince($0) < 2 }
+                if isDrawn { await self.prepareNearby() }
+                try? await Task.sleep(for: .milliseconds(isDrawn ? 400 : 1000))
             }
         }
     }
@@ -57,6 +61,7 @@ final class StreamAudioScope: AudioScopeSource, @unchecked Sendable {
 
     /// Called on the main thread by the waveform display link.
     func snapshot() -> RealtimeAudioScopeSnapshot? {
+        drawnAt.withLock { $0 = Date() }
         guard let player, let timeline = timeline.withLock({ $0 }) else { return nil }
         let t = player.currentTime().seconds
         guard t.isFinite else { return nil }

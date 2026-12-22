@@ -2,15 +2,6 @@ import Foundation
 import Testing
 @testable import iPocketTubeCore
 
-// MARK: - Helpers
-
-/// Yields control enough times so internal @MainActor Tasks spawned by
-/// the ViewModel can complete against an immediately-returning mock API.
-private func waitForSubsTasks() async {
-    for _ in 0..<3 { await Task.yield() }
-    try? await Task.sleep(for: .milliseconds(50))
-}
-
 // MARK: - SubscriptionsSortTests
 
 @Suite("Subscriptions Sort Order")
@@ -88,7 +79,7 @@ struct SubscriptionsSortTests {
 
     /// Continuation pages join the same newest-first snapshot. This is the shared
     /// publication contract used by subscription and channel feeds.
-    @Test func paginatedSubscriptionsMergeNewestFirst() async {
+    @Test func paginatedSubscriptionsMergeNewestFirst() async throws {
         let now = Date()
         let vidToday = Video(id: "today", title: "Today",   channelTitle: "Ch",
                              publishedAt: now)
@@ -110,10 +101,12 @@ struct SubscriptionsSortTests {
         let section = BrowseSection(id: "subscriptions", title: "Subscriptions", type: .subscriptions)
         let vm = BrowseViewModel(api: mock, initialSection: section)
         await vm.updateAuthToken("fake-token")
-        vm.loadContent(for: section, refresh: true, source: "test")
-        await waitForSubsTasks()
+        await vm.refreshContent(for: section, source: "test")
+        await vm.waitForCurrentPublication()
 
-        #expect(vm.videoGroups[0].videos.count == 2, "page 1 should load 2 videos")
+        let pageOne = try #require(vm.videoGroups.first)
+        #expect(pageOne.videos.map(\.id) == ["today", "4d"])
+        #expect(pageOne.nextPageToken == "page2token")
 
         // Page 2 contains items newer than the oldest result from page 1.
         mock.subscriptionsResult = VideoGroup(
@@ -123,16 +116,12 @@ struct SubscriptionsSortTests {
         )
 
         // Trigger pagination using the last (oldest) video from page 1.
-        let lastOfPage1 = vm.videoGroups[0].videos.last!
+        let lastOfPage1 = try #require(pageOne.videos.last)
         vm.loadMoreIfNeeded(lastVideo: lastOfPage1)
-        await waitForSubsTasks()
+        await vm.waitForCurrentPublication()
 
-        let merged = vm.videoGroups[0].videos
-        #expect(merged.count == 4, "all 4 videos should be present after merge")
-        // The complete snapshot remains newest-first after pagination.
-        #expect(merged[0].id == "today")
-        #expect(merged[1].id == "1d")
-        #expect(merged[2].id == "2d")
-        #expect(merged[3].id == "4d")
+        let merged = try #require(vm.videoGroups.first)
+        #expect(merged.videos.map(\.id) == ["today", "1d", "2d", "4d"])
+        #expect(merged.nextPageToken == nil)
     }
 }

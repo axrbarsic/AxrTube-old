@@ -27,7 +27,10 @@ extension PlaybackViewModel {
     /// Restores the category and mode that media-services reset or another app may
     /// have cleared, without taking ownership of the route.
     @discardableResult
-    nonisolated static func configurePlaybackAudioSession(reason: String) -> Bool {
+    nonisolated static func configurePlaybackAudioSession(
+        reason: String,
+        mixWithOtherAudio: Bool = false
+    ) -> Bool {
         let session = AVAudioSession.sharedInstance()
         AudioDiagnostics.shared.record(
             event: "session.configure.request",
@@ -36,7 +39,15 @@ extension PlaybackViewModel {
         do {
             // Ask iOS to interrupt this continuous-content session for short spoken
             // prompts (for example AirPods announcements) instead of ducking it.
-            try session.setCategory(.playback, mode: .spokenAudio)
+            if mixWithOtherAudio, session.routeSharingPolicy == .default {
+                if session.category != .playback || session.mode != .spokenAudio
+                    || !session.categoryOptions.contains(.mixWithOthers) {
+                    try session.setCategory(.playback, mode: .spokenAudio, options: .mixWithOthers)
+                }
+            } else if session.category != .playback || session.mode != .spokenAudio
+                || (session.routeSharingPolicy == .default && session.categoryOptions.contains(.mixWithOthers)) {
+                try session.setCategory(.playback, mode: .spokenAudio)
+            }
             AudioDiagnostics.shared.record(
                 event: "session.configure.success",
                 decision: reason
@@ -60,9 +71,12 @@ extension PlaybackViewModel {
     /// audible route. This method is nonisolated so the MediaPlayer command callback
     /// can finish activation before it reports `.success` to the Lock Screen.
     @discardableResult
-    nonisolated static func activatePlaybackAudioSession(reason: String) -> Bool {
+    nonisolated static func activatePlaybackAudioSession(
+        reason: String,
+        mixWithOtherAudio: Bool = false
+    ) -> Bool {
         let session = AVAudioSession.sharedInstance()
-        guard configurePlaybackAudioSession(reason: reason) else { return false }
+        guard configurePlaybackAudioSession(reason: reason, mixWithOtherAudio: mixWithOtherAudio) else { return false }
         AudioDiagnostics.shared.record(
             event: "session.activate.request",
             decision: reason
@@ -83,6 +97,84 @@ extension PlaybackViewModel {
             )
             playerLog.error("[audioSession] activation failed for \(reason): \(error.localizedDescription)")
             return false
+        }
+    }
+
+    private var wantsAirPlayAudioMixing: Bool {
+        let session = AVAudioSession.sharedInstance()
+        return AirPlayAudioMixingPolicy.allowsMixing(
+            preferenceEnabled: settings.airPlayMixesWithOtherAudio,
+            airPlayOutputActive: session.currentRoute.outputs.contains { $0.portType == .airPlay },
+            usesDefaultRouteSharing: session.routeSharingPolicy == .default
+        )
+    }
+
+    func activateCurrentPlaybackAudioSession(reason: String) -> Bool {
+        observeAirPlayAudioRouteEvidence()
+        return audioSessionActivator?(reason)
+            ?? Self.activatePlaybackAudioSession(reason: reason, mixWithOtherAudio: wantsAirPlayAudioMixing)
+    }
+
+    private var currentAirPlayPort: String? {
+        AVAudioSession.sharedInstance().currentRoute.outputs.first { $0.portType == .airPlay }?.uid
+    }
+
+    /// Call this before reconciling route flags. It never selects an output:
+    /// only a same-receiver observation can clear a transient route-only hold.
+    func observeAirPlayAudioRouteEvidence() {
+        audioInterruptionState.observeExternalOutput(port: currentAirPlayPort)
+    }
+
+    /// Consult Apple's live hint on foreground entry, not a timeout or a
+    /// guessed phone-call end. This never selects or forces an output route.
+    func reconcileForegroundAirPlayHint() -> Bool {
+        guard UIApplication.shared.applicationState == .active else { return false }
+        let session = AVAudioSession.sharedInstance()
+        let port = currentAirPlayPort
+        guard let action = audioInterruptionState.reconcileAirPlaySecondaryHint(
+            stillSilenced: session.secondaryAudioShouldBeSilencedHint, externalPort: port
+        ) else { return false }
+        AudioDiagnostics.shared.record(event: "airplay.secondaryHint.foreground",
+                                      decision: "live hint cleared: \(action)", player: player,
+                                      recoveryGeneration: audioInterruptionGeneration)
+        if action == .rebuildGraphAndResume {
+            startPendingInterruptionResume(generation: audioInterruptionGeneration,
+                                           reason: "foreground: AirPlay secondary hint cleared")
+        }
+        return true
+    }
+
+    /// Preference and route changes must not activate playback or touch a
+    /// recording session. Repeated route notifications are no-ops once applied.
+    func refreshAirPlayAudioMixingPreference(preferenceChanged: Bool = false) {
+        let session = AVAudioSession.sharedInstance()
+        let shouldMix = wantsAirPlayAudioMixing
+        if preferenceChanged {
+            let audioAirPlay = session.currentRoute.outputs.contains { $0.portType == .airPlay }
+            AudioDiagnostics.shared.record(
+                event: "airplay.audioMixing.preference",
+                decision: "optIn=\(settings.airPlayMixesWithOtherAudio) audioAirPlay=\(audioAirPlay) "
+                    + "externalVideo=\(player.isExternalPlaybackActive) routePolicy=\(session.routeSharingPolicy.rawValue) "
+                    + "eligible=\(shouldMix)",
+                player: player
+            )
+        }
+        guard !isHandlingAudioInterruption, !audioInterruptionState.mediaServicesAreLost,
+              session.category == .playback, session.mode == .spokenAudio,
+              session.routeSharingPolicy == .default else { return }
+        let original = session.categoryOptions
+        guard original.contains(.mixWithOthers) != shouldMix else { return }
+        var options = original
+        if shouldMix { options.insert(.mixWithOthers) } else { options.remove(.mixWithOthers) }
+        do {
+            try session.setCategory(.playback, mode: .spokenAudio, options: options)
+            AudioDiagnostics.shared.record(
+                event: "airplay.audioMixing", decision: shouldMix ? "enabled" : "disabled", player: player
+            )
+        } catch {
+            AudioDiagnostics.shared.record(
+                event: "airplay.audioMixing.failed", decision: "existing configuration preserved", error: error
+            )
         }
     }
 
@@ -119,7 +211,8 @@ extension PlaybackViewModel {
     @discardableResult
     func resumeAudiblePlayback(
         reason: String,
-        countAutomaticResume: Bool = false
+        countAutomaticResume: Bool = false,
+        sessionAlreadyActivated: Bool = false
     ) -> Bool {
         #if os(iOS)
         guard !localDubbingManager.isPlaying else {
@@ -142,7 +235,7 @@ extension PlaybackViewModel {
             videoEnded = false
             seek(to: 0)
         }
-        guard requestPlaybackStart(reason: reason) else { return false }
+        guard requestPlaybackStart(reason: reason, sessionAlreadyActivated: sessionAlreadyActivated) else { return false }
         if countAutomaticResume { audioInterruptionResumeCount &+= 1 }
         updateNowPlayingPlayback()
         AudioDiagnostics.shared.record(
@@ -177,7 +270,7 @@ extension PlaybackViewModel {
 
         let token = audioInterruptionGeneration
         let playback = playbackGeneration
-        let position = max(0, currentTime)
+        let position = max(0, pendingSeekTarget ?? savedPositionToRestore ?? airPlayHandoffPosition() ?? currentTime)
         let replacement: AVPlayerItem
         if useFreshItem {
             replacement = AVPlayerItem(asset: oldItem.asset)
@@ -196,6 +289,9 @@ extension PlaybackViewModel {
         isSwappingItem = true
         player.replaceCurrentItem(with: nil)
         player.replaceCurrentItem(with: replacement)
+        // This flag covers the synchronous graph swap, not its asynchronous
+        // seek. A cancelled seek or a new selection must not strand the flag.
+        isSwappingItem = false
         observeItemLifecycle(replacement)
         AudioDiagnostics.shared.record(
             event: "recovery.graph.rebuilt",
@@ -208,7 +304,6 @@ extension PlaybackViewModel {
             Task { @MainActor [weak self, weak replacement] in
                 guard let self, let replacement, self.player.currentItem === replacement,
                       self.ownsPlayback(playback) else { return }
-                self.isSwappingItem = false
                 guard self.audioInterruptionGeneration == token else {
                     AudioDiagnostics.shared.record(
                         event: "recovery.graph.staleCompletion",
@@ -256,7 +351,10 @@ extension PlaybackViewModel {
                 to: CMTime(seconds: position, preferredTimescale: 600),
                 toleranceBefore: .zero,
                 toleranceAfter: .zero
-            ) { _ in finish() }
+            ) { finished in
+                // An interrupted seek belongs to the newer command.
+                if finished { finish() }
+            }
         } else {
             finish()
         }
@@ -266,72 +364,105 @@ extension PlaybackViewModel {
     private func scheduleAudioRecoveryVerification(reason: String) {
         audioRecoveryVerificationTask?.cancel()
         let token = audioInterruptionGeneration
-        audioRecoveryVerificationTask = Task { @MainActor [weak self] in
+        let wasExternal = usesAirPlayRoute || isAirPlaying
+        guard let checkedItem = player.currentItem else { return }
+        audioRecoveryVerificationTask = Task { @MainActor [weak self, weak checkedItem] in
             try? await Task.sleep(for: .milliseconds(800))
-            guard let self, !Task.isCancelled,
-                  self.audioInterruptionGeneration == token,
-                  self.isPlaying,
-                  !self.isHandlingAudioInterruption else { return }
+            guard let self, let checkedItem, !Task.isCancelled else { return }
+            self.verifyAudioRecovery(reason: reason, token: token, checkedItem: checkedItem,
+                                     hadExternalRoute: wasExternal)
+        }
+    }
 
-            let routeIsAvailable = !AVAudioSession.sharedInstance().currentRoute.outputs.isEmpty
-            let playerIsAdvancing = self.player.rate > 0
-                && self.player.timeControlStatus != .paused
-                && self.player.status != .failed
-                && self.player.currentItem?.status != .failed
-            guard routeIsAvailable && playerIsAdvancing else {
-                self.player.pause()
-                self.isPlaying = false
-                self.updateNowPlayingPlayback()
-                if routeIsAvailable,
-                   self.player.currentItem != nil,
-                   self.lastAudioGraphRepairGeneration != token {
-                    self.lastAudioGraphRepairGeneration = token
-                    AudioDiagnostics.shared.record(
-                        event: "recovery.verify.repairGraph",
-                        decision: reason,
-                        player: self.player,
-                        recoveryGeneration: token,
-                        itemID: self.currentVideo?.id
-                    )
-                    _ = self.rebuildPlaybackGraph(
-                        reason: "\(reason) graph repair",
-                        useFreshItem: true,
-                        resumeAfterRebuild: true
-                    )
-                    return
-                }
-                self.audioInterruptionState.invalidatePendingRecovery()
+    /// Evaluate a single transport sample without treating receiver setup as failure.
+    func verifyAudioRecovery(reason: String, token: UInt, checkedItem: AVPlayerItem, hadExternalRoute: Bool) {
+        guard player.currentItem === checkedItem,
+              audioInterruptionGeneration == token,
+              isPlaying,
+              !isHandlingAudioInterruption else { return }
+
+        let routeIsAvailable = !AVAudioSession.sharedInstance().currentRoute.outputs.isEmpty
+        let playerIsAdvancing = player.rate > 0
+            && player.timeControlStatus != .paused
+            && player.status != .failed
+            && player.currentItem?.status != .failed
+        guard routeIsAvailable && playerIsAdvancing else {
+            if (hadExternalRoute || usesAirPlayRoute || isAirPlaying),
+               player.status != .failed, checkedItem.status != .failed {
+                // Receiver negotiation may outlive this local check. Item
+                // failure and the existing progress watch own real failures.
+                AudioDiagnostics.shared.record(event: "airplay.resume.waitForReceiver",
+                                               decision: "preserveItem", player: player)
+                return
+            }
+            player.pause()
+            isPlaying = false
+            updateNowPlayingPlayback()
+            if routeIsAvailable,
+               player.currentItem != nil,
+               lastAudioGraphRepairGeneration != token {
+                lastAudioGraphRepairGeneration = token
                 AudioDiagnostics.shared.record(
-                    event: "recovery.verify.failed",
-                    decision: "stayPaused",
-                    player: self.player,
-                    recoveryGeneration: token
+                    event: "recovery.verify.repairGraph",
+                    decision: reason,
+                    player: player,
+                    recoveryGeneration: token,
+                    itemID: currentVideo?.id
+                )
+                _ = rebuildPlaybackGraph(
+                    reason: "\(reason) graph repair",
+                    useFreshItem: true,
+                    resumeAfterRebuild: true
                 )
                 return
             }
+            audioInterruptionState.invalidatePendingRecovery()
             AudioDiagnostics.shared.record(
-                event: "recovery.verify.transportHealthy",
-                decision: reason,
-                player: self.player,
+                event: "recovery.verify.failed",
+                decision: "stayPaused",
+                player: player,
                 recoveryGeneration: token
             )
+            return
         }
+        AudioDiagnostics.shared.record(
+            event: "recovery.verify.transportHealthy",
+            decision: reason,
+            player: player,
+            recoveryGeneration: token
+        )
     }
 
     private func startPendingInterruptionResume(
         generation: UInt,
         reason: String
     ) {
+        guard !audioInterruptionState.pendingResumeAwaitsSeek else { return }
         audioInterruptionResumeTask?.cancel()
+        audioInterruptionResumeTask = nil
+        endInterruptionBackgroundTask()
         guard let item = player.currentItem else {
             audioInterruptionState.cancelPendingResume()
             return
         }
+        guard audioInterruptionState.mayResumeOnOutput(externalPort: currentAirPlayPort) else {
+            AudioDiagnostics.shared.record(event: "airplay.resume.waitForRoute",
+                                           decision: "neverResumeOnLocalSpeaker", player: player)
+            return
+        }
+        let airPlayAnchor = captureLocalAirPlayResumePosition(item)
         let delays = audioInterruptionRetryDelays
         beginInterruptionBackgroundTask()
+        let backgroundID = audioInterruptionBackgroundTaskID
         audioInterruptionResumeTask = Task { @MainActor [weak self, weak item] in
-            guard let self, let item else { return }
-            defer { self.endInterruptionBackgroundTask() }
+            guard let self else { return }
+            defer {
+                if self.audioInterruptionBackgroundTaskID == backgroundID { self.endInterruptionBackgroundTask() }
+                if !Task.isCancelled, self.audioInterruptionGeneration == generation {
+                    self.audioInterruptionResumeTask = nil
+                }
+            }
+            guard let item else { return }
             for attempt in 0...delays.count {
                 if attempt > 0 {
                     try? await Task.sleep(for: delays[attempt - 1])
@@ -352,9 +483,9 @@ extension PlaybackViewModel {
                     return
                 }
 
-                let activated = self.audioSessionActivator(
-                    "\(reason) attempt \(attempt + 1)"
-                )
+                let attemptReason = "\(reason) attempt \(attempt + 1)"
+                guard self.audioInterruptionState.mayResumeOnOutput(externalPort: self.currentAirPlayPort) else { return }
+                let activated = self.activateCurrentPlaybackAudioSession(reason: attemptReason)
                 AudioDiagnostics.shared.record(
                     event: "interruption.resume.activation",
                     decision: activated
@@ -366,16 +497,37 @@ extension PlaybackViewModel {
                     commandGeneration: self.nowPlayingSourceState.generation
                 )
                 guard activated else { continue }
-                guard self.audioInterruptionState.completePendingResume(
-                    generation: generation
+                let heldPort = self.audioInterruptionState.externalRouteWasLost ? self.currentAirPlayPort : nil
+                guard self.audioInterruptionState.authorizePendingResume(
+                    generation: generation, externalPort: self.currentAirPlayPort
                 ) else { return }
-                if !self.resumeAudiblePlayback(
+                guard self.resumeAudiblePlayback(
                     reason: reason,
-                    countAutomaticResume: true
-                ) {
-                    self.player.pause()
-                    self.isPlaying = false
-                    self.updateNowPlayingPlayback()
+                    countAutomaticResume: true, sessionAlreadyActivated: true
+                ) else {
+                    if let heldPort, self.audioInterruptionState.acceptsPendingResume(generation: generation) {
+                        self.audioInterruptionState.noteExternalRouteLoss(port: heldPort)
+                    }
+                    if self.takeDeferredAirPlayStart(for: item, intent: generation, completion: { [weak self, weak item] verified in
+                        guard let self, let item, self.player.currentItem === item,
+                              self.audioInterruptionState.acceptsPendingResume(generation: generation) else { return }
+                        self.audioInterruptionState.setResumeAwaitingSeek(false, generation: generation)
+                        guard verified else {
+                            self.audioInterruptionState.cancelPendingResume()
+                            return
+                        }
+                        // This is a later, verified seek. Acquire a fresh audio
+                        // session once rather than reusing an old activation.
+                        self.startPendingInterruptionResume(generation: generation, reason: "verified AirPlay resume seek")
+                    }) {
+                        self.audioInterruptionState.setResumeAwaitingSeek(true, generation: generation)
+                        return
+                    }
+                    continue
+                }
+                guard self.audioInterruptionState.completePendingResume(generation: generation) else { return }
+                if let airPlayAnchor {
+                    self.verifyLocalAirPlayResumePosition(airPlayAnchor, item: item)
                 }
                 return
             }
@@ -437,6 +589,14 @@ extension PlaybackViewModel {
     }
 
     func performRemotePause(reason: String) {
+        classifyTransportPause(reason: reason, unattributedAirPlayItem: nil)
+    }
+
+    func performUnattributedAirPlayPause(item: AVPlayerItem) {
+        classifyTransportPause(reason: "AirPlay item stopped without buffer evidence", unattributedAirPlayItem: item)
+    }
+
+    private func classifyTransportPause(reason: String, unattributedAirPlayItem: AVPlayerItem?) {
         if isHandlingAudioInterruption {
             performUserPause(reason: reason)
             return
@@ -449,17 +609,21 @@ extension PlaybackViewModel {
         let pauseID = UUID()
         remotePauseClassificationID = pauseID
         cancelStallRecovery()
-        player.pause()
+        cancelPlaybackProgressWatch()
+        // The unknown AirPlay case already has rate=0; do not issue another
+        // command to the receiver solely from that observation.
+        if unattributedAirPlayItem == nil { player.pause() }
         isPlaying = false
         updateNowPlayingPlayback()
+        let isUnattributedAirPlay = unattributedAirPlayItem != nil
         AudioDiagnostics.shared.record(
-            event: "remote.pause.pendingClassification",
+            event: isUnattributedAirPlay ? "airplay.pause.pendingClassification" : "remote.pause.pendingClassification",
             decision: reason,
             player: player,
             recoveryGeneration: generation,
             itemID: currentVideo?.id
         )
-        remotePauseClassificationTask = Task { @MainActor [weak self] in
+        remotePauseClassificationTask = Task { @MainActor [weak self, weak unattributedAirPlayItem] in
             try? await Task.sleep(for: .milliseconds(700))
             guard let self, self.remotePauseClassificationID == pauseID else { return }
             defer {
@@ -468,9 +632,23 @@ extension PlaybackViewModel {
             }
             guard !Task.isCancelled, self.audioInterruptionGeneration == generation,
                   !self.isHandlingAudioInterruption else { return }
+            if isUnattributedAirPlay {
+                guard let unattributedAirPlayItem, self.player.currentItem === unattributedAirPlayItem,
+                      self.hasAirPlayAudioOutput else { return }
+                // Do not latch an unknown pause if the transport recovered,
+                // entered a real wait, or supplied buffering evidence meanwhile.
+                if self.player.timeControlStatus != .paused {
+                    if self.player.rate > 0 && self.player.timeControlStatus == .playing {
+                        self.isPlaying = true
+                        self.updateNowPlayingPlayback()
+                    }
+                    return
+                }
+                if self.hasRecentAirPlayBufferStall(for: unattributedAirPlayItem) { return }
+            }
             self.audioInterruptionState.userPaused()
             AudioDiagnostics.shared.record(
-                event: "remote.pause.classifiedUser",
+                event: isUnattributedAirPlay ? "airplay.pause.awaitingExplicitPlay" : "remote.pause.classifiedUser",
                 decision: reason,
                 player: self.player,
                 recoveryGeneration: self.audioInterruptionGeneration,
@@ -480,7 +658,9 @@ extension PlaybackViewModel {
     }
 
     func performUserPause(reason: String) {
+        cancelDeferredAirPlayStart()
         cancelStallRecovery()
+        cancelPlaybackProgressWatch()
         checkpointPlaybackPosition()
         audioRecoveryVerificationTask?.cancel()
         audioInterruptionResumeTask?.cancel()
@@ -505,6 +685,7 @@ extension PlaybackViewModel {
         audioInterruptionResumeTask?.cancel()
         cancelRemotePauseClassification()
         endInterruptionBackgroundTask()
+        if resumeCombatIfIdle(userInitiated: true) { return }
         guard player.currentItem != nil,
               nowPlayingSourceState.itemKey != nil,
               !audioInterruptionState.mediaServicesAreLost else {
@@ -522,7 +703,7 @@ extension PlaybackViewModel {
         }
         // Session activation must succeed before a manual Play can take audio
         // ownership back from a missing-ended interruption.
-        guard Self.activatePlaybackAudioSession(reason: reason) else {
+        guard activateCurrentPlaybackAudioSession(reason: reason) else {
             player.pause()
             isPlaying = false
             updateNowPlayingPlayback()
@@ -530,6 +711,14 @@ extension PlaybackViewModel {
         }
         let wasRecoveringMissingEnded = isHandlingAudioInterruption
         let action = audioInterruptionState.userRequestedPlay()
+        observeAirPlayAudioRouteEvidence()
+        allowExplicitStartDuringVerifiedAirPlaySeek()
+        if !usesAirPlayRoute { applyAirPlayLocalPlayIntent() }
+        // iOS не позволяет приложению само вернуть приёмник, поэтому говорим об этом прямо.
+        if airPlayWasInterrupted {
+            airPlayWasInterrupted = false
+            if !usesAirPlayRoute { toastMessage = "AirPlay отключился: звук идёт с iPhone. Выберите приёмник снова" }
+        }
         if wasRecoveringMissingEnded {
             AudioDiagnostics.shared.record(
                 event: "interruption.manualRecovery",
@@ -539,7 +728,11 @@ extension PlaybackViewModel {
                 itemID: currentVideo?.id
             )
         }
-        _ = resumeAudiblePlayback(reason: reason)
+        let item = player.currentItem
+        let anchor = hasAirPlayAudioOutput ? item.flatMap { captureLocalAirPlayResumePosition($0) } : nil
+        if resumeAudiblePlayback(reason: reason, sessionAlreadyActivated: true), let item, let anchor, player.currentItem === item {
+            verifyLocalAirPlayResumePosition(anchor, item: item)
+        }
     }
 
     func handleAudioInterruption(
@@ -561,6 +754,14 @@ extension PlaybackViewModel {
         )
         switch type {
         case .began:
+            observeAirPlayAudioRouteEvidence()
+            noteAirPlayTimelineTransition()
+            if source == .systemInterruption {
+                suspendAirPlayLocalReturn()
+                if isAirPlaying || usesAirPlayRoute {
+                    audioInterruptionState.noteExternalRouteLoss(port: currentAirPlayPort)
+                }
+            }
             // Duplicate began notifications are possible while voice input negotiates
             // its route. Never overwrite the original was-playing snapshot with the
             // paused state from a later duplicate.
@@ -569,7 +770,8 @@ extension PlaybackViewModel {
             cancelRemotePauseClassification()
             let action = audioInterruptionState.sourceBegan(
                 source,
-                wasPlaying: isPlaying || player.rate > 0
+                wasPlaying: isPlaying || player.rate > 0,
+                externalPort: currentAirPlayPort
             )
             if source == .systemInterruption {
                 routeDisconnectedInterruptionGeneration = reason
@@ -606,7 +808,8 @@ extension PlaybackViewModel {
             let previousState = audioInterruptionState.diagnosticSummary
             let action = audioInterruptionState.sourceEnded(
                 source,
-                shouldResume: options.contains(.shouldResume)
+                shouldResume: options.contains(.shouldResume),
+                externalOutputIsAbsent: currentAirPlayPort == nil
             )
             AudioDiagnostics.shared.record(
                 event: "interruption.transition",
@@ -648,11 +851,11 @@ extension PlaybackViewModel {
 
     private func checkpointPlaybackPosition() {
         guard settings.historyState == .enabled, let video = currentVideo else { return }
-        let position = player.currentTime().seconds
+        let position = airPlayHandoffPosition() ?? player.currentTime().seconds
         let currentDuration = duration
         guard position.isFinite, currentDuration.isFinite, currentDuration > 0 else { return }
         Task {
-            await VideoStateStore.shared.save(
+            await VideoStateStore.shared.savePassiveCheckpoint(
                 videoId: video.id,
                 position: position,
                 duration: currentDuration
@@ -660,18 +863,34 @@ extension PlaybackViewModel {
         }
     }
 
-    func handleAudioRouteChange(reason: AVAudioSession.RouteChangeReason) {
+    func handleAudioRouteChange(reason: AVAudioSession.RouteChangeReason, previousAirPlayPort: String? = nil) {
+        let wasExternal = previousAirPlayPort != nil || isAirPlaying || usesAirPlayRoute
+        if let previousAirPlayPort, currentAirPlayPort == nil { audioInterruptionState.noteExternalRouteLoss(port: previousAirPlayPort) }
+        observeAirPlayAudioRouteEvidence()
+        if wasExternal { noteAirPlayTimelineTransition() }
+        let lostOutput = reason == .oldDeviceUnavailable || reason == .noSuitableRouteForCategory
+        if lostOutput, wasExternal, currentAirPlayPort == nil || (previousAirPlayPort != nil && currentAirPlayPort != previousAirPlayPort) {
+            suspendAirPlayLocalReturn()
+            audioInterruptionState.noteExternalRouteLoss(port: previousAirPlayPort)
+        }
+        airPlayWasInterrupted = !usesAirPlayRoute && (airPlayWasInterrupted || (wasExternal && isHandlingAudioInterruption))
         checkpointPlaybackPosition()
+        reconcileAirPlayRoute()
+        refreshAirPlayAudioMixingPreference()
         AudioDiagnostics.shared.record(
             event: "route.change",
-            decision: String(reason.rawValue),
+            decision: "reason=\(reason.rawValue) policy=\(AVAudioSession.sharedInstance().routeSharingPolicy.rawValue)",
             player: player,
             recoveryGeneration: audioInterruptionGeneration
         )
         if reason == .newDeviceAvailable || reason == .wakeFromSleep
             || reason == .routeConfigurationChange {
-            if routeDisconnectedInterruptionGeneration == audioInterruptionGeneration,
+            if reason == .newDeviceAvailable, !wasExternal, !audioInterruptionState.externalRouteWasLost,
+               routeDisconnectedInterruptionGeneration == audioInterruptionGeneration,
                isHandlingAudioInterruption {
+                // Preserve the existing local microphone recovery. A wake or
+                // configuration notification is NOT the end of an interruption.
+                // A TV interruption always requires the real system end.
                 let generation = audioInterruptionGeneration
                 let previousState = audioInterruptionState.diagnosticSummary
                 routeDisconnectedInterruptionGeneration = nil
@@ -693,7 +912,17 @@ extension PlaybackViewModel {
                         reason: "route restored after microphone capture"
                     )
                 }
-            } else {
+            } else if audioInterruptionState.externalRouteWasLost,
+                      audioInterruptionState.pendingSystemResume,
+                      audioInterruptionState.mayResumeOnOutput(externalPort: currentAirPlayPort),
+                      audioInterruptionResumeTask?.isCancelled != false {
+                startPendingInterruptionResume(generation: audioInterruptionGeneration,
+                                               reason: "confirmed external route returned after interruption")
+            } else if !AirPlayRoutePausePolicy.preservePauseWindow(
+                airPlay: hasAirPlayAudioOutput, ready: player.currentItem?.status == .readyToPlay,
+                paused: player.timeControlStatus == .paused && player.rate == 0,
+                playingIntent: isPlaying, pendingPause: remotePauseClassificationID != nil
+            ) {
                 _ = audioInterruptionState.routeBecameAvailable()
             }
             setupRemoteCommandCenter()
@@ -713,13 +942,20 @@ extension PlaybackViewModel {
         let playbackWasActive = isPlaying || player.rate > 0
         cancelStallRecovery()
         audioInterruptionResumeTask?.cancel()
-        _ = audioInterruptionState.routeBecameUnavailable(
-            wasPlaying: playbackWasActive
+        let unavailable = audioInterruptionState.routeBecameUnavailable(
+            wasPlaying: playbackWasActive,
+            previousExternalPort: reason == .oldDeviceUnavailable ? previousAirPlayPort : nil,
+            currentExternalPort: currentAirPlayPort
         )
         audioRecoveryVerificationTask?.cancel()
         player.pause()
         isPlaying = false
         updateNowPlayingPlayback()
+        if unavailable == .stayPaused {
+            AudioDiagnostics.shared.record(event: "airplay.resume.waitForRoute",
+                                          decision: "late unplug for receiver already absent at system end",
+                                          player: player, recoveryGeneration: audioInterruptionGeneration)
+        }
         // Keep the session active on an unplug route change; this is Apple's media
         // playback guidance and avoids a redundant activation race on the new route.
         playerLog.notice("[audioSession] old output route unavailable — staying paused")
@@ -823,8 +1059,18 @@ extension PlaybackViewModel {
         ) { [weak self] notification in
             guard let reasonValue = notification.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt,
                   let reason = AVAudioSession.RouteChangeReason(rawValue: reasonValue) else { return }
+            let previous = notification.userInfo?[AVAudioSessionRouteChangePreviousRouteKey] as? AVAudioSessionRouteDescription
+            let previousAirPlay = previous?.outputs.first { $0.portType == .airPlay }?.uid
+            let wasAirPlay = previous.map { _ in previousAirPlay != nil }
             Task { @MainActor [weak self] in
-                self?.handleAudioRouteChange(reason: reason)
+                guard let self else { return }
+                let old = wasAirPlay.map { $0 ? "airplay" : "other" } ?? "unknown"
+                AudioDiagnostics.shared.record(
+                    event: "airplay.route.observed",
+                    decision: "previous=\(old) audio=\(self.hasAirPlayAudioOutput) external=\(self.player.isExternalPlaybackActive) intent=\(self.audioInterruptionState.userWantsPlayback)",
+                    player: self.player
+                )
+                self.handleAudioRouteChange(reason: reason, previousAirPlayPort: previousAirPlay)
             }
         }
 
@@ -859,14 +1105,39 @@ extension PlaybackViewModel {
                 guard let self else { return }
                 switch type {
                 case .begin:
-                    self.handleAudioInterruption(
-                        type: .began,
-                        options: [],
-                        reason: nil,
-                        wasSuspended: false,
-                        source: .secondaryAudioHint
-                    )
+                    // This hint is advisory. Never suppress an actual system interruption.
+                    // The voluntary app pause can be skipped even when the
+                    // system's routing policy does not allow .mixWithOthers.
+                    // Do not skip any real AVAudioSession interruption.
+                    if self.settings.airPlayMixesWithOtherAudio, self.hasAirPlayAudioOutput ||
+                        (self.player.isExternalPlaybackActive &&
+                         AVAudioSession.sharedInstance().routeSharingPolicy == .independent) {
+                        AudioDiagnostics.shared.record(event: "airplay.secondaryHint.skipped",
+                                                       decision: "preference", player: self.player)
+                        return
+                    }
+                    // Ролик, мелькнувший в чужой ленте, не повод рвать звук.
+                    // Звонок приходит отдельным системным прерыванием, без паузы.
+                    self.secondaryAudioHintTask?.cancel()
+                    self.secondaryAudioHintTask = Task { @MainActor [weak self] in
+                        try? await Task.sleep(for: .milliseconds(1500))
+                        guard !Task.isCancelled, let self else { return }
+                        self.secondaryAudioHintTask = nil
+                        self.handleAudioInterruption(
+                            type: .began,
+                            options: [],
+                            reason: nil,
+                            wasSuspended: false,
+                            source: .secondaryAudioHint
+                        )
+                    }
                 case .end:
+                    if let pending = self.secondaryAudioHintTask {
+                        pending.cancel()
+                        self.secondaryAudioHintTask = nil
+                        AudioDiagnostics.shared.record(event: "secondaryHint.ignored", decision: "shorter than 1.5 s", player: self.player)
+                        return
+                    }
                     self.handleAudioInterruption(
                         type: .ended,
                         options: [.shouldResume],
@@ -1018,7 +1289,7 @@ extension PlaybackViewModel {
         // never captures self. MediaPlayer calls the closure on its private serial queue;
         // capturing self (a @MainActor-isolated type) causes Swift 6 to assert actor
         // isolation via dispatch_assert_queue and throw EXC_BREAKPOINT (fix238).
-        if let thumbURL = video.thumbnailURL {
+        if !settings.combatMode, let thumbURL = video.thumbnailURL {
             let snapshot: UIImage = cachedArtwork ?? UIImage()
             let artwork = MPMediaItemArtwork(boundsSize: CGSize(width: 600, height: 600),
                                              requestHandler: makeNonisolatedArtworkProvider(image: snapshot))

@@ -25,7 +25,7 @@ struct MobileAppTabTests {
 
     @Test func guestProfileKeepsLocalChannelsAndQueue() {
         #expect(MobileProfileDestination.accountEntries(signedIn: false) == [.channels])
-        #expect(MobileProfileDestination.deviceEntries == [.downloads, .queue])
+        #expect(MobileProfileDestination.deviceEntries == [.downloads, .queue, .rssFeeds])
     }
 
     @Test func signedInProfileAddsOnlyYouTubeCollections() {

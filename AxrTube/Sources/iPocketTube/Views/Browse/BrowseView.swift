@@ -68,7 +68,7 @@ public struct BrowseView: View {
         .onAppear {
             if vm.videoGroups.isEmpty { vm.loadContent() }
         }
-        .refreshable { vm.loadContent(refresh: true) }
+        .refreshable { await vm.refreshContent() }
     }
 
     // MARK: - Subviews

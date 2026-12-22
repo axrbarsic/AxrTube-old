@@ -52,7 +52,7 @@ struct YTShortsShelf: View {
                         Text(YouTubeMetaFormatter.views(views)).font(.system(size: 12))
                     }
                 }
-                .foregroundStyle(.white)
+                .foregroundStyle(YTColor.previewTitle)
                 .shadow(color: .black.opacity(0.7), radius: 3)
                 .padding(8)
             }

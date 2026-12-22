@@ -8,6 +8,8 @@ struct YTStorageSettingsView: View {
     @Environment(SettingsStore.self) private var store
     @Environment(DownloadStore.self) private var downloadStore
     @Environment(VideoDownloadService.self) private var downloadService
+    @Environment(AudioDownloadService.self) private var audioDownloadService
+    @Environment(PlayerStateStore.self) private var playerState
     @State private var library = PinnedStreamLibrary.shared
     @State private var cacheBytes: Int64 = 0
     @State private var confirmCache = false
@@ -59,8 +61,8 @@ struct YTStorageSettingsView: View {
         }
         .confirmationDialog("Удалить загрузки прежней версии?", isPresented: $confirmLegacy, titleVisibility: .visible) {
             Button("Удалить", role: .destructive) {
-                downloadService.cancelAll()
-                downloadStore.clearAll()
+                OfflineDownloadRemoval.perform(downloadStore.entries, store: downloadStore, video: downloadService,
+                                               audio: audioDownloadService, collection: true, player: playerState)
             }
         }
     }

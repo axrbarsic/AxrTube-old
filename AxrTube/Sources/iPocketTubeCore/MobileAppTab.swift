@@ -19,11 +19,11 @@ public enum MobileAppTab: String, CaseIterable, Identifiable, Sendable {
 /// Rows of the YouTube "Вы" tab. History and playlists are shelves above the
 /// rows (signed in); settings live behind the gear in the top bar.
 public enum MobileProfileDestination: String, Hashable, Sendable {
-    case channels, playlists, history, watchLater, liked, queue, downloads, settings
+    case channels, playlists, history, watchLater, liked, queue, downloads, rssFeeds, settings
 
     public static func accountEntries(signedIn: Bool) -> [Self] {
         signedIn ? [.liked, .channels] : [.channels]
     }
 
-    public static let deviceEntries: [Self] = [.downloads, .queue]
+    public static let deviceEntries: [Self] = [.downloads, .queue, .rssFeeds]
 }

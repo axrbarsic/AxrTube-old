@@ -24,9 +24,12 @@ extension PlayerView {
                         }
                     }
                     .overlay(alignment: .bottom) {
-                        if !isFullScreen && vm.isAudioOnlyMode && !vm.controlsVisible && watchVideo.localMediaKind != .audio {
-                            Button { vm.setVideoWanted(true) } label: {
-                                Label("Только звук · Включить видео", systemImage: "headphones")
+                        if !isFullScreen && vm.isAudioOnlyMode && vm.requestedAudioOnlyMode && !vm.controlsVisible && watchVideo.localMediaKind != .audio {
+                            Button {
+                                if store.settings.combatMode { store.settings.combatMode = false }
+                                else { vm.setVideoWanted(true) }
+                            } label: {
+                                Label(store.settings.combatMode ? "Боевой режим · Выключить" : "Только звук · Включить видео", systemImage: store.settings.combatMode ? "bolt.shield.fill" : "headphones")
                                     .font(.system(size: 13, weight: .semibold))
                                     .foregroundStyle(.white)
                                     .frame(height: 32)
@@ -66,9 +69,9 @@ extension PlayerView {
             }
         }
         .background(Color.black.ignoresSafeArea(edges: .top))
-        .task(id: WatchOwnerRequest(videoID: watchVideo.id, auth: authService.authSnapshot)) {
+        .task(id: WatchOwnerRequest(videoID: watchVideo.id, auth: authService.authSnapshot, isCombat: store.settings.combatMode)) {
             let snapshot = authService.authSnapshot
-            await ownerModel.load(video: watchVideo, api: vm.api, auth: snapshot)
+            await ownerModel.load(video: watchVideo, api: vm.api, auth: snapshot, allowsNetwork: !store.settings.combatMode)
         }
         .onChange(of: watchVideo.id) { _, _ in
             showCommentsSheet = false
@@ -78,23 +81,24 @@ extension PlayerView {
         }
     }
 
-    /// Metadata of the item actually playing: the player response once it
-    /// matches the selected video, otherwise the tapped card's data.
-    /// «Скачать» state for the watch page; the playing video's progress is
-    /// read live from the cache layer of the progress bar.
+    /// Show readiness only after the pinned library verifies this rendition.
+    /// A filled playback cache is not itself an offline save.
     func ytSaveState(for video: Video) -> YTWatchDetails.SaveState {
         guard let saved = PinnedStreamLibrary.shared.entry(video.id) else { return .none }
-        let isPlaying = vm.currentVideo?.id == video.id
-        // A sound-only session says nothing about a save that includes video.
-        let sessionCounts = isPlaying && (saved.isAudioOnly || !vm.isAudioOnlyMode)
-        if saved.isComplete || (sessionCounts && vm.isFullyCached) { return .saved }
-        guard sessionCounts else { return .saving(saved.progress) }
-        return .saving(isPlaying ? max(saved.progress, vm.cachedFraction) : saved.progress)
+        return saved.isComplete ? .saved : .saving(saved.progress)
+    }
+
+    private func saveFromWatch(_ video: Video, audioOnly: Bool) {
+        SavedStreamService.shared.save(video, audioOnly: audioOnly) { result in
+            guard watchVideo.id == video.id, let message = result.message else { return }
+            vm.toastMessage = message
+        }
     }
 
     private struct WatchOwnerRequest: Equatable {
         let videoID: String
         let auth: AuthSessionSnapshot
+    var isCombat = false
     }
 
     var watchVideo: Video { displayedVideo }
@@ -128,16 +132,10 @@ extension PlayerView {
                     }
                 },
                 downloadVideo: {
-                    SavedStreamService.shared.save(current, audioOnly: vm.isAudioOnlyMode,
-                                                   cachedFraction: vm.cachedFraction, isComplete: vm.isFullyCached)
-                    let what = vm.isAudioOnlyMode ? " (только звук)" : ""
-                    vm.toastMessage = "Сохранено" + what
+                    saveFromWatch(current, audioOnly: vm.isAudioOnlyMode)
                 },
                 downloadAudio: {
-                    SavedStreamService.shared.save(current, audioOnly: true,
-                                                   cachedFraction: vm.isAudioOnlyMode ? vm.cachedFraction : 0,
-                                                   isComplete: vm.isAudioOnlyMode && vm.isFullyCached)
-                    vm.toastMessage = "Сохранено (только звук)"
+                    saveFromWatch(current, audioOnly: true)
                 },
                 removeSaved: {
                     SavedStreamService.shared.remove(current.id)

@@ -34,6 +34,7 @@ extension PlaybackViewModel {
     ///   Phase 4 — if all adaptive attempts fail, fall back to the Android muxed 360p stream.
     ///   The entire cycle repeats up to 3 times to survive transient network errors.
     func exhaustiveRetry(video: Video, originalError: Error?, playerInfo: PlayerInfo? = nil, cached: CachedVideoData? = nil) async {
+        guard !settings.combatMode else { return }
         let generation = playbackGeneration
         guard ownsPlayback(generation, videoID: video.id) else { return }
         // Testing override: --uitesting-force-stream-method restricts the retry to a
@@ -597,6 +598,7 @@ extension PlaybackViewModel {
     /// Kept for the `PlaybackQualityManagerDelegate` protocol.
     /// Quality-switch 403 errors start a fresh 3-attempt exhaustive cycle.
     func retryWith403Recovery(video: Video, originalError: Error?) async {
+        guard !settings.combatMode else { return }
         playerLog.notice("403 recovery (quality switch) — exhaustive retry for \(video.id)")
         // Capture the current playback position so the new stream resumes from here.
         // Without this, attemptComposition / attemptURL have no seekTo target and the
@@ -1432,6 +1434,7 @@ extension PlaybackViewModel {
     /// priority. Call this when the quality picker opens so that by the time the user taps a
     /// quality, the tracks are already cached and the switch completes in < 100ms (Fix 2A).
     func prefetchAllQualityTracks() async {
+        guard !settings.combatMode else { return }
         guard let info = playerInfo else { return }
         guard info.hlsURL == nil else { return } // HLS doesn't need DASH track prefetch
         guard let audioURL = info.bestAdaptiveAudioURL else { return }
@@ -1937,7 +1940,7 @@ extension PlaybackViewModel {
                 // with the attribute (e.g. "en-US.4"), contentID equals the real value.
                 // The "Auto" picker row passes track=nil → contentID=nil → original filter.
                 let contentID = track?.contentID
-                self.streamTransitionTask?.cancel()
+                self.cancelStreamTransition()
                 self.qualityManager.cancel()
                 self.streamTransitionTask = Task { @MainActor [weak self] in
                     guard let self, self.ownsPlayback(generation, videoID: video.id) else { return }

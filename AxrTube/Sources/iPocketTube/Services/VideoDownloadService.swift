@@ -11,6 +11,7 @@ import AVFoundation
 import Foundation
 import Observation
 import Network
+import OSLog
 import iPocketTubeCore
 #if canImport(UIKit)
 import UIKit
@@ -55,6 +56,7 @@ public final class VideoDownloadService {
     private let backend: any PlaylistDownloadTransport
     private let resolveSource: OfflineSourceResolver
     private let restoredStorageLimitMB: @MainActor () -> Int
+    private let wifiOnly: @MainActor () -> Bool
     private var currentRequest: Request?
     private var pendingRequests: [Request] = []
     private var restoredVideoIDs: Set<String> = []
@@ -78,7 +80,8 @@ public final class VideoDownloadService {
         let settings = settingsStore ?? SettingsStore()
         self.init(store: .shared, backend: PlaylistDownloadBackend.shared,
                   resolver: Self.nativeResolver(api: api), observeSystem: true,
-                  restoredStorageLimitMB: { settings.settings.offlineStorageLimitMB })
+                  restoredStorageLimitMB: { settings.settings.offlineStorageLimitMB },
+                  combatMode: settings.settings.combatMode, wifiOnly: { settings.settings.downloadsWiFiOnly })
     }
 
     /// Internal injection point exercises the production coordinator, not a copy
@@ -86,18 +89,23 @@ public final class VideoDownloadService {
     init(store: DownloadStore, backend: any PlaylistDownloadTransport,
          resolver: @escaping OfflineSourceResolver, observeSystem: Bool = false,
          playbackGracePeriod: Duration = .seconds(3),
-         restoredStorageLimitMB: @escaping @MainActor () -> Int = { 4_096 }) {
+         restoredStorageLimitMB: @escaping @MainActor () -> Int = { 4_096 },
+         combatMode: Bool = false, wifiOnly: @escaping @MainActor () -> Bool = { false }) {
         self.store = store
         self.backend = backend
         self.resolveSource = resolver
         self.playbackGracePeriod = playbackGracePeriod
         self.restoredStorageLimitMB = restoredStorageLimitMB
+        self.wifiOnly = wifiOnly
         backend.onEvent = { [weak self] event, generation in
             Task { @MainActor [weak self] in
-                guard let self, backend.isCurrent(event.videoID, generation: generation) else { return }
-                handle(event)
+                defer {
+                    if case .completed(_, _, _, let acknowledge) = event { acknowledge() }
+                }
+                await self?.handle(event, generation: generation)
             }
         }
+        setCombatMode(combatMode)
         restoreTransfers()
         if observeSystem { observeLifecycle() }
     }
@@ -128,7 +136,7 @@ public final class VideoDownloadService {
         }
     }
 
-    public nonisolated static func handleBackgroundEvents(
+    public static func handleBackgroundEvents(
         identifier: String, completionHandler: @escaping () -> Void
     ) {
         PlaylistDownloadBackend.shared.handleBackgroundEvents(identifier: identifier, completionHandler: completionHandler)
@@ -202,7 +210,23 @@ public final class VideoDownloadService {
             && store.entry(videoId: request.video.id, kind: .video)?.shouldAutomaticallyResume == true
     }
 
+    private var combatActive = false
+    private var transientPressure = false
+
+    func setCombatMode(_ active: Bool) {
+        guard active != combatActive else { return }
+        combatActive = active
+        backend.setPlaybackPressure(active || transientPressure)
+        if !active { advanceQueue() }
+    }
+
+    private func setTransientPressure(_ value: Bool) {
+        transientPressure = value
+        backend.setPlaybackPressure(value || combatActive)
+    }
+
     private func advanceQueue() {
+        guard !combatActive else { return }
         guard !isRestoring, currentRequest == nil else { return }
         if let id = restoredVideoIDs.sorted().first,
            let entry = store.entry(videoId: id, kind: .video) {
@@ -235,12 +259,37 @@ public final class VideoDownloadService {
         resolverTask = Task { [weak self] in
             guard let self else { return }
             do {
+                // Migrate the earlier move-before-manifest window without
+                // trusting its filename alone or touching a live session.
+                if let legacy = store.legacyInstalledVideo(request.video.id),
+                   let media = try? await PlaylistDownloadBackend.inspectLocalVideo(at: legacy, kind: .file),
+                   let ext = media.fileExtension, ext.lowercased() == legacy.pathExtension.lowercased() {
+                    try Task.checkCancellation()
+                    guard accepts(request) else { return }
+                    do {
+                        try store.prepareVideoFinalization(videoID: request.video.id, validatedSource: legacy,
+                                                           fileExtension: ext, allocatedBytes: media.allocatedBytes)
+                        try store.finishPreparedVideo(videoID: request.video.id)
+                        lastCompletedKind = .video
+                        finish(request.video.id, result: .done)
+                    } catch {
+                        if store.entry(videoId: request.video.id, kind: .video)?.status == .finalizationPending {
+                            finish(request.video.id, result: .failed(error.localizedDescription))
+                        } else {
+                            finishFailure(request.video.id, message: error.localizedDescription)
+                        }
+                    }
+                    return
+                }
+                try Task.checkCancellation()
+                guard accepts(request) else { return }
                 let source = try await resolveSource(request.video, strategy)
                 try Task.checkCancellation()
                 guard accepts(request) else { return }
+                let wifiOnly = self.wifiOnly()
                 switch source.media {
-                case .hls(let url): backend.startHLS(video: request.video, url: url, userAgent: source.userAgent)
-                case .file(let url): backend.startFile(video: request.video, url: url, userAgent: source.userAgent)
+                case .hls(let url): backend.startHLS(video: request.video, url: url, userAgent: source.userAgent, wifiOnly: wifiOnly)
+                case .file(let url): backend.startFile(video: request.video, url: url, userAgent: source.userAgent, wifiOnly: wifiOnly)
                 }
             } catch is CancellationError { return }
             catch {
@@ -250,14 +299,23 @@ public final class VideoDownloadService {
         }
     }
 
-    private func handle(_ event: PlaylistDownloadEvent) {
-        guard let entry = store.entry(videoId: event.videoID, kind: .video),
-              entry.shouldAutomaticallyResume else { return }
+    private func handle(_ event: PlaylistDownloadEvent, generation: UInt64) async {
+        guard ownsTransfer(event.videoID, generation: generation),
+              let entry = store.entry(videoId: event.videoID, kind: .video) else {
+            if case .completed(let id, let location?, let kind, _) = event {
+                discardUnclaimedLocation(location, videoID: id, kind: kind)
+            }
+            return
+        }
         switch event {
+        case .managedDestination(let id, let url):
+            do { try store.rememberManagedVideoDestination(videoID: id, location: url) }
+            catch { Logger(subsystem: "AxrTube", category: "offline").error("Could not persist managed HLS location; will retry at completion.") }
         case .restored(let id, let progress):
             restoredVideoIDs.insert(id)
             store.update(videoId: id, kind: .video, status: .downloading, progress: progress, resumePolicy: .automatic)
         case .progress(let id, let progress):
+            if activeVideoID == id, state == .saving { return }
             store.update(videoId: id, kind: .video, status: .downloading, progress: progress, resumePolicy: .automatic)
             if activeVideoID == id { state = .downloading(progress: progress) }
         case .waiting(let id):
@@ -265,24 +323,74 @@ public final class VideoDownloadService {
                          errorMessage: "Ожидаем соединение. Скачанные данные сохранены.", resumePolicy: .automatic)
         case .failed(let id, _, let message, let errorCode, let httpStatus):
             handleFailure(id, message: message, errorCode: errorCode, httpStatus: httpStatus)
-        case .completed(let id, let location):
-            if activeVideoID == id { state = .saving }
-            do {
-                let bytes = PlaylistDownloadBackend.allocatedSize(at: location)
-                let alreadyCounted = location.path.contains("/SmartTubeDownloads/.range-pieces/")
-                let limit = currentRequest.flatMap { $0.video.id == id ? $0.limitBytes : nil }
-                    ?? Int64(max(256, restoredStorageLimitMB())) * 1_024 * 1_024
-                guard store.canStore(additionalBytes: alreadyCounted ? 0 : bytes, limitBytes: limit) else {
-                    throw PlaylistDownloadError.storageLimit
-                }
-                let finalURL = try PlaylistDownloadBackend.preparePermanentLocation(source: location, videoID: id, store: store)
-                store.complete(video: entry.video, kind: .video, fileURL: finalURL, fileSizeBytes: bytes)
-                lastCompletedKind = .video
-                finish(id, result: .done)
-            } catch {
-                finishFailure(id, message: error.localizedDescription)
+        case .completed(let id, let supplied, let kind, _):
+            guard let location = supplied ?? (kind == .hls ? store.rememberedManagedVideoURL(id) : nil) else {
+                finishFailure(id, message: PlaylistDownloadError.invalidTemporaryFile.localizedDescription)
+                return
             }
+            await finalizeLocalVideo(entry, id: id, location: location, kind: kind, generation: generation)
         }
+    }
+
+    private func ownsTransfer(_ id: String, generation: UInt64) -> Bool {
+        backend.isCurrent(id, generation: generation)
+            && store.entry(videoId: id, kind: .video)?.shouldAutomaticallyResume == true
+    }
+
+    private func finalizeLocalVideo(_ entry: DownloadedVideo, id: String, location: URL,
+                                    kind: PlaylistTaskIdentity.Kind, generation: UInt64) async {
+        if activeVideoID == id { state = .saving }
+        var journaled = false
+        do {
+            let media = try await PlaylistDownloadBackend.inspectLocalVideo(at: location, kind: kind)
+            guard ownsTransfer(id, generation: generation) else {
+                discardUnclaimedLocation(location, videoID: id, kind: kind)
+                return
+            }
+            let bytes = media.allocatedBytes
+            let limit = currentRequest.flatMap { $0.video.id == id ? $0.limitBytes : nil }
+                ?? Int64(max(256, restoredStorageLimitMB())) * 1_024 * 1_024
+            guard store.canStore(additionalBytes: isRangeJournal(location) ? 0 : bytes, limitBytes: limit) else {
+                throw PlaylistDownloadError.storageLimit
+            }
+            try store.prepareVideoFinalization(videoID: id, validatedSource: location,
+                                               fileExtension: media.fileExtension, allocatedBytes: bytes)
+            journaled = true
+            try store.finishPreparedVideo(videoID: id, liveSource: location)
+            lastCompletedKind = .video
+            finish(id, result: .done)
+        } catch {
+            if journaled {
+                // Keep both the durable intent and any installed/staged bytes.
+                // Foreground/relaunch reconciliation retries locally, not via the network.
+                finish(id, result: .failed("Не удалось завершить сохранение: " + error.localizedDescription))
+                return
+            }
+            // Keep a valid managed package at the system-owned destination even
+            // if its first manifest write failed. Do not delete it here.
+            if kind != .hls { discardUnclaimedLocation(location, videoID: id, kind: kind) }
+            guard ownsTransfer(id, generation: generation) else { return }
+            if isRangeJournal(location), case PlaylistDownloadError.unplayableMedia = error {
+                // Preserve accumulated bytes, but do not serve the same
+                // invalid completed journal again on explicit Retry.
+                backend.skipInvalidRangeJournal(videoID: id)
+            }
+            finishFailure(id, message: error.localizedDescription)
+        }
+    }
+
+    private func isRangeJournal(_ location: URL) -> Bool {
+        location.lastPathComponent == "media.part" && location.pathComponents.contains(".range-pieces")
+    }
+
+    private func discardUnclaimedLocation(_ location: URL, videoID: String, kind: PlaylistTaskIdentity.Kind) {
+        guard location.isFileURL, !isRangeJournal(location),
+              store.entry(videoId: videoID, kind: .video)?.fileURL.standardizedFileURL != location.standardizedFileURL else { return }
+        // A stale completion no longer proves exclusive ownership of a system
+        // package. Only an identified library entry may remove it.
+        guard kind != .hls, location.lastPathComponent.hasPrefix("axrtube-"),
+              location.deletingLastPathComponent().standardizedFileURL == FileManager.default.temporaryDirectory.standardizedFileURL else { return }
+        try? FileManager.default.removeItem(at: location)
     }
 
     private func handleFailure(_ id: String, message: String, errorCode: Int, httpStatus: Int?) {
@@ -373,7 +481,13 @@ public final class VideoDownloadService {
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 let eligible = Set(store.automaticallyResumableEntries.filter { $0.kind == .video }.map(\.videoId))
-                for id in ids.subtracting(eligible) { backend.cancel(videoID: id) }
+                for id in ids.subtracting(eligible) {
+                    // If an already offline-playable AV package was recovered
+                    // at cold start, let the system finish its remaining work.
+                    let status = store.entry(videoId: id, kind: .video)?.status
+                    if (status == .completed || status == .finalizationPending), store.rememberedManagedVideoURL(id) != nil { continue }
+                    backend.cancel(videoID: id)
+                }
                 restoredVideoIDs.formUnion(ids.intersection(eligible))
                 // A task may have completed before this callback reached MainActor.
                 restoredVideoIDs.formIntersection(eligible)
@@ -454,10 +568,10 @@ public final class VideoDownloadService {
             pressureEpisodeActive = false
             pressureReleaseTask?.cancel()
             pressureReleaseTask = nil
-            backend.setPlaybackPressure(false)
+            setTransientPressure(false)
         } else if !pressureEpisodeActive {
             pressureEpisodeActive = true
-            backend.setPlaybackPressure(true)
+            setTransientPressure(true)
             if hasPlaybackStarted { schedulePlaybackPressureRelease() }
         } else if hasPlaybackStarted, pressureReleaseTask == nil {
             schedulePlaybackPressureRelease()
@@ -472,7 +586,7 @@ public final class VideoDownloadService {
             do { try await Task.sleep(for: playbackGracePeriod) } catch { return }
             guard let self, self.pressureEpisodeActive, self.playbackHasStarted else { return }
             // A later rebuffer gets a short grace period, but initial playback never does.
-            self.backend.setPlaybackPressure(false)
+            self.setTransientPressure(false)
         }
     }
 }

@@ -111,6 +111,30 @@ struct CurrentQueueStoreTests {
         #expect(await store.videos[2].id == "aaa11111111")
     }
 
+    @Test("A delayed reorder cannot index into a shorter replacement queue")
+    func staleMoveDoesNotChangeQueue() async {
+        let store = makeStore()
+        let first = makeVideo(id: "first")
+        await store.replaceAll(with: [first, makeVideo(id: "second")])
+        let stale = IndexSet(integer: 1)
+        await store.replaceAll(with: [first])
+        await store.move(from: stale, to: 0)
+        await store.move(from: IndexSet(integer: 0), to: 2)
+        #expect(await store.videos.map(\.id) == ["first"])
+    }
+
+    @Test("Invalid offsets cannot underflow, overflow, or drop existing items")
+    func validatesQueueOffsets() async {
+        let store = makeStore()
+        await store.append(makeVideo(id: "first"))
+        await store.insertNext(makeVideo(id: "bad"), afterIndex: Int.min)
+        await store.insertNext(makeVideo(id: "tail"), afterIndex: Int.max)
+        #expect(await store.videos.map(\.id) == ["first", "tail"])
+        #expect(await store.remainingVideos(after: Int.min).isEmpty)
+        #expect(await store.remainingVideos(after: Int.max).isEmpty)
+        #expect(await store.remainingVideos(after: -1).map(\.id) == ["first", "tail"])
+    }
+
     // MARK: - clear
 
     @Test("clear() empties the queue")

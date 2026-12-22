@@ -27,8 +27,9 @@ struct PinnedStreamManifest: Sendable {
         if !audioOnly || audio == nil { urls.append((selected.uri, false)) }
         if let audio { urls.append((audio, true)) }
         var tracks: [Track] = []
+        let audioKeys = await cache.audioKeys(video: video, master: master, base: source.master)
         for (url, isAudio) in urls {
-            let key = HLSPlaylistText.renditionKey(for: url)
+            let key = audioKeys[url] ?? HLSPlaylistText.renditionKey(for: url)
             guard let text = await string(cache, video, "pl-" + key),
                   let origin = await string(cache, video, "plurl-" + key).flatMap(URL.init(string:)) else { return nil }
             let info = HLSPlaylistText.mediaPlaylist(text, base: origin)

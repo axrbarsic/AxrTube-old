@@ -163,7 +163,9 @@ struct MiniPlayerView: View {
                 Button(action: openDetails) {
                     HStack(spacing: 10) {
                         Group {
-                            if vm.isAudioOnlyMode {
+                            if vm.settings.combatMode {
+                                Image(systemName: "bolt.shield.fill").foregroundStyle(.orange)
+                            } else if vm.isAudioOnlyMode {
                                 ThumbnailFillView(primaryURL: video?.thumbnailURL,
                                                   fallbackURLs: video?.thumbnailFallbackURLs ?? [])
                                     .overlay(alignment: .bottomLeading) {

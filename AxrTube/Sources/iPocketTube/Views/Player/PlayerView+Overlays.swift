@@ -83,6 +83,7 @@ extension PlayerView {
             )
             .transition(.move(edge: .bottom).combined(with: .opacity))
             .animation(.easeOut(duration: 0.2), value: showTranscript)
+            .task(id: vm.currentVideo?.id) { await vm.loadCombatTranscriptIfNeeded() }
         }
         #endif
         if showDescriptionSheet, descriptionUsesOverlay {

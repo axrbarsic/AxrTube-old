@@ -27,11 +27,13 @@ public actor CurrentQueueStore: UserDefaultsBackedStore {
 
     public private(set) var videos: [Video] = []
     let defaults: UserDefaults
+    private let syncsToCloud: Bool
 
     // MARK: - Init
 
     private init() {
         self.defaults = .standard
+        self.syncsToCloud = true
         if let loaded = Self.loadFrom(.standard) { videos = loaded }
     }
 
@@ -40,6 +42,7 @@ public actor CurrentQueueStore: UserDefaultsBackedStore {
     /// UserDefaults state — mirrors VideoStateStore(suiteName:).
     init(suiteName: String) {
         self.defaults = UserDefaults(suiteName: suiteName) ?? .standard
+        self.syncsToCloud = false
         if let loaded = Self.loadFrom(self.defaults) { videos = loaded }
     }
 
@@ -66,7 +69,8 @@ public actor CurrentQueueStore: UserDefaultsBackedStore {
     public func insertNext(_ video: Video, afterIndex: Int) {
         guard videos.count < Self.maxCount else { return }
         guard !videos.contains(where: { $0.id == video.id }) else { return }
-        let insertAt = min(afterIndex + 1, videos.count)
+        guard afterIndex >= -1 else { return }
+        let insertAt = afterIndex >= videos.count ? videos.count : afterIndex + 1
         videos.insert(video, at: insertAt)
         persist()
     }
@@ -80,6 +84,10 @@ public actor CurrentQueueStore: UserDefaultsBackedStore {
 
     /// Moves a video — same semantics as `Array.move(fromOffsets:toOffset:)` used by SwiftUI List.
     public func move(from source: IndexSet, to destination: Int) {
+        // The UI may still hold offsets from before another task replaced the queue.
+        guard let first = source.first, let last = source.last,
+              videos.indices.contains(first), videos.indices.contains(last),
+              (0...videos.count).contains(destination) else { return }
         videos.move(fromOffsets: source, toOffset: destination)
         persist()
     }
@@ -119,8 +127,8 @@ public actor CurrentQueueStore: UserDefaultsBackedStore {
     /// Returns all queue videos after `index`, each tagged with `playlistId` and `playlistIndex`.
     /// Used by shuffle logic in `PlaybackViewModel` to pick a random remaining video.
     public func remainingVideos(after index: Int) -> [Video] {
+        guard index >= -1, index < videos.count - 1 else { return [] }
         let startIdx = index + 1
-        guard startIdx < videos.count else { return [] }
         return (startIdx..<videos.count).map { i in
             var copy = videos[i]
             copy.playlistId    = Self.playlistID
@@ -145,6 +153,7 @@ public actor CurrentQueueStore: UserDefaultsBackedStore {
     func decodeValue(_ decoded: [Video]) { videos = decoded }
 
     func afterPersist() {
+        guard syncsToCloud else { return }
         let value = videos
         Task { await iCloudSyncManager.shared.push(.currentQueue, value) }
     }

@@ -19,44 +19,103 @@ public final class AudioDownloadService {
     /// Short user-facing outcome for a toast; cleared by the presenter.
     public var lastMessage: String?
 
-    private let api: InnerTubeAPI
+    typealias Fetch = @Sendable (String, URL, @escaping @Sendable (Double) -> Void) async throws -> Void
+    typealias Export = @Sendable (URL, URL) async throws -> URL
+    private let fetch: Fetch
+    private let export: Export
     private let store: DownloadStore
-    private var tasks: [String: (id: UUID, task: Task<Void, Never>)] = [:]
-
-    public init(api: InnerTubeAPI, store: DownloadStore = .shared) {
-        self.api = api
-        self.store = store
+    private struct Transfer {
+        let id: UUID
+        let task: Task<Void, Never>
+        #if canImport(UIKit)
+        let backgroundLease: BackgroundLease
+        #endif
     }
+    #if canImport(UIKit)
+    @MainActor
+    private final class BackgroundLease {
+        private var identifier: UIBackgroundTaskIdentifier = .invalid
+        func begin(expired: @escaping @MainActor @Sendable () -> Void) {
+            identifier = UIApplication.shared.beginBackgroundTask(withName: "AxrTube.AudioDownload") { [weak self] in
+                expired()
+                self?.end()
+            }
+        }
+        func end() {
+            guard identifier != .invalid else { return }
+            let old = identifier
+            identifier = .invalid
+            UIApplication.shared.endBackgroundTask(old)
+        }
+    }
+    #endif
+    private var tasks: [String: Transfer] = [:]
+
+    public convenience init(api: InnerTubeAPI, store: DownloadStore = .shared) {
+        self.init(store: store, fetch: { id, url, progress in
+            try await Self.fetchAudio(videoId: id, api: api, to: url, progress: progress)
+        }, export: { source, destination in
+            try await Self.remuxToM4A(source: source, destination: destination)
+        })
+    }
+
+    init(store: DownloadStore, fetch: @escaping Fetch, export: @escaping Export) {
+        self.store = store
+        self.fetch = fetch
+        self.export = export
+    }
+
+    /// Await only the operation captured now, never a later save of the same ID.
+    func activeTask(for id: String) -> Task<Void, Never>? { tasks[id]?.task }
 
     public func isDownloading(videoID: String) -> Bool { activeVideoIDs.contains(videoID) }
 
+    private var combatActive = false
+    func setCombatMode(_ active: Bool) {
+        combatActive = active
+        guard active else { return }
+        for id in Array(activeVideoIDs) where store.entry(videoId: id, kind: .audio)?.status != .finalizationPending {
+            guard cancelTransfer(videoID: id) else { continue }
+            store.update(videoId: id, kind: .audio, status: .paused, progress: 0, resumePolicy: .manual)
+        }
+    }
+
     public func download(video: Video) {
+        guard !combatActive else {
+            lastMessage = "Для скачивания выключите боевой режим"
+            return
+        }
         guard !store.containsCompleted(videoId: video.id, kind: .audio),
               !activeVideoIDs.contains(video.id),
-              store.begin(video: video, kind: .audio) else {
+              store.begin(video: video, kind: .audio, reusePartialProgress: false) else {
             if store.containsCompleted(videoId: video.id, kind: .audio) { lastMessage = "Аудио уже сохранено" }
             return
         }
         activeVideoIDs.insert(video.id)
         lastMessage = "Сохраняем аудио…"
         store.update(videoId: video.id, kind: .audio, status: .fetching, progress: 0, resumePolicy: .manual)
-        let api = api, store = store
+        let fetch = fetch, export = export, store = store
         let operation = UUID()
-        let temporary = store.partialDownloadsDirectory.appendingPathComponent(operation.uuidString, isDirectory: true)
+        #if canImport(UIKit)
+        let lease = BackgroundLease()
+        lease.begin { [weak self] in self?.backgroundTimeExpired(video.id, operation: operation) }
+        #endif
+        let temporary = store.audioStagingDirectory.appendingPathComponent(operation.uuidString, isDirectory: true)
         let input = temporary.appendingPathComponent("audio.aac")
         let staged = temporary.appendingPathComponent("export.m4a")
-        #if canImport(UIKit)
-        let backgroundTask = UIApplication.shared.beginBackgroundTask(withName: "AxrTube.AudioDownload")
-        #endif
         let task = Task { [weak self] in
+            var message: String?
             defer {
                 try? FileManager.default.removeItem(at: temporary)
+                // Every exit, including a deleted row after await, releases only
+                // this generation's task, identifier and background assertion.
+                self?.finish(video.id, operation: operation, message: message)
                 #if canImport(UIKit)
-                UIApplication.shared.endBackgroundTask(backgroundTask)
+                lease.end() // Also release if the service itself was deallocated.
                 #endif
             }
             do {
-                try await Self.fetchAudio(videoId: video.id, api: api, to: input) { [weak self] progress in
+                try await fetch(video.id, input) { [weak self] progress in
                     Task { @MainActor [weak self] in
                         guard self?.tasks[video.id]?.id == operation,
                               let entry = store.entry(videoId: video.id, kind: .audio),
@@ -68,47 +127,76 @@ public final class AudioDownloadService {
                 try Task.checkCancellation()
                 guard self?.tasks[video.id]?.id == operation else { return }
                 store.update(videoId: video.id, kind: .audio, status: .saving, progress: 0.95, resumePolicy: .manual)
-                let exported = try await Self.remuxToM4A(source: input, destination: staged)
+                let exported = try await export(input, staged)
+                let audioTracks = try await AVURLAsset(url: exported).loadTracks(withMediaType: .audio)
+                guard !audioTracks.isEmpty else { throw AudioDownloadError.emptyAudio }
                 try Task.checkCancellation()
                 guard self?.tasks[video.id]?.id == operation,
                       store.entry(videoId: video.id, kind: .audio) != nil else { return }
                 let bytes = Int64(try exported.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0)
                 guard bytes > 0 else { throw AudioDownloadError.emptyAudio }
                 let destination = store.destinationURL(for: video.id, kind: .audio, fileExtension: exported.pathExtension)
+                try store.prepareAudioFinalization(videoId: video.id, destination: destination, fileSizeBytes: bytes)
                 if FileManager.default.fileExists(atPath: destination.path) {
                     _ = try FileManager.default.replaceItemAt(destination, withItemAt: exported)
                 } else {
                     try FileManager.default.moveItem(at: exported, to: destination)
                 }
-                store.complete(video: video, kind: .audio, fileURL: destination, fileSizeBytes: bytes)
-                self?.finish(video.id, operation: operation, message: "Аудио сохранено и доступно без интернета")
+                try store.complete(video: video, kind: .audio, fileURL: destination, fileSizeBytes: bytes)
+                message = "Аудио сохранено и доступно без интернета"
             } catch {
                 guard self?.tasks[video.id]?.id == operation else { return }
-                if Task.isCancelled || error is CancellationError {
+                if store.entry(videoId: video.id, kind: .audio)?.status == .finalizationPending {
+                    message = "Не удалось завершить сохранение аудио: " + error.localizedDescription
+                } else if Task.isCancelled || error is CancellationError {
                     store.remove(videoId: video.id, kind: .audio)
-                    self?.finish(video.id, operation: operation, message: nil)
                 } else {
                     store.update(videoId: video.id, kind: .audio, status: .failed, progress: 0,
                                  errorMessage: error.localizedDescription, resumePolicy: .manual)
-                    self?.finish(video.id, operation: operation, message: "Не удалось сохранить аудио")
+                    message = "Не удалось сохранить аудио"
                 }
             }
         }
-        tasks[video.id] = (operation, task)
+        #if canImport(UIKit)
+        tasks[video.id] = Transfer(id: operation, task: task, backgroundLease: lease)
+        #else
+        tasks[video.id] = Transfer(id: operation, task: task)
+        #endif
     }
 
     public func cancel(videoID: String) {
-        guard let active = tasks.removeValue(forKey: videoID) else { return }
-        active.task.cancel()
-        activeVideoIDs.remove(videoID)
-        store.remove(videoId: videoID, kind: .audio)
+        if cancelTransfer(videoID: videoID) { store.remove(videoId: videoID, kind: .audio) }
     }
+
+    @discardableResult
+    func cancelTransfer(videoID: String) -> Bool {
+        guard let active = release(videoID) else { return false }
+        active.task.cancel()
+        return true
+    }
+
+    #if canImport(UIKit)
+    private func backgroundTimeExpired(_ id: String, operation: UUID) {
+        guard tasks[id]?.id == operation, let transfer = release(id) else { return }
+        transfer.task.cancel()
+        store.update(videoId: id, kind: .audio, status: .failed, progress: 0,
+                     errorMessage: "Загрузка звука остановилась в фоне. Нажмите «Повторить».", resumePolicy: .manual)
+    }
+    #endif
 
     private func finish(_ id: String, operation: UUID, message: String?) {
         guard tasks[id]?.id == operation else { return }
-        tasks[id] = nil
-        activeVideoIDs.remove(id)
+        _ = release(id)
         if let message { lastMessage = message }
+    }
+
+    private func release(_ id: String) -> Transfer? {
+        guard let transfer = tasks.removeValue(forKey: id) else { return nil }
+        activeVideoIDs.remove(id)
+        #if canImport(UIKit)
+        transfer.backgroundLease.end()
+        #endif
+        return transfer
     }
 
     // MARK: - Pipeline (static so it can be exercised without the app store)

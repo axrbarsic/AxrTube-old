@@ -22,18 +22,17 @@ struct TOSPlaybackEndAutoplayTests {
 
     @Test("Queue context advances unconditionally, even with Autoplay disabled")
     func queueContextAdvancesRegardlessOfAutoplaySetting() async throws {
-        await CurrentQueueStore.shared.clear()
-        defer { Task { await CurrentQueueStore.shared.clear() } }
+        let queue = CurrentQueueStore(suiteName: "tos-autoplay-\(UUID().uuidString)")
 
         let queuedVideo = Video(id: "tos-queued-1", title: "Queued", channelTitle: "Ch")
         let nextVideo = Video(id: "tos-queued-2", title: "Next Queued", channelTitle: "Ch")
-        await CurrentQueueStore.shared.replaceAll(with: [queuedVideo, nextVideo])
+        await queue.replaceAll(with: [queuedVideo, nextVideo])
 
         let vm = TOSPlayerViewModel(
             videoId: queuedVideo.id,
             playlistId: CurrentQueueStore.playlistID,
             playlistIndex: 0,
-            api: InnerTubeAPI()
+            api: InnerTubeAPI(), currentQueue: queue
         )
         var settings = AppSettings()
         settings.autoplayEnabled = false

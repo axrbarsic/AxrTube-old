@@ -74,10 +74,12 @@ extension InnerTubeAPI {
         continuationToken: String? = nil,
         expectedAuthGeneration: UInt64
     ) async throws -> VideoGroup {
+        try Task.checkCancellation()
         let token = try watchLaterBearer(expectedAuthGeneration: expectedAuthGeneration)
         var body = makeBody(client: tvClientContext, continuationToken: continuationToken)
         if continuationToken == nil { body["browseId"] = "VLWL" }
         let response = try await postTV(endpoint: "browse", body: body, explicitBearerToken: token)
+        try Task.checkCancellation()
         _ = try watchLaterBearer(expectedAuthGeneration: expectedAuthGeneration)
         guard response["error"] == nil else {
             throw APIError.unavailable("Watch Later could not be loaded.")
@@ -94,7 +96,7 @@ extension InnerTubeAPI {
                 continuationToken: continuation, expectedAuthGeneration: expectedAuthGeneration
             )
             if page.videos.contains(where: { $0.id == videoId }) { return true }
-            continuation = page.nextPageToken
+            continuation = page.nextPageToken.flatMap { $0.isEmpty ? nil : $0 }
             if let continuation,
                !seenContinuations.insert(continuation).inserted || seenContinuations.count > 250 {
                 throw APIError.unavailable("Watch Later reconciliation could not finish.")
@@ -104,11 +106,13 @@ extension InnerTubeAPI {
     }
 
     private func editWatchLater(action: [String: String], expectedAuthGeneration: UInt64) async throws {
+        try Task.checkCancellation()
         let token = try watchLaterBearer(expectedAuthGeneration: expectedAuthGeneration)
         var body = makeBody(client: tvClientContext)
         body["playlistId"] = "WL"
         body["actions"] = [action]
         let response = try await postTV(endpoint: "browse/edit_playlist", body: body, explicitBearerToken: token)
+        try Task.checkCancellation()
         _ = try watchLaterBearer(expectedAuthGeneration: expectedAuthGeneration)
         guard Self.watchLaterMutationSucceeded(response) else {
             throw APIError.unavailable("YouTube did not confirm the Watch Later change.")

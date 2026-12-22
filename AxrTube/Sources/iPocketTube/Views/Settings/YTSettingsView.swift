@@ -9,6 +9,7 @@ struct YTSettingsView: View {
     @Environment(AuthService.self) private var auth
     @Environment(SettingsStore.self) private var store
     @Environment(DownloadStore.self) private var downloadStore
+    @Environment(\.colorScheme) private var colorScheme
     @State private var showSignIn = false
     @State private var showSignOutFailure = false
     @State private var streamCacheBytes: Int64 = 0
@@ -21,8 +22,13 @@ struct YTSettingsView: View {
             accountSection
 
             Section("Общие") {
-                Picker("Оформление", selection: $store.settings.appearance) {
-                    ForEach(AppSettings.Appearance.allCases, id: \.self) { Text($0.displayName).tag($0) }
+                Picker("Оформление", selection: Binding(
+                    get: { store.settings.appearance.resolvedPhoneAppearance(systemScheme: colorScheme) },
+                    set: { store.settings.appearance = $0 }
+                )) {
+                    ForEach(AppSettings.Appearance.phoneChoices, id: \.self) { choice in
+                        Text(choice.displayName).tag(choice)
+                    }
                 }
                 .accessibilityIdentifier("settings.appearance")
                 Toggle("Показывать Shorts", isOn: $store.settings.showShorts)
@@ -43,12 +49,31 @@ struct YTSettingsView: View {
                     }
                 }
                 Toggle("Фоновое воспроизведение", isOn: $store.settings.backgroundPlaybackEnabled)
+                Toggle(isOn: Binding(
+                    get: { !store.settings.airPlayMixesWithOtherAudio },
+                    set: { store.settings.airPlayMixesWithOtherAudio = !$0 }
+                )) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Auto-pause during AirPlay", bundle: .module)
+                        Text("Turn off to let other apps play sound alongside AirPlay when possible. Calls and system interruptions can still pause playback.", bundle: .module)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .accessibilityIdentifier("settings.airPlayAutoPause")
                 Toggle("Картинка в картинке", isOn: $store.settings.pipEnabled)
                 Toggle("Осциллограф в сохранённом", isOn: $store.settings.oscilloscopeEnabled)
                     .accessibilityIdentifier("settings.oscilloscope")
             }
 
             Section {
+                Toggle(isOn: $store.settings.combatMode) {
+                    Label("Боевой режим", systemImage: "bolt.shield.fill")
+                }
+                .tint(.orange)
+                .accessibilityIdentifier("settings.combat")
+                Text("Только звук на любой сети. Без видеопотока, фоновых загрузок и предзагрузки следующих роликов. Если отдельного звука нет, ролик не запустится. После выключения вернутся обычные настройки.")
+                    .font(.footnote).foregroundStyle(.secondary)
                 Picker("Экономия трафика", selection: $store.settings.dataSaver) {
                     ForEach(AppSettings.DataSaverMode.allCases, id: \.self) { Text($0.displayName).tag($0) }
                 }
@@ -80,14 +105,10 @@ struct YTSettingsView: View {
             Section {
                 Label("Реклама блокируется всегда", systemImage: "checkmark.shield.fill")
                     .foregroundStyle(.green)
-                Toggle("Только русские ролики", isOn: $store.settings.russianOnlySearchEnabled)
-                    .accessibilityIdentifier("settings.russianOnlySearchToggle")
                 NavigationLink("SponsorBlock") { YTSponsorBlockSettingsView() }
                     .accessibilityIdentifier("settings.sponsorBlock")
             } header: {
                 Text("AxrTube")
-            } footer: {
-                Text("«Только русские» действует на главной, в рекомендациях и в поиске.")
             }
 
             Section("Конфиденциальность") {
@@ -105,6 +126,7 @@ struct YTSettingsView: View {
                 Link("Лицензии", destination: URL(string: "https://github.com/axrbarsic/AxrTube/blob/alex-personal/LICENSE")!)
             }
         }
+        .foregroundColor(store.settings.appearance == .matrix ? YTColor.matrixBodyText : nil)
         .navigationTitle("Настройки")
         .navigationBarTitleDisplayMode(.inline)
         .task { streamCacheBytes = await StreamSegmentCache.shared.totalBytes() }

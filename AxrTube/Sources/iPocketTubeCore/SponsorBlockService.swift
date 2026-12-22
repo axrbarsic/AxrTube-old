@@ -16,7 +16,7 @@ public actor SponsorBlockService {
 
     public init() {
         let config = URLSessionConfiguration.default
-        self.session = URLSession(configuration: config)
+        self.session = URLSession(configuration: config, delegate: TrafficMeterDelegate.shared, delegateQueue: nil)
     }
 
     /// Fetches sponsor segments for `videoId`.  Returns an empty array if the
@@ -60,7 +60,7 @@ public actor DeArrowService {
 
     public init() {
         let config = URLSessionConfiguration.default
-        self.session = URLSession(configuration: config)
+        self.session = URLSession(configuration: config, delegate: TrafficMeterDelegate.shared, delegateQueue: nil)
     }
 
     public struct BrandingInfo: Sendable, Codable {

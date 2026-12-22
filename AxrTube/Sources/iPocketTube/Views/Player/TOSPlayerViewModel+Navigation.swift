@@ -39,10 +39,10 @@ extension TOSPlayerViewModel {
         if playlistId == CurrentQueueStore.playlistID, let idx = playlistIndex {
             Task { @MainActor [weak self] in
                 guard let self else { return }
-                let count = await CurrentQueueStore.shared.videos.count
+                let count = await currentQueue.videos.count
                 guard count > 0 else { return }
                 let nextIdx = (idx + 1) % count
-                guard let next = await CurrentQueueStore.shared.videoAt(index: nextIdx) else { return }
+                guard let next = await currentQueue.videoAt(index: nextIdx) else { return }
                 tosLog.notice("[navigation] playNext (queue) — index=\(nextIdx)/\(count) id=\(next.id, privacy: .public)")
                 onPlayNext?(next)
             }
@@ -89,10 +89,10 @@ extension TOSPlayerViewModel {
         if playlistId == CurrentQueueStore.playlistID, let idx = playlistIndex {
             Task { @MainActor [weak self] in
                 guard let self else { return }
-                let count = await CurrentQueueStore.shared.videos.count
+                let count = await currentQueue.videos.count
                 guard count > 0 else { return }
                 let prevIdx = idx > 0 ? idx - 1 : count - 1
-                guard let prev = await CurrentQueueStore.shared.videoAt(index: prevIdx) else { return }
+                guard let prev = await currentQueue.videoAt(index: prevIdx) else { return }
                 tosLog.notice("[navigation] playPrevious (queue) — index=\(prevIdx)/\(count) id=\(prev.id, privacy: .public)")
                 onPlayNext?(prev)
             }

@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 @testable import iPocketTubeCore
 
@@ -38,34 +39,37 @@ struct NextVideoPrefetchTests {
 
     @Test("videoAt returns next video for a two-video queue")
     func videoAtReturnsNextVideo() async {
+        let queue = CurrentQueueStore(suiteName: "prefetch-\(UUID().uuidString)")
         let videoA = Video(id: "aaaaaaaaaa1", title: "Video A", channelTitle: "Chan")
             .withPlaylistId(CurrentQueueStore.playlistID, index: 0)
         let videoB = Video(id: "bbbbbbbbbb2", title: "Video B", channelTitle: "Chan")
             .withPlaylistId(CurrentQueueStore.playlistID, index: 1)
 
-        await CurrentQueueStore.shared.replaceAll(with: [videoA, videoB])
+        await queue.replaceAll(with: [videoA, videoB])
 
-        let next = await CurrentQueueStore.shared.videoAt(index: 1)
+        let next = await queue.videoAt(index: 1)
         #expect(next?.id == "bbbbbbbbbb2", "videoAt(1) should return Video B")
 
-        await CurrentQueueStore.shared.clear()
+        await queue.clear()
     }
 
     @Test("videoAt returns nil past the end of the queue")
     func videoAtReturnsNilPastEnd() async {
+        let queue = CurrentQueueStore(suiteName: "prefetch-\(UUID().uuidString)")
         let only = Video(id: "onlyvideoid1", title: "Only", channelTitle: "Chan")
             .withPlaylistId(CurrentQueueStore.playlistID, index: 0)
 
-        await CurrentQueueStore.shared.replaceAll(with: [only])
+        await queue.replaceAll(with: [only])
 
-        let past = await CurrentQueueStore.shared.videoAt(index: 1)
+        let past = await queue.videoAt(index: 1)
         #expect(past == nil, "videoAt past the last index should return nil — no crash or unwrap")
 
-        await CurrentQueueStore.shared.clear()
+        await queue.clear()
     }
 
     @Test("videoAt(index+2) returns the video after next for a three-video queue")
     func videoAtTwoBeyondCurrentReturnsThird() async {
+        let queue = CurrentQueueStore(suiteName: "prefetch-\(UUID().uuidString)")
         let a = Video(id: "aaaaaaaaaa1", title: "A", channelTitle: "C")
             .withPlaylistId(CurrentQueueStore.playlistID, index: 0)
         let b = Video(id: "bbbbbbbbbb2", title: "B", channelTitle: "C")
@@ -73,13 +77,13 @@ struct NextVideoPrefetchTests {
         let c = Video(id: "cccccccccc3", title: "C", channelTitle: "C")
             .withPlaylistId(CurrentQueueStore.playlistID, index: 2)
 
-        await CurrentQueueStore.shared.replaceAll(with: [a, b, c])
+        await queue.replaceAll(with: [a, b, c])
 
         // When current is index 0, prefetchQueueVideo(at: 2) should warm up C.
-        let afterNext = await CurrentQueueStore.shared.videoAt(index: 2)
+        let afterNext = await queue.videoAt(index: 2)
         #expect(afterNext?.id == "cccccccccc3", "videoAt(2) should return Video C")
 
-        await CurrentQueueStore.shared.clear()
+        await queue.clear()
     }
 }
 

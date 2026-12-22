@@ -1,10 +1,59 @@
 import Foundation
+import SwiftUI
 import Testing
 @testable import iPocketTubeCore
 @testable import iPocketTube
 
 @Suite("Appearance theme contract")
 struct AppearanceThemeTests {
+    @Test("The iPhone picker offers exactly light, dark and Matrix, while legacy system still decodes")
+    func phoneThemeChoices() throws {
+        #expect(AppSettings.Appearance.phoneChoices == [.light, .dark, .matrix])
+        let legacy = try JSONDecoder().decode(AppSettings.self, from: Data(#"{"appearance":"system","themeName":"Matrix"}"#.utf8))
+        #expect(legacy.appearance == .system)
+        #expect(legacy.appearance.colorScheme == nil)
+        #expect(legacy.themeName == .matrix)
+    }
+
+    @Test("Pin the active phone system scheme once without resetting settings or share keys",
+          arguments: [true, false])
+    @MainActor
+    func pinsLegacySystemAppearance(systemIsDark: Bool) throws {
+        let suite = "AxrTube.PhoneThemeTests." + UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = SettingsStore(defaults: defaults, sharedDefaults: defaults)
+        store.settings.appearance = .system
+        store.settings.themeName = .colorWashLight
+        store.settings.autoplayEnabled = true
+
+        store.pinLegacyPhoneAppearance(systemScheme: systemIsDark ? .dark : .light)
+        let expected: AppSettings.Appearance = systemIsDark ? .dark : .light
+        #expect(store.settings.appearance == expected)
+        #expect(defaults.string(forKey: "axrtube_share_appearance") == expected.rawValue)
+        #expect(defaults.string(forKey: "ipockettube_appearance") == AppSettings.ThemeName.colorWashLight.rawValue)
+        let reopened = SettingsStore(defaults: defaults, sharedDefaults: defaults)
+        reopened.pinLegacyPhoneAppearance(systemScheme: systemIsDark ? .light : .dark)
+        #expect(reopened.settings.appearance == expected)
+        #expect(reopened.settings.themeName == .colorWashLight)
+        #expect(reopened.settings.autoplayEnabled)
+    }
+
+    @Test("An explicit phone theme survives restart and a change in system appearance",
+          arguments: AppSettings.Appearance.phoneChoices)
+    @MainActor
+    func preservesExplicitPhoneAppearance(_ selection: AppSettings.Appearance) throws {
+        let suite = "AxrTube.ExplicitPhoneThemeTests." + UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = SettingsStore(defaults: defaults, sharedDefaults: defaults)
+        store.settings.appearance = selection
+        let reopened = SettingsStore(defaults: defaults, sharedDefaults: defaults)
+        reopened.pinLegacyPhoneAppearance(systemScheme: selection == .light ? .dark : .light)
+        #expect(reopened.settings.appearance == selection)
+        #expect(defaults.string(forKey: "axrtube_share_appearance") == selection.rawValue)
+    }
+
     @Test("Every appearance choice survives settings persistence",
           arguments: AppSettings.ThemeName.allCases)
     func appearanceRoundTrips(_ appearance: AppSettings.ThemeName) throws {
@@ -77,6 +126,17 @@ struct AppearanceThemeTests {
             #expect(palette.secondaryText.contrastRatio(with: palette.background) >= 4.5)
             #expect(palette.accentForeground.contrastRatio(with: palette.accent) >= 4.5)
         }
+    }
+
+    @Test("iPhone Matrix body text is green and remains readable on elevated panels")
+    func phoneMatrixContrast() {
+        let matrix = iPocketTubeThemePalette.iPhoneMatrix
+        #expect(matrix.primaryText.green - matrix.primaryText.red > 0.25)
+        #expect(matrix.primaryText.green - matrix.primaryText.blue > 0.2)
+        #expect(matrix.primaryText.contrastRatio(with: matrix.panelElevated) >= 7.0)
+        #expect(matrix.secondaryText.contrastRatio(with: matrix.panelElevated) >= 4.5)
+        #expect(matrix.background == iPocketTubeThemePalette.dark.background)
+        #expect(matrix.accent == iPocketTubeThemePalette.dark.accent)
     }
 
     @Test("Light and dark palettes are independent semantic surfaces")

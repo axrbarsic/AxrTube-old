@@ -183,24 +183,8 @@ extension PlayerView {
                     .ignoresSafeArea()
                 #endif
 
-                // Loading spinner
                 if vm.isLoading {
-                    VStack(spacing: 12) {
-                        ProgressView()
-                            .progressViewStyle(.circular)
-                            .tint(.white)
-                            .scaleEffect(1.5)
-                        if let msg = vm.retryStatusMessage {
-                            Text(msg)
-                                .font(.caption)
-                                .foregroundStyle(.white.opacity(0.75))
-                                .transition(.opacity)
-                                .animation(.easeInOut(duration: 0.3), value: vm.retryStatusMessage)
-                        }
-                    }
-                    .transition(.opacity)
-                    .animation(.easeInOut(duration: 0.2), value: vm.isLoading)
-                    .allowsHitTesting(false)
+                    playbackLoadingOverlay
                 }
 
                 // Hold-to-speed badge — shown while user long-presses to boost to 2×
@@ -638,14 +622,20 @@ extension PlayerView {
             isVisible = false
             guard !isInBackground else { return }
             #if os(iOS)
+            UIDevice.current.endGeneratingDeviceOrientationNotifications()
+            // A disappearing older cover cannot reset or suspend the shared
+            // player after a newer watch-page request has already opened it.
+            if let presentationRequestID, let activeID = playerState.fullScreenRequestID,
+               presentationRequestID != activeID {
+                releasePictureInPicture()
+                return
+            }
             let rawOrientationOnDisappear = UIDevice.current.orientation
             swipeLog.notice("[orientation] onDisappear — rawOrientation=\(rawOrientationOnDisappear.rawValue) isLandscape was \(vm.isLandscape), playerIsActive was \(OrientationManager.shared.playerIsActive)")
             OrientationManager.shared.playerIsActive = false
             vm.isLandscape = false
-            swipeLog.notice("[orientation] onDisappear — playerIsActive=false isLandscape=false, calling endGeneratingDeviceOrientationNotifications")
-            UIDevice.current.endGeneratingDeviceOrientationNotifications()
-            // Skip suspend when minimizing to mini-player — playback should continue.
-            guard playerState.presentation != .miniPlayer else { return }
+            // Playback continues in either of the app's compact presentations.
+            guard playerState.presentation != .miniPlayer, playerState.presentation != .inline else { return }
             // Player view is being fully dismissed — release PiP controller so the
             // next play session creates a fresh one bound to the current playerLayer.
             releasePictureInPicture()
@@ -897,7 +887,31 @@ extension PlayerView {
         #endif
     }
 
-    // MARK: - Audio-only thumbnail overlay
+    // MARK: - Playback status and audio-only art
+
+    private var playbackLoadingOverlay: some View {
+        VStack(spacing: 12) {
+            ProgressView()
+                .progressViewStyle(.circular)
+                .tint(.white)
+                .scaleEffect(1.5)
+                .accessibilityLabel(Text("Loading…", bundle: .module))
+            if let message = vm.retryStatusMessage {
+                Text(message)
+                    .font(.caption)
+                    .foregroundStyle(.white.opacity(0.75))
+                    .multilineTextAlignment(.center)
+                    .transition(.opacity)
+            }
+        }
+        .padding(.horizontal, 16)
+        .animation(.easeInOut(duration: 0.3), value: vm.retryStatusMessage)
+        .transition(.opacity)
+        .animation(.easeInOut(duration: 0.2), value: vm.isLoading)
+        .allowsHitTesting(false)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("player.playbackLoading")
+    }
 
     /// Shown in place of the video layer when `vm.isAudioOnlyMode == true`.
     /// The AVPlayerLayer is kept in the hierarchy (for PiP continuity) but covered by this view.
@@ -905,32 +919,44 @@ extension PlayerView {
     var audioOnlyThumbnailOverlay: some View {
         ZStack {
             Color.black.ignoresSafeArea()
-            if let thumb = vm.playerInfo?.video.thumbnailURL ?? vm.currentVideo?.thumbnailURL {
-                AsyncImage(url: thumb) { phase in
+            if store.settings.combatMode {
+                #if os(iOS)
+                // Пока ролик подключается, место занимает индикатор загрузки.
+                if !vm.isLoading { YTTrafficPanel(vm: vm) }
+                #else
+                Image(systemName: "bolt.shield.fill").font(.system(size: 44)).foregroundStyle(.orange)
+                #endif
+            } else if let thumb = vm.playerInfo?.video.thumbnailURL ?? vm.currentVideo?.thumbnailURL {
+                GatedAsyncImage(url: thumb) { phase in
                     switch phase {
                     case .success(let image):
                         image
                             .resizable()
+                            .iPocketTubeVideoPreviewAppearance()
                             .scaledToFit()
                             .frame(maxWidth: 280)
                             .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    case .failure:
-                        Image(systemName: "music.note")
-                            .font(.system(size: 48))
-                            .foregroundStyle(.white.opacity(0.6))
                     default:
-                        ProgressView()
-                            .tint(.white)
+                        audioOnlyThumbnailPlaceholder
                     }
                 }
             } else {
-                Image(systemName: "music.note")
-                    .font(.system(size: 48))
-                    .foregroundStyle(.white.opacity(0.6))
+                audioOnlyThumbnailPlaceholder
             }
         }
         .ignoresSafeArea()
-        .accessibilityLabel("Audio only — thumbnail")
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(store.settings.combatMode ? Text("Боевой режим: расход трафика") : Text("Audio only — thumbnail"))
         .accessibilityIdentifier("player.audioOnlyOverlay")
+    }
+
+    @ViewBuilder
+    private var audioOnlyThumbnailPlaceholder: some View {
+        // Artwork is decorative. It must never compete with playback's loading indicator.
+        if !vm.isLoading {
+            Image(systemName: "music.note")
+                .font(.system(size: 48))
+                .foregroundStyle(.white.opacity(0.6))
+        }
     }
 }

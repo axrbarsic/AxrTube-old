@@ -1,48 +1,53 @@
 import Foundation
 
-// MARK: - LocalSubscriptionFeedCache
-//
-// Per-channel TTL cache for local subscription feed videos.
-// Prevents redundant RSS fetches when the user navigates away and back.
-// Mirrors VideoPreloadCache's entry / TTL structure.
-// Thread-safe: Swift actor.
-
+/// Freshness and retention are distinct: an expired entry is not a cache hit,
+/// but remains the last known good response if the source is temporarily offline.
 public actor LocalSubscriptionFeedCache {
-
-    // MARK: - Singleton
-
     public static let shared = LocalSubscriptionFeedCache()
+    static let ttl: TimeInterval = 15 * 60
 
-    // MARK: - TTL
+    enum Read: Sendable { case fresh([Video]), fetch(UUID) }
+    private struct Entry { let videos: [Video]; let date: Date }
+    private var entries: [String: Entry] = [:]
+    private var attempts: [String: UUID] = [:]
+    private let now: @Sendable () -> Date
 
-    /// Cache lifetime — matches FreeTube's implicit refresh behaviour.
-    static let ttl: TimeInterval = 15 * 60   // 15 minutes
+    public init(now: @escaping @Sendable () -> Date = Date.init) { self.now = now }
 
-    // MARK: - State
-
-    private var cache = TTLCache<String, [Video]>(ttl: LocalSubscriptionFeedCache.ttl)
-
-    public init() {}
-
-    // MARK: - Public API
-
-    /// Returns cached videos for `channelId` if still within TTL; nil if stale or missing.
     public func videos(for channelId: String) -> [Video]? {
-        cache.get(channelId)
+        guard let entry = entries[channelId], now().timeIntervalSince(entry.date) < Self.ttl else { return nil }
+        return entry.videos
     }
 
-    /// Stores a fetch result for `channelId`, stamped with the current time.
     public func store(videos: [Video], for channelId: String) {
-        cache.set(videos, for: channelId)
+        attempts[channelId] = nil
+        entries[channelId] = Entry(videos: videos, date: now())
     }
 
-    /// Removes the cached entry for `channelId` (e.g. after unfollow).
-    public func invalidate(channelId: String) {
-        cache.invalidate(channelId)
+    func begin(_ channel: String, force: Bool) -> Read {
+        if !force, let fresh = videos(for: channel) { return .fresh(fresh) }
+        let id = UUID()
+        attempts[channel] = id
+        return .fetch(id)
     }
 
-    /// Clears all cached entries. Call on manual pull-to-refresh.
-    public func invalidateAll() {
-        cache.invalidateAll()
+    /// Only the latest non-cancelled request may replace the snapshot.
+    func commit(_ videos: [Video], channel: String, attempt: UUID) -> Bool {
+        guard !Task.isCancelled, attempts[channel] == attempt else { return false }
+        store(videos: videos, for: channel)
+        return true
     }
+
+    func finishWithoutWrite(_ channel: String, attempt: UUID) -> [Video]? {
+        if attempts[channel] == attempt { attempts[channel] = nil }
+        return entries[channel]?.videos
+    }
+
+    func retainChannels(_ ids: Set<String>) {
+        entries = entries.filter { ids.contains($0.key) }
+        attempts = attempts.filter { ids.contains($0.key) }
+    }
+
+    public func invalidate(channelId: String) { entries[channelId] = nil; attempts[channelId] = nil }
+    public func invalidateAll() { entries.removeAll(); attempts.removeAll() }
 }

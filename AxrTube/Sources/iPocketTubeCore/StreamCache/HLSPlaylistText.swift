@@ -218,6 +218,8 @@ public enum HLSPlaylistText {
     /// Stable key of a rendition across sessions (signed URLs change):
     /// YouTube puts `/itag/NNN/` in the path; otherwise a hash of the path.
     public static func renditionKey(for url: URL) -> String {
+        // Сегменты прямого файла другие, поэтому ключ не совпадает с HLS.
+        if DirectFileHLS.isFile(url), let itag = DirectFileHLS.itag(of: url) { return "file\(itag)" }
         let parts = url.path.split(separator: "/")
         if let i = parts.firstIndex(of: "itag"), i + 1 < parts.count { return "itag\(parts[i + 1])" }
         var hash: UInt64 = 1469598103934665603

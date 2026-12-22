@@ -1,6 +1,66 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "The saved media took too long to open." : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Сохранённый ролик слишком долго открывается."
+          }
+        }
+      }
+    },
+    "The saved media could not be opened." : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не удалось открыть сохранённый ролик."
+          }
+        }
+      }
+    },
+    "The saved media stopped playing." : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Сохранённый ролик перестал воспроизводиться."
+          }
+        }
+      }
+    },
+    "Playback did not start in time." : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Воспроизведение не началось вовремя."
+          }
+        }
+      }
+    },
+    "Playback could not continue." : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не удалось продолжить воспроизведение."
+          }
+        }
+      }
+    },
+    "Playback is still waiting for data." : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Воспроизведение всё ещё ждёт данные."
+          }
+        }
+      }
+    },
     "" : {
 
     },
@@ -12,6 +72,102 @@
     },
     "...ещё" : {
 
+    },
+    "Turn off to let other apps play sound alongside AirPlay when possible. Calls and system interruptions can still pause playback." : {
+      "comment" : "Explanation below the AirPlay auto-pause toggle.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "أوقف هذا الخيار للسماح، عند الإمكان، بتشغيل صوت التطبيقات الأخرى أثناء استخدام AirPlay. قد تؤدي المكالمات ومقاطعات النظام إلى إيقاف التشغيل مؤقتًا."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deaktiviere diese Option, damit andere Apps nach Möglichkeit gleichzeitig mit AirPlay Ton abspielen können. Anrufe und Systemunterbrechungen können die Wiedergabe weiterhin pausieren."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Desactiva esta opción para permitir que otras apps reproduzcan sonido a la vez que AirPlay cuando sea posible. Las llamadas y las interrupciones del sistema aún pueden pausar la reproducción."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Désactivez cette option pour autoriser, si possible, le son d’autres apps en même temps qu’AirPlay. Les appels et les interruptions système peuvent toujours suspendre la lecture."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "जहाँ संभव हो, दूसरे ऐप्स की आवाज़ AirPlay के साथ चलाने के लिए इसे बंद करें। कॉल और सिस्टम व्यवधान अब भी प्लेबैक रोक सकते हैं।"
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Isključite ovu opciju kako bi druge aplikacije mogle reproducirati zvuk istodobno s AirPlayem kad je to moguće. Pozivi i prekidi sustava i dalje mogu pauzirati reprodukciju."
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nonaktifkan agar aplikasi lain dapat memutar suara bersamaan dengan AirPlay jika memungkinkan. Panggilan dan interupsi sistem tetap dapat menjeda pemutaran."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Disattiva per consentire alle altre app di riprodurre audio insieme ad AirPlay quando possibile. Le chiamate e le interruzioni di sistema possono comunque mettere in pausa la riproduzione."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "オフにすると、可能な場合に他のアプリの音声を AirPlay と同時に再生できます。通話やシステム割り込みで再生が一時停止することがあります。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "끄면 가능한 경우 다른 앱의 사운드를 AirPlay와 동시에 재생할 수 있습니다. 통화와 시스템의 재생 중단은 계속 적용됩니다."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Desative esta opção para permitir que outros apps reproduzam som junto com o AirPlay quando possível. Chamadas e interrupções do sistema ainda podem pausar a reprodução."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Если выключить, другие приложения смогут воспроизводить звук одновременно с AirPlay, когда это возможно. Звонки и системные прерывания по-прежнему могут ставить видео на паузу."
+          }
+        },
+        "sr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Искључите ову опцију да би друге апликације могле да пуштају звук истовремено са AirPlay-ом када је то могуће. Позиви и системски прекиди и даље могу паузирати репродукцију."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Diğer uygulamaların mümkün olduğunda AirPlay ile aynı anda ses çalabilmesi için kapatın. Aramalar ve sistem kesintileri oynatmayı yine de duraklatabilir."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "关闭后，其他 App 可在条件允许时与 AirPlay 同时播放声音。来电和系统中断仍可能暂停播放。"
+          }
+        }
+      }
     },
     "·" : {
 
@@ -4184,6 +4340,102 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "自动"
+          }
+        }
+      }
+    },
+    "Auto-pause during AirPlay" : {
+      "comment" : "Title of the on-by-default AirPlay auto-pause toggle.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "الإيقاف المؤقت التلقائي أثناء استخدام AirPlay"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Automatische Pause bei AirPlay"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pausa automática durante AirPlay"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pause automatique pendant AirPlay"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "AirPlay के दौरान अपने आप रोकें"
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Automatska pauza tijekom AirPlaya"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Jeda otomatis saat menggunakan AirPlay"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pausa automatica durante AirPlay"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "AirPlay 中に自動で一時停止"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "AirPlay 중 자동 일시 정지"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pausa automática durante o AirPlay"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Автопауза при AirPlay"
+          }
+        },
+        "sr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Аутоматско паузирање током AirPlay-а"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "AirPlay sırasında otomatik duraklat"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "AirPlay 期间自动暂停"
           }
         }
       }
@@ -28065,9 +28317,6 @@
     "Главная мысль" : {
 
     },
-    "Главная, рекомендации и поиск. Ролики без подтверждённого русского аудио скрываются." : {
-
-    },
     "Готово" : {
 
     },
@@ -28279,13 +28528,7 @@
     "При запуске ролик автоматически ставится на сохранение офлайн. Уже скачанные ролики повторно не загружаются." : {
 
     },
-    "Применяется к главной, рекомендациям и поиску. Неизвестный язык скрывается." : {
-
-    },
     "Проверить по стенограмме" : {
-
-    },
-    "Проверяем язык видео" : {
 
     },
     "Прогресс" : {
@@ -28330,15 +28573,6 @@
     "Только аудио" : {
 
     },
-    "Только русский" : {
-
-    },
-    "Только русский · неизвестный язык скрыт" : {
-
-    },
-    "Только русский, неизвестный язык скрыт" : {
-
-    },
     "Удалить из «Смотреть позже»" : {
 
     },
@@ -28352,9 +28586,6 @@
 
     },
     "Экран блокировки" : {
-
-    },
-    "Язык видео" : {
 
     },
     "Open AxrTube to play this video." : {

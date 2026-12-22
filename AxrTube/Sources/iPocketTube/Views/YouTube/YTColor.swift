@@ -42,9 +42,12 @@ enum YTColor {
     static var chipSelectedText: Color { chipSelectedTextPair.current }
     private static let chipSelectedTextPair = adaptive(dark: 0x0F0F0F, light: 0xFFFFFF, matrix: 0x00170A)
     static var primaryText: Color { primaryTextPair.current }
-    private static let primaryTextPair = adaptive(dark: 0xF1F1F1, light: 0x0F0F0F, matrix: 0xF4FCF7)
+    private static let primaryTextPair = adaptive(dark: 0xF1F1F1, light: 0x0F0F0F, matrix: iPocketTubeThemePalette.matrixPrimaryTextRGB)
+    static let matrixBodyText = Color(hex: iPocketTubeThemePalette.matrixPrimaryTextRGB)
+    /// Text on darker thumbnail overlays. Keep neutral white in other themes.
+    static var previewTitle: Color { YTTheme.isMatrix ? matrixBodyText : .white }
     static var secondaryText: Color { secondaryTextPair.current }
-    private static let secondaryTextPair = adaptive(dark: 0xAAAAAA, light: 0x606060, matrix: 0xA6C7B0)
+    private static let secondaryTextPair = adaptive(dark: 0xAAAAAA, light: 0x606060, matrix: iPocketTubeThemePalette.matrixSecondaryTextRGB)
     static var placeholder: Color { placeholderPair.current }
     private static let placeholderPair = adaptive(dark: 0x272727, light: 0xE5E5E5, matrix: 0x05110B)
     static var divider: Color { dividerPair.current }

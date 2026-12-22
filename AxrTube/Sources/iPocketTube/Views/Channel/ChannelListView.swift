@@ -102,7 +102,7 @@ private struct ChannelListRow: View {
     @ViewBuilder
     private var avatar: some View {
         if let url = channel.thumbnailURL {
-            AsyncImage(url: url) { phase in
+            GatedAsyncImage(url: url) { phase in
                 switch phase {
                 case .success(let img):
                     img.resizable()

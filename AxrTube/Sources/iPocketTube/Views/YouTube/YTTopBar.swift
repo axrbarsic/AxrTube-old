@@ -5,6 +5,7 @@ import UIKit
 /// YouTube iOS header: logo, then cast (AirPlay), search and, on the "Вы"
 /// tab only, the settings gear.
 struct YTTopBar: View {
+    @Environment(SettingsStore.self) private var store
     let onSearch: () -> Void
     var onSettings: (() -> Void)? = nil
 
@@ -12,6 +13,15 @@ struct YTTopBar: View {
         HStack(spacing: 2) {
             YTLogo()
             Spacer()
+            Button { store.settings.combatMode.toggle() } label: {
+                Image(systemName: store.settings.combatMode ? "bolt.shield.fill" : "bolt.shield")
+                    .font(.system(size: 22, weight: .medium))
+                    .foregroundStyle(store.settings.combatMode ? Color.orange : YTColor.primaryText)
+                    .frame(width: 44, height: 44)
+            }
+            .accessibilityLabel("Боевой режим")
+            .accessibilityValue(store.settings.combatMode ? "Включён" : "Выключен")
+            .accessibilityIdentifier("topbar.combat")
             AirPlayRoutePickerView(tint: UIColor(YTColor.primaryText))
                 .frame(width: 44, height: 44)
                 .accessibilityLabel("Трансляция")

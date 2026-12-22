@@ -72,7 +72,8 @@ public struct VideoCardView: View {
         .task {
             localProgress = await VideoStateStore.shared.state(for: video.id)?.watchedFraction
         }
-        .task(id: video.id) {
+        .task(id: store.settings.combatMode ? "" : video.id) {
+            guard !store.settings.combatMode else { return }
             await VideoPreloadCache.shared.prefetch(
                 videoId: video.id,
                 sponsorCategories: store.settings.activeSponsorCategories,
@@ -319,7 +320,7 @@ public struct VideoCardView: View {
             .onChange(of: isFocused) { _, newValue in
                 focusLog.info("[VideoCard] isFocused=\(newValue) id=\(self.video.id)")
                 #if canImport(WebKit)
-                if newValue, !video.isShort {
+                if newValue, !video.isShort, !TrafficGate.isCombat {
                     let videoId = video.id
                     Task(priority: .background) {
                         await YouTubeWebViewHLSExtractor.preWarm(videoId: videoId)
@@ -793,7 +794,7 @@ public struct VideoCardView: View {
             let url: URL? = thumbnailFallbackIndex < 0
                 ? (deArrowThumbnailURL ?? video.thumbnailURL ?? fallbacks.first)
                 : (thumbnailFallbackIndex < fallbacks.count ? fallbacks[thumbnailFallbackIndex] : nil)
-            AsyncImage(url: url) { phase in
+            GatedAsyncImage(url: url) { phase in
                 switch phase {
                 case .success(let img):
                     themedThumbnail(img)
@@ -806,12 +807,13 @@ public struct VideoCardView: View {
                         placeholderThumbnail
                     }
                 default:
-                    placeholderThumbnail.overlay(ProgressView())
+                    placeholderThumbnail.overlay { if !store.settings.combatMode { ProgressView() } }
                 }
             }
-            .task(id: video.id) {
+            .task(id: store.settings.combatMode ? "" : video.id) {
                 // Reset so a reused card slot always tries the primary URL for the new video.
                 thumbnailFallbackIndex = -1
+                guard !store.settings.combatMode else { return }
                 #if canImport(WebKit)
                 await BotGuardWebViewRunner.shared.prepare()
                 #if !os(iOS)
@@ -996,6 +998,9 @@ public struct VideoCardView: View {
 
     @ViewBuilder
     private func themedThumbnail(_ image: Image) -> some View {
+        #if os(iOS)
+        image.resizable().iPocketTubeVideoPreviewAppearance().scaledToFill()
+        #else
         if store.settings.themeName.usesMonochromeThumbnails {
             image
                 .resizable()
@@ -1012,11 +1017,12 @@ public struct VideoCardView: View {
                 .resizable()
                 .scaledToFill()
         }
+        #endif
     }
 
     private var colorWashBackdrop: some View {
         GeometryReader { geometry in
-            AsyncImage(url: ambientThumbnailURL) { phase in
+            GatedAsyncImage(url: ambientThumbnailURL) { phase in
                 if case .success(let image) = phase {
                     image
                         .resizable()

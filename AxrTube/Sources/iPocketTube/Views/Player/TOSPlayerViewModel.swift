@@ -130,6 +130,7 @@ final class TOSPlayerViewModel: NSObject {
     /// Passed to `likeDislike`/`comments` controllers and used to construct
     /// `tracker` below.
     let api: InnerTubeAPI
+    let currentQueue: CurrentQueueStore
     /// Drives watch-position checkpointing (VideoStateStore) and watch-history
     /// reporting (InnerTubeAPI) — parity with the standard PlaybackViewModel's
     /// `tracker`. See `beginWatchtimeTracking()`/`saveProgress()`
@@ -232,7 +233,7 @@ final class TOSPlayerViewModel: NSObject {
 
     // MARK: - Init
 
-    init(videoId: String, title: String = "", channelId: String? = nil, channelTitle: String = "", thumbnailURL: URL? = nil, playlistId: String? = nil, playlistIndex: Int? = nil, startTime: Double = 0, api: InnerTubeAPI) {
+    init(videoId: String, title: String = "", channelId: String? = nil, channelTitle: String = "", thumbnailURL: URL? = nil, playlistId: String? = nil, playlistIndex: Int? = nil, startTime: Double = 0, api: InnerTubeAPI, currentQueue: CurrentQueueStore = .shared) {
         self.videoId = videoId
         self.videoTitle = title
         self.channelId = channelId
@@ -242,6 +243,7 @@ final class TOSPlayerViewModel: NSObject {
         self.playlistIndex = playlistIndex
         self.startTime = startTime
         self.api = api
+        self.currentQueue = currentQueue
         self.tracker = WatchtimeTracker(api: api)
         self.likeDislike = LikeDislikeController(
             api: api,

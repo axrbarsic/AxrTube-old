@@ -330,7 +330,7 @@ public actor InnerTubeAPI {
         config.timeoutIntervalForRequest = Self.requestTimeoutInterval
         config.timeoutIntervalForResource = 60
         config.waitsForConnectivity = true
-        self.session = URLSession(configuration: config)
+        self.session = URLSession(configuration: config, delegate: TrafficMeterDelegate.shared, delegateQueue: nil)
         self.authToken = authToken
         self.poTokenProvider = poTokenProvider
         // Start observing network path changes so visitorData is cleared on network transitions.

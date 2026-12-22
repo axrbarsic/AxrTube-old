@@ -13,7 +13,7 @@ final class YTWatchOwnerModel {
     private(set) var isChanging = false
     private var generation = UUID()
 
-    func load(video: Video, api: InnerTubeAPI, auth: AuthSessionSnapshot) async {
+    func load(video: Video, api: InnerTubeAPI, auth: AuthSessionSnapshot, allowsNetwork: Bool = true) async {
         let request = UUID()
         generation = request
         info = WatchOwnerInfo(channelId: video.channelId, channelTitle: video.channelTitle)
@@ -24,7 +24,8 @@ final class YTWatchOwnerModel {
             guard generation == request, !Task.isCancelled else { return }
             isSubscribed = local
         }
-        guard let fetched = try? await api.fetchWatchOwner(videoId: video.id, signedIn: auth.isSignedIn),
+        // Счётчики и аватар стоят около 100 КБ на ролик.
+        guard allowsNetwork, let fetched = try? await api.fetchWatchOwner(videoId: video.id, signedIn: auth.isSignedIn),
               generation == request, !Task.isCancelled else { return }
         info.avatarURL = fetched.avatarURL ?? info.avatarURL
         info.subscriberText = fetched.subscriberText

@@ -11,6 +11,7 @@ public struct AppSettings: Codable {
     public var autoplayEnabled: Bool
     public var subtitlesLanguage: String?
     public var backgroundPlaybackEnabled: Bool
+    public var airPlayMixesWithOtherAudio: Bool
     /// When `true`, the player automatically rotates to landscape when a video starts on iPhone.
     public var landscapeAlwaysPlay: Bool
     /// When `true`, Picture-in-Picture is available and the PiP button is shown in the player.
@@ -50,14 +51,12 @@ public struct AppSettings: Codable {
     /// Legacy persisted compatibility field. Production layout reads
     /// `compactSearchCards` as its single source of truth.
     public var compactMediaLibraryCards: Bool
-    /// Strict explicit-search filter backed by YouTube audio/caption metadata.
-    public var russianOnlySearchEnabled: Bool
     public var oscilloscopeEnabled: Bool
     public var hideShorts: Bool
     /// User-facing positive form of the persisted legacy `hideShorts` flag.
     /// Keeping the stored key preserves existing settings compatibility.
     public var showShorts: Bool {
-        get { !hideShorts }
+        get { !combatMode && !hideShorts }
         set { hideShorts = !newValue }
     }
     public var hideLiveShorts: Bool
@@ -67,14 +66,14 @@ public struct AppSettings: Codable {
     /// When `false`, the token is cleared and YouTube returns its default shared feed.
     public var perDeviceRecommendationsEnabled: Bool
     public var themeName: ThemeName
-    /// YouTube iOS appearance: device setting, dark or light. Replaces the
-    /// decorative themes on iPhone; `themeName` stays for tvOS/macOS screens.
+    /// iPhone appearance; `themeName` remains independent for older layouts.
     public var appearance: Appearance
     /// Download the start of the next «Далее» video while the current one is
     /// already cached. Off by default: the next suggestion is often skipped.
     public var prefetchUpNextEnabled: Bool
     /// «Экономия трафика»: stream only the audio track.
     public var dataSaver: DataSaverMode
+    public var combatMode = false
     /// Download new «Смотреть позже» videos to the phone automatically.
     public var watchLaterAutoDownload: Bool
     /// Remove a saved video from the phone once it is watched.
@@ -93,8 +92,16 @@ public struct AppSettings: Codable {
     }
 
     public enum Appearance: String, Codable, CaseIterable, Sendable {
-        /// «Матрица»: the original dark-green iPocketTube look on top of the dark scheme.
+        // Keep "system" decodable for older installs and share extensions.
         case system, dark, light, matrix
+
+        public static let phoneChoices: [Self] = [.light, .dark, .matrix]
+
+        /// An explicit choice is never replaced by a subsequent system change.
+        public func resolvedPhoneAppearance(systemScheme: ColorScheme) -> Self {
+            guard self == .system else { return self }
+            return systemScheme == .dark ? .dark : .light
+        }
 
         public var colorScheme: ColorScheme? {
             switch self {
@@ -385,6 +392,7 @@ public struct AppSettings: Codable {
         autoplayEnabled      = true
         subtitlesLanguage    = nil
         backgroundPlaybackEnabled = true
+        airPlayMixesWithOtherAudio = false
         landscapeAlwaysPlay  = false
         pipEnabled           = true
         miniPlayerEnabled    = true
@@ -399,7 +407,6 @@ public struct AppSettings: Codable {
         compactThumbnails    = false
         compactSearchCards   = false
         compactMediaLibraryCards = false
-        russianOnlySearchEnabled = true
         oscilloscopeEnabled = false
         hideShorts           = false
         hideLiveShorts       = false
@@ -481,6 +488,7 @@ extension AppSettings {
         case autoplayEnabled
         case subtitlesLanguage
         case backgroundPlaybackEnabled
+        case airPlayMixesWithOtherAudio
         case landscapeAlwaysPlay
         case pipEnabled
         case miniPlayerEnabled
@@ -495,7 +503,6 @@ extension AppSettings {
         case compactThumbnails
         case compactSearchCards
         case compactMediaLibraryCards
-        case russianOnlySearchEnabled
         case oscilloscopeEnabled
         case hideShorts
         case hideLiveShorts
@@ -505,6 +512,7 @@ extension AppSettings {
         case appearance
         case prefetchUpNextEnabled
         case dataSaver
+        case combatMode
         case watchLaterAutoDownload
         case deleteSavedAfterWatching
         case enabledSections
@@ -540,6 +548,7 @@ extension AppSettings {
         autoplayEnabled              = c.safeDecode(Bool.self,              forKey: .autoplayEnabled,              default: d.autoplayEnabled)
         subtitlesLanguage            = c.safeDecode(String?.self,           forKey: .subtitlesLanguage,            default: d.subtitlesLanguage)
         backgroundPlaybackEnabled    = c.safeDecode(Bool.self,              forKey: .backgroundPlaybackEnabled,    default: d.backgroundPlaybackEnabled)
+        airPlayMixesWithOtherAudio   = c.safeDecode(Bool.self,              forKey: .airPlayMixesWithOtherAudio,   default: d.airPlayMixesWithOtherAudio)
         landscapeAlwaysPlay          = c.safeDecode(Bool.self,              forKey: .landscapeAlwaysPlay,          default: d.landscapeAlwaysPlay)
         pipEnabled                   = c.safeDecode(Bool.self,              forKey: .pipEnabled,                   default: d.pipEnabled)
         miniPlayerEnabled            = c.safeDecode(Bool.self,              forKey: .miniPlayerEnabled,            default: d.miniPlayerEnabled)
@@ -554,7 +563,6 @@ extension AppSettings {
         compactThumbnails            = c.safeDecode(Bool.self,              forKey: .compactThumbnails,            default: d.compactThumbnails)
         compactSearchCards           = c.safeDecode(Bool.self,              forKey: .compactSearchCards,           default: d.compactSearchCards)
         compactMediaLibraryCards     = c.safeDecode(Bool.self,              forKey: .compactMediaLibraryCards,     default: d.compactMediaLibraryCards)
-        russianOnlySearchEnabled     = c.safeDecode(Bool.self,              forKey: .russianOnlySearchEnabled,     default: d.russianOnlySearchEnabled)
         oscilloscopeEnabled = c.safeDecode(Bool.self, forKey: .oscilloscopeEnabled, default: false)
         hideShorts                   = c.safeDecode(Bool.self,              forKey: .hideShorts,                   default: d.hideShorts)
         hideLiveShorts               = c.safeDecode(Bool.self,              forKey: .hideLiveShorts,               default: d.hideLiveShorts)
@@ -573,6 +581,7 @@ extension AppSettings {
         #endif
         dataSaver = migrateAudioOnly ? .always
             : c.safeDecode(DataSaverMode.self, forKey: .dataSaver, default: d.dataSaver)
+        combatMode = c.safeDecode(Bool.self, forKey: .combatMode, default: false)
         enabledSections              = c.safeDecode([BrowseSection.SectionType].self, forKey: .enabledSections,   default: d.enabledSections)
         historyState                 = c.safeDecode(HistoryState.self,      forKey: .historyState,                 default: d.historyState)
         sponsorBlockEnabled          = c.safeDecode(Bool.self,              forKey: .sponsorBlockEnabled,          default: d.sponsorBlockEnabled)

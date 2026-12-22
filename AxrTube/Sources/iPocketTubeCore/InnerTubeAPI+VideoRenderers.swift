@@ -524,33 +524,7 @@ extension InnerTubeAPI {
         let durationStr = duration.map { Int($0).description } ?? "nil"
         tubeLog.debug("tileRenderer id=\(videoId, privacy: .public) tileStyle=\(tile["style"] as? String ?? "nil", privacy: .public) reelEp=\(reelWatchEndpoint != nil, privacy: .public) overlayStyle=\(overlayStyle, privacy: .public) dur=\(durationStr, privacy: .public) vertThumb=\(isVerticalThumbnail, privacy: .public) → isShort=\(isShort, privacy: .public)")
 
-        // publishedAt: best-effort from tileMetadata lines (second line may contain "2 years ago")
-        var publishedTimeText: String? = nil
-        var isUpcoming: Bool = false
-        let publishedAt: Date? = {
-            guard let lines = tileMetadata?["lines"] as? [[String: Any]], lines.count > 1 else { return nil }
-            for line in lines.dropFirst() {
-                guard let items = (line["lineRenderer"] as? [String: Any])?["items"] as? [[String: Any]] else { continue }
-                for item in items {
-                    guard let text = (item["lineItemRenderer"] as? [String: Any])?["text"] as? [String: Any],
-                          let str = extractText(text)
-                    else { continue }
-                    if isPublicationDateLabel(str) {
-                        publishedTimeText = str
-                        tubeLog.notice("tileRenderer id=\(videoId, privacy: .public) publishedTimeText='\(str, privacy: .public)'")
-                        return nil
-                    }
-                    // Upcoming/scheduled: "Scheduled for 5/27/26, 4:00 PM"
-                    if parseScheduledDate(str) != nil {
-                        publishedTimeText = str
-                        isUpcoming = true
-                        return nil
-                    }
-                }
-            }
-            tubeLog.notice("tileRenderer id=\(videoId, privacy: .public) publishedTimeText=nil (no date in tileMetadata)")
-            return nil
-        }()
+        let details = tileDetails(tileMetadata)
 
         // Members-only: drop tiles for membership-gated content before they enter the feed.
         // YouTube surfaces these in home/subs/history but they are unplayable without a channel
@@ -599,25 +573,10 @@ extension InnerTubeAPI {
             channelId: channelId,
             thumbnailURL: thumbURL,
             duration: duration,
-            viewCount: {
-                // BUG-011 fix: extract viewCount from tileMetadata lines instead of hardcoding nil.
-                // The second line (index 1) typically contains "N views" or compact "1.2K views".
-                guard let lines = tileMetadata?["lines"] as? [[String: Any]] else { return nil }
-                for line in lines.dropFirst() {
-                    guard let items = (line["lineRenderer"] as? [String: Any])?["items"] as? [[String: Any]] else { continue }
-                    for item in items {
-                        guard let text = (item["lineItemRenderer"] as? [String: Any])?["text"] as? [String: Any],
-                              let str = extractText(text)
-                        else { continue }
-                        if let count = extractNumber(str) { return count }
-                    }
-                }
-                return nil
-            }(),
-            publishedAt: publishedAt,
-            publishedTimeText: publishedTimeText,
+            viewCount: details.views,
+            publishedTimeText: details.published,
             isLive: isLive,
-            isUpcoming: isUpcoming,
+            isUpcoming: details.isUpcoming,
             isShort: isShort,
             watchProgress: watchProgress,
             badges: []

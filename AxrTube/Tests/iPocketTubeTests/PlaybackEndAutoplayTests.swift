@@ -18,20 +18,19 @@ struct PlaybackEndAutoplayTests {
 
     @Test("Queue exhausted + autoplay enabled → falls through to first related video")
     func queueExhaustionFallsThroughToRecommendations() async throws {
-        await CurrentQueueStore.shared.clear()
-        defer { Task { await CurrentQueueStore.shared.clear() } }
+        let queue = CurrentQueueStore(suiteName: "autoplay-\(UUID().uuidString)")
 
         let queuedVideo = Video(id: "queued-1", title: "Queued Video", channelTitle: "Ch")
-        await CurrentQueueStore.shared.replaceAll(with: [queuedVideo])
+        await queue.replaceAll(with: [queuedVideo])
 
-        let vm = PlaybackViewModel()
+        let vm = PlaybackViewModel(currentQueue: queue)
         vm.settings.loopEnabled = false
         vm.settings.queueShuffleEnabled = false
         vm.settings.shuffleEnabled = false
         vm.settings.autoplayEnabled = true
 
         // currentVideo is the single queue item at index 0, tagged with playlistId/playlistIndex
-        vm.currentVideo = await CurrentQueueStore.shared.videoAt(index: 0)
+        vm.currentVideo = await queue.videoAt(index: 0)
 
         let recommended = Video(id: "recommended-1", title: "Recommended Video", channelTitle: "Ch")
         vm.relatedVideos = [recommended]
@@ -54,19 +53,18 @@ struct PlaybackEndAutoplayTests {
 
     @Test("Queue exhausted + autoplay disabled + no related videos → videoEnded becomes true")
     func queueExhaustionWithNoFallbackEndsVideo() async throws {
-        await CurrentQueueStore.shared.clear()
-        defer { Task { await CurrentQueueStore.shared.clear() } }
+        let queue = CurrentQueueStore(suiteName: "autoplay-\(UUID().uuidString)")
 
         let queuedVideo = Video(id: "queued-2", title: "Queued Video", channelTitle: "Ch")
-        await CurrentQueueStore.shared.replaceAll(with: [queuedVideo])
+        await queue.replaceAll(with: [queuedVideo])
 
-        let vm = PlaybackViewModel()
+        let vm = PlaybackViewModel(currentQueue: queue)
         vm.settings.loopEnabled = false
         vm.settings.queueShuffleEnabled = false
         vm.settings.shuffleEnabled = false
         vm.settings.autoplayEnabled = false
 
-        vm.currentVideo = await CurrentQueueStore.shared.videoAt(index: 0)
+        vm.currentVideo = await queue.videoAt(index: 0)
         vm.relatedVideos = []
 
         vm.handlePlaybackEnd()

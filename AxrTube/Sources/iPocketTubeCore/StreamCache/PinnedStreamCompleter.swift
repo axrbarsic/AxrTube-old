@@ -34,10 +34,16 @@ public actor PinnedStreamCompleter {
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
         configuration.urlCache = nil
         configuration.timeoutIntervalForRequest = 30
-        http = URLSession(configuration: configuration)
+        http = URLSession(configuration: configuration, delegate: TrafficMeterDelegate.shared, delegateQueue: nil)
     }
 
     public func setResolver(_ resolver: @escaping Resolver) { self.resolver = resolver }
+
+    public func suspendTransfers() async {
+        let active = loop
+        active?.cancel()
+        await active?.value
+    }
 
     /// Pending must include ineligible saves as well: the loop can then resume
     /// automatically when Wi-Fi returns, not only on a later app launch.
@@ -160,6 +166,7 @@ public actor PinnedStreamCompleter {
         let previous = await cache.named(video: video, name: "variant").flatMap { String(data: $0, encoding: .utf8) }
         await proxy.prefetchHead(videoID: video, masterURL: source.master, headers: source.headers,
                                  preferredMaxHeight: nil, seconds: 0, audioOnly: audioOnly, preferredRendition: previous,
+                                 fileMaster: source.fileMaster,
                                  expectedPin: pin, allowsMobileNetwork: allowsMobile, mayContinue: mayContinue)
         guard await mayContinue() else { return false }
         return await PinnedStreamManifest.read(video, cache: cache) != nil

@@ -2,27 +2,25 @@
 import SwiftUI
 import iPocketTubeCore
 
+private extension SubscriptionFeedFilter {
+    var title: String {
+        switch self {
+        case .all: "Все"
+        case .today: "Сегодня"
+        case .videos: "Видео"
+        case .shorts: "Shorts"
+        case .live: "Трансляции"
+        }
+    }
+}
+
 /// YouTube "Подписки": a strip of channel avatars with "Все", filter chips,
 /// then the newest uploads of subscribed channels. Guests see the channels
 /// they follow on this device.
 struct YTSubscriptionsView: View {
-    enum Filter: String, CaseIterable, Identifiable {
-        case all, today, videos, shorts, live
-        var id: String { rawValue }
-        var title: String {
-            switch self {
-            case .all: "Все"
-            case .today: "Сегодня"
-            case .videos: "Видео"
-            case .shorts: "Shorts"
-            case .live: "Трансляции"
-            }
-        }
-    }
-
     @State private var feed: BrowseViewModel
     @State private var channelsVM: BrowseViewModel
-    @State private var filter: Filter = .all
+    @State private var filter: SubscriptionFeedFilter = .all
     @State private var showAllChannels = false
     @State private var channel: ChannelDestination?
     @State private var shorts: ShortsLaunch?
@@ -52,10 +50,10 @@ struct YTSubscriptionsView: View {
             .onScrollGeometryChange(for: Bool.self) { geo in
                 geo.contentOffset.y + geo.contentInsets.top < 8
             } action: { _, atTop in isAtTop = atTop }
-            .refreshable { reload() }
+            .refreshable { await reload() }
             .onReceive(NotificationCenter.default.publisher(for: .ytTabReselected)) { note in
                 guard (note.object as? String) == YTTab.subscriptions.rawValue else { return }
-                if isAtTop { reload() } else { withAnimation { proxy.scrollTo(Self.topID, anchor: .top) } }
+                if isAtTop { Task { await reload() } } else { withAnimation { proxy.scrollTo(Self.topID, anchor: .top) } }
             }
         }
         .background(YTColor.background)
@@ -129,7 +127,7 @@ struct YTSubscriptionsView: View {
     private var chips: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
-                ForEach(Filter.allCases.filter { store.settings.showShorts || $0 != .shorts }) { item in
+                ForEach(SubscriptionFeedFilter.allCases.filter { store.settings.showShorts || $0 != .shorts }) { item in
                     let selected = item == filter
                     Button {
                         iPocketTubeHaptics.shared.perform(.segmentSelection)
@@ -158,42 +156,55 @@ struct YTSubscriptionsView: View {
         if items.isEmpty && feed.isLoading {
             ForEach(0..<3, id: \.self) { _ in YTVideoCardSkeleton() }
         } else if items.isEmpty {
-            YTFeedMessage(
-                title: auth.isSignedIn ? "Нет новых видео" : "Подпишитесь на каналы, чтобы видеть их новые видео",
-                actionTitle: "Обновить"
-            ) { reload() }
-        } else if filter == .shorts {
-            YTShortsShelf(videos: items) { video in shorts = ShortsLaunch(videos: items, startID: video.id) }
-        } else {
-            ForEach(items) { video in
-                YTVideoCard(video: video, onSelect: { playerRouter.open(video: video, api: api) })
-                    .onAppear { if video.id == items.last?.id { feed.loadMoreIfNeeded(lastVideo: video) } }
+            if feed.isLoadingMore {
+                ProgressView().frame(maxWidth: .infinity).padding()
+            } else if feed.hasNextPage {
+                YTFeedMessage(title: feed.error == nil ? "В загруженной части ленты нет подходящих видео" : "Не удалось загрузить следующую страницу",
+                              actionTitle: "Показать ещё") { feed.loadMore() }
+            } else {
+                YTFeedMessage(title: emptyTitle, actionTitle: "Обновить") { Task { await reload() } }
             }
-            if feed.isLoading { ProgressView().frame(maxWidth: .infinity).padding() }
+        } else {
+            if let error = feed.error {
+                Text(error.localizedDescription).font(.footnote).foregroundStyle(YTColor.secondaryText).padding(.horizontal)
+            }
+            if filter == .shorts {
+                YTShortsShelf(videos: items) { video in shorts = ShortsLaunch(videos: items, startID: video.id) }
+            } else {
+                ForEach(items) { video in
+                    YTVideoCard(video: video, onSelect: { playerRouter.open(video: video, api: api) })
+                        .onAppear {
+                            if video.id == items.last?.id, feed.error == nil { feed.loadMoreIfNeeded(lastVideo: video) }
+                        }
+                }
+            }
+            // Works even if the last card didn't change after a filtered page, or
+            // is in the horizontal Shorts shelf and has no vertical row sentinel.
+            if feed.isLoadingMore {
+                ProgressView().frame(maxWidth: .infinity).padding()
+            } else if feed.canLoadMore {
+                Button("Показать ещё") { feed.loadMore() }.frame(maxWidth: .infinity).padding()
+            }
         }
+    }
+
+    private var emptyTitle: String {
+        if let error = feed.error { return error.localizedDescription }
+        if filter != .all { return "Для этого фильтра нет видео" }
+        if !auth.isSignedIn, !channelsVM.isLoading, channelsVM.subscribedChannels.isEmpty {
+            return "Подпишитесь на каналы, чтобы видеть их новые видео"
+        }
+        return "Нет новых видео"
     }
 
     private var filtered: [Video] {
-        var seen = Set<String>()
-        let all = feed.videoGroups.flatMap(\.videos).filter { seen.insert($0.id).inserted }
-        switch filter {
-        case .all: return FeedCatalogPolicy.visibleVideos(all, showShorts: store.settings.showShorts)
-        case .videos: return all.filter { !$0.isShort && !$0.isLive }
-        case .shorts: return store.settings.showShorts ? all.filter(\.isShort) : []
-        case .live: return all.filter(\.isLive)
-        case .today:
-            return all.filter { video in
-                guard !video.isShort else { return false }
-                if let date = video.publishedAt { return Date().timeIntervalSince(date) < 86_400 }
-                let label = (video.publishedTimeText ?? "").lowercased()
-                return label.contains("час") || label.contains("мин") || label.contains("hour") || label.contains("minute")
-            }
-        }
+        filter.apply(to: feed.videoGroups.flatMap(\.videos), showShorts: store.settings.showShorts)
     }
 
-    private func reload() {
-        feed.loadContent(for: BrowseSection(type: .subscriptions), refresh: true, source: "yt-subs.refresh")
-        channelsVM.reload(section: BrowseSection(type: .channels))
+    private func reload() async {
+        async let videos: Void = feed.refreshContent(for: BrowseSection(type: .subscriptions), source: "yt-subs.refresh")
+        async let channels: Void = channelsVM.refreshContent(for: BrowseSection(type: .channels), source: "yt-subs.channels.refresh")
+        _ = await (videos, channels)
     }
 }
 #endif

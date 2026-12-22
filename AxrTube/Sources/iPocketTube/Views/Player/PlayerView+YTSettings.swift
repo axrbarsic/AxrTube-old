@@ -15,7 +15,15 @@ extension PlayerView {
                 .onTapGesture { showMoreMenu = false }
             VStack(spacing: 0) {
                 Capsule().fill(YTColor.divider).frame(width: 36, height: 4).padding(.vertical, 8)
-                settingsRow("slider.horizontal.3", "Качество", value: qualityValue) { open { showQualityPicker = true } }
+                Toggle(isOn: Binding(get: { store.settings.combatMode }, set: { store.settings.combatMode = $0 })) {
+                    Label("Боевой режим", systemImage: "bolt.shield.fill").font(.system(size: 15))
+                }
+                .tint(.orange)
+                .padding(.horizontal, 18)
+                .frame(height: 50)
+                if !store.settings.combatMode {
+                    settingsRow("slider.horizontal.3", "Качество", value: qualityValue) { open { showQualityPicker = true } }
+                }
                 if !vm.availableCaptions.isEmpty {
                     settingsRow("captions.bubble", "Субтитры", value: vm.selectedCaption?.name ?? "Выкл.") { open { showCaptionPicker = true } }
                 }
@@ -28,7 +36,7 @@ extension PlayerView {
                         open { showAudioTrackPicker = true }
                     }
                 }
-                audioOnlyRow
+                if !store.settings.combatMode { audioOnlyRow }
                 settingsRow("text.quote", "Текст видео", value: nil) { open { showTranscript = true } }
                 settingsRow("chart.bar.xaxis", "Статистика для сисадминов", value: vm.statsForNerdsVisible ? "Вкл." : nil) {
                     showMoreMenu = false
@@ -46,7 +54,7 @@ extension PlayerView {
 
     private var audioOnlyRow: some View {
         return Toggle(isOn: Binding(
-            get: { vm.isAudioOnlyMode },
+            get: { vm.requestedAudioOnlyMode },
             set: { vm.setVideoWanted(!$0) }
         )) {
             Label("Только звук (экономия трафика)", systemImage: "headphones")

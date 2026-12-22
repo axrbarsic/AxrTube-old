@@ -94,23 +94,25 @@ public final class LoopbackHTTPServer: @unchecked Sendable {
         listener.newConnectionHandler = { [weak self] connection in self?.serve(connection) }
         let port: UInt16? = await withCheckedContinuation { continuation in
             let resumed = OSAllocatedUnfairLock(initialState: false)
+            let finish: @Sendable (UInt16?) -> Void = { value in
+                if resumed.withLock({ let was = $0; $0 = true; return !was }) { continuation.resume(returning: value) }
+            }
             listener.stateUpdateHandler = { [weak self] state in
-                let finish: (UInt16?) -> Void = { value in
-                    if resumed.withLock({ let was = $0; $0 = true; return !was }) { continuation.resume(returning: value) }
-                }
                 switch state {
                 case .ready: finish(listener.port?.rawValue)
                 case .failed(let error):
                     self?.log.error("[stream-cache] listener failed: \(error.localizedDescription)")
-                    self?.lock.withLock { $0 = (nil, nil) }
+                    self?.lock.withLock { if $0.listener === listener { $0 = (nil, nil) } }
                     finish(nil)
                 case .cancelled:
-                    self?.lock.withLock { $0 = (nil, nil) }
+                    self?.lock.withLock { if $0.listener === listener { $0 = (nil, nil) } }
                     finish(nil)
                 default: break
                 }
             }
             listener.start(queue: queue)
+            // A listener may stay .waiting without ever returning .failed.
+            DispatchQueue.global().asyncAfter(deadline: .now() + 2) { finish(nil) }
         }
         guard let port else { listener.cancel(); return nil }
         lock.withLock { $0 = (listener, port) }

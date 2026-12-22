@@ -1,38 +1,6 @@
 import Foundation
 import os
 
-/// Where a cached video's stream came from, saved so it can be replayed
-/// offline and completed later.
-public struct StreamSource: Codable, Sendable {
-    public static let fileName = "source"
-    public var master: URL
-    public var headers: [String: String]
-
-    public init(master: URL, headers: [String: String]) {
-        self.master = master
-        self.headers = headers
-    }
-}
-
-/// Segment timing of the rendition that carries the audio.
-public struct StreamAudioTimeline: Sendable, Equatable {
-    public var video: String
-    public var rendition: String
-    public var starts: [Double]
-    public var durations: [Double]
-
-    /// Segment containing time `t` (seconds).
-    public func segment(at t: Double) -> Int? {
-        guard !starts.isEmpty else { return nil }
-        var low = 0, high = starts.count - 1
-        while low < high {
-            let mid = (low + high + 1) / 2
-            if starts[mid] <= t { low = mid } else { high = mid - 1 }
-        }
-        return low
-    }
-}
-
 /// Local caching proxy for HLS playback on weak networks.
 ///
 /// The player loads `http://127.0.0.1:<port>/<session>/master.m3u8`. The
@@ -71,6 +39,20 @@ public actor HLSCachingProxy {
         var expectedAudioRendition: String?
         /// «Экономия трафика»: expose only the audio rendition.
         var audioOnly = false
+        var cacheOnly = false
+        /// «Боевой режим»: заранее выбранная дорожка с ограниченным запасом.
+        var direct: CombatAudioTrack?
+        var refresh: (@Sendable () async -> URL?)?
+        var refreshedAt = Date.distantPast
+        var window = CombatPrefetchWindow()
+        var live = LivePlaylistPacer()
+        /// Позиция продолжения: не качаем начало ролика зря.
+        var startAt = 0.0
+        /// Мастер из прямых файлов на случай, когда YouTube не отдаёт HLS-дорожки.
+        var fileMaster: String?
+        var usesFiles = false
+        /// Плейлисты, уже полученные при проверке: плеер берёт их без второго запроса.
+        var prepared: [URL: Data] = [:]
         var playlists: [Int: Playlist] = [:]
         var others: [Int: (url: URL, name: String)] = [:]
         var retryAt: [String: Date] = [:]
@@ -82,6 +64,7 @@ public actor HLSCachingProxy {
     let http: URLSession
     var server: LoopbackHTTPServer?
     private var serverStartTask: Task<UInt16?, Never>?
+    private var serverHealthTask: Task<UInt16?, Never>?
     private var startGeneration: UInt = 0
     var session: Session?
     var workers: [Task<Void, Never>] = []
@@ -92,6 +75,7 @@ public actor HLSCachingProxy {
 
         var payload: (Data, String) { (data, mime) }
     }
+    var refreshTask: Task<Void, Never>?
     private var inFlight: [String: Task<SegmentResponse?, Never>] = [:]
     var estimate: ThroughputEstimate
     var progressContinuation: AsyncStream<StreamCacheProgress?>.Continuation?
@@ -114,7 +98,7 @@ public actor HLSCachingProxy {
         config.urlCache = nil
         config.timeoutIntervalForRequest = 30
         config.httpMaximumConnectionsPerHost = 8
-        http = URLSession(configuration: config)
+        http = URLSession(configuration: config, delegate: TrafficMeterDelegate.shared, delegateQueue: nil)
         estimate = UserDefaults.standard.data(forKey: estimateKey)
             .flatMap { try? JSONDecoder().decode(ThroughputEstimate.self, from: $0) } ?? ThroughputEstimate()
     }
@@ -125,7 +109,9 @@ public actor HLSCachingProxy {
     /// or nil when the loopback server cannot start (play directly then).
     public func startSession(
         videoID: String, masterURL: URL, headers: [String: String], preferredMaxHeight: Int?,
-        audioOnly: Bool = false
+        audioOnly: Bool = false, cacheOnly: Bool = false,
+        direct: CombatAudioTrack? = nil, isLive: Bool = false, startAt: Double = 0,
+        fileMaster: String? = nil, refresh: (@Sendable () async -> URL?)? = nil
     ) async -> URL? {
         guard !Task.isCancelled else { return nil }
         startGeneration &+= 1
@@ -136,7 +122,9 @@ public actor HLSCachingProxy {
             }
         }
         let port: UInt16?
-        if let activePort = server?.port {
+        if let checking = serverHealthTask {
+            port = await checking.value
+        } else if let activePort = server?.port {
             port = activePort
         } else if let starting = serverStartTask {
             port = await starting.value
@@ -160,12 +148,14 @@ public actor HLSCachingProxy {
         let maxHeight = preferredMaxHeight
             ?? (budget == nil ? StreamCachePolicy.unknownNetworkMaxHeight : StreamCachePolicy.autoMaxHeight)
         session = Session(id: id, video: videoID, master: masterURL, headers: headers, maxHeight: maxHeight,
-                          audioOnly: audioOnly)
-        workers = (0..<StreamCachePolicy.prefetchConnections).map { _ in
+                          audioOnly: audioOnly, cacheOnly: cacheOnly, direct: direct, refresh: refresh)
+        session?.startAt = startAt
+        session?.fileMaster = fileMaster
+        workers = (0..<(cacheOnly || isLive ? 0 : direct != nil ? 2 : StreamCachePolicy.prefetchConnections)).map { _ in
             Task { [weak self] in await self?.workLoop(session: id) }
         }
         log.notice("[stream-cache] session \(id) video=\(videoID) maxH=\(maxHeight) budget=\(budget ?? -1)")
-        return URL(string: "http://127.0.0.1:\(port)/\(id)/master.m3u8")
+        return URL(string: "http://127.0.0.1:\(port)/\(id)/\(isLive ? "live" : "master").m3u8")
     }
 
     /// Stops background downloading (the cache stays on disk).
@@ -185,6 +175,8 @@ public actor HLSCachingProxy {
         workers = []
         inFlight.values.forEach { $0.cancel() }
         inFlight = [:]
+        refreshTask?.cancel()
+        refreshTask = nil
         session = nil
         notifyProgress()
     }
@@ -235,7 +227,27 @@ public actor HLSCachingProxy {
     /// Call when the app returns to the foreground.
     public func ensureServerAlive() async {
         guard session != nil else { return }
-        await server?.ensureAlive()
+        _ = await checkedServerPort()
+    }
+
+    /// Rebind only the loopback endpoint of the same installed session. Some
+    /// listener restarts cannot reclaim the old port; an old asset URL then
+    /// cannot reach the cache, even when every media segment is on disk.
+    public func checkedLocalPlaybackURL(for url: URL) async -> URL? {
+        guard url.scheme == "http", isProxied(url), let port = await checkedServerPort(), isProxied(url),
+              var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return nil }
+        components.port = Int(port)
+        return components.url
+    }
+
+    private func checkedServerPort() async -> UInt16? {
+        if let starting = serverStartTask { return await starting.value }
+        if let checking = serverHealthTask { return await checking.value }
+        guard let server else { return nil }
+        let checking = Task { await server.ensureAlive() }
+        serverHealthTask = checking
+        defer { serverHealthTask = nil }
+        return await checking.value
     }
 
     /// Video whose session is downloading right now.
@@ -255,7 +267,7 @@ public actor HLSCachingProxy {
     public func progress() -> StreamCacheProgress? {
         guard let s = session else { return nil }
         let loaded = s.playlists.values.filter { !$0.segments.isEmpty && $0.touched != .distantPast }
-        let latestAudio = loaded.filter { $0.rendition == s.expectedAudioRendition }.max(by: { $0.touched < $1.touched })
+        let latestAudio = loaded.filter { $0.isAudio }.max(by: { $0.touched < $1.touched })
         // Audio-only sessions have no video rendition: the audio is the track.
         guard let video = loaded.filter({ !$0.isAudio }).max(by: { $0.touched < $1.touched })
                 ?? (s.audioOnly ? latestAudio : nil) else { return nil }
@@ -271,7 +283,7 @@ public actor HLSCachingProxy {
         }
         let coverage = audio.map { StreamCacheCoverage.intersect(ranges(video), ranges($0)) } ?? ranges(video)
         return StreamCacheProgress(ranges: coverage, duration: video.durations.reduce(0, +),
-                                   isComplete: complete(video) && (audio.map(complete) ?? true), sessionID: s.id)
+                                   isComplete: complete(video) && (audio.map { complete($0) && $0.rendition == s.expectedAudioRendition } ?? true), sessionID: s.id)
     }
 
     /// Where the audible track of the current video lives on disk: the
@@ -279,7 +291,7 @@ public actor HLSCachingProxy {
     public func audioTimeline() -> StreamAudioTimeline? {
         guard let s = session else { return nil }
         let loaded = s.playlists.values.filter { !$0.segments.isEmpty && $0.touched != .distantPast }
-        let audio = loaded.filter { $0.rendition == s.expectedAudioRendition }.max { $0.touched < $1.touched }
+        let audio = loaded.filter { $0.isAudio }.max { $0.touched < $1.touched }
         guard let pl = audio ?? loaded.filter({ !$0.isAudio }).max(by: { $0.touched < $1.touched }) else { return nil }
         return StreamAudioTimeline(video: s.video, rendition: pl.rendition, starts: pl.starts, durations: pl.durations)
     }
@@ -300,7 +312,9 @@ public actor HLSCachingProxy {
         let request = Self.originRequest(url, headers: headers, allowsMobileNetwork: allowsMobileNetwork)
         let started = Date()
         let (data, response) = try await http.data(for: request)
-        guard !data.isEmpty, let status = (response as? HTTPURLResponse)?.statusCode, (200...299).contains(status) else {
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        if status == 403 || status == 410 { throw URLError(.noPermissionsToReadFile) }
+        guard !data.isEmpty, (200...299).contains(status) else {
             throw URLError(.badServerResponse)
         }
         record(bytes: data.count, seconds: Date().timeIntervalSince(started))
@@ -333,9 +347,15 @@ public actor HLSCachingProxy {
             if pl.isFinite, let data = await self.cache.segment(video: video, rendition: rendition, index: index) {
                 return SegmentResponse(data: data, mime: cachedMime, stored: true)
             }
-            guard !Task.isCancelled, await self.matchesSession(id),
-                  let (data, mime) = try? await self.fetch(url, headers: headers),
-                  !Task.isCancelled, await self.matchesSession(id) else { return nil }
+            guard !s.cacheOnly, !Task.isCancelled, await self.matchesSession(id) else { return nil }
+            let data: Data, mime: String
+            do { (data, mime) = try await self.fetch(url, headers: headers) } catch {
+                if (error as? URLError)?.code == .noPermissionsToReadFile {
+                    await self.originRejected(session: id, playlist: pid)
+                }
+                return nil
+            }
+            guard !Task.isCancelled, await self.matchesSession(id) else { return nil }
             // A sliding manifest reuses indices for different data; never reuse
             // those bytes as though they were the first segment of a VOD.
             let stored = pl.isFinite
@@ -370,7 +390,9 @@ public actor HLSCachingProxy {
         guard let s = session, s.id == id else { return nil }
         let now = Date()
         var best: (playlist: Int, index: Int, start: Double)?
-        for (pid, pl) in s.playlists where pl.isFinite && now.timeIntervalSince(pl.touched) < 600 {
+        // Дорожка, с которой плеер уже ушёл, больше не качается.
+        let currentAudio = s.playlists.filter(\.value.isAudio).max { $0.value.touched < $1.value.touched }?.key
+        for (pid, pl) in s.playlists where pl.isFinite && (!pl.isAudio || pid == currentAudio) && now.timeIntervalSince(pl.touched) < 600 {
             let busy = Set(inFlight.keys.compactMap { k -> Int? in
                 let parts = k.split(separator: ":")
                 return parts.first == Substring(String(pid)) ? Int(parts[1]) : nil
@@ -379,6 +401,11 @@ public actor HLSCachingProxy {
                 let parts = k.split(separator: ":")
                 return at > now && parts.first == Substring(String(pid)) ? Int(parts[1]) : nil
             })
+            if s.direct != nil {
+                let index = session?.window.next(cursor: pl.cursor, starts: pl.starts, done: pl.done,
+                                                 unavailable: busy.union(waiting))
+                return index.map { (pid, $0) }
+            }
             guard let index = SegmentPrefetchPlanner.next(
                 count: pl.segments.count, cursor: pl.cursor, done: pl.done,
                 busy: busy.union(waiting), slots: 1
@@ -392,7 +419,7 @@ public actor HLSCachingProxy {
     private func workLoop(session id: String) async {
         while !Task.isCancelled, session?.id == id {
             guard NetworkPathObserver.shared.isAvailable, let job = claimJob(session: id) else {
-                try? await Task.sleep(for: .seconds(1))
+                try? await Task.sleep(for: .seconds(session?.direct != nil ? 3 : 1))
                 continue
             }
             if await loadSegment(session: id, playlist: job.playlist, index: job.index) == nil {

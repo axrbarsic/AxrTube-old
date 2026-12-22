@@ -24,6 +24,7 @@ struct AppSettingsMigrationTests {
     func currentDefaultsFollowYouTube() {
         let settings = AppSettings()
         #expect(settings.backgroundPlaybackEnabled)
+        #expect(!settings.airPlayMixesWithOtherAudio)
         #expect(settings.settingsVersion == 6)
         #expect(settings.showShorts)
         #expect(!settings.compactSearchCards)
@@ -85,6 +86,7 @@ struct AppSettingsMigrationTests {
         defer { defaults.removePersistentDomain(forName: suite) }
         let original = SettingsStore(defaults: defaults, sharedDefaults: defaults)
         original.settings.backgroundPlaybackEnabled = false
+        original.settings.airPlayMixesWithOtherAudio = true
         original.settings.autoplayEnabled = true
         original.settings.audioOnlyMode = true
         original.settings.offlineAutoSaveMode = .audio
@@ -92,6 +94,7 @@ struct AppSettingsMigrationTests {
 
         let reopened = SettingsStore(defaults: defaults, sharedDefaults: defaults)
         #expect(!reopened.settings.backgroundPlaybackEnabled)
+        #expect(reopened.settings.airPlayMixesWithOtherAudio)
         #expect(reopened.settings.autoplayEnabled)
         #expect(reopened.settings.audioOnlyMode)
         #expect(reopened.settings.offlineAutoSaveMode == .audio)
@@ -102,6 +105,7 @@ struct AppSettingsMigrationTests {
         let reset = SettingsStore(defaults: defaults)
         #expect(reset.settings.backgroundPlaybackEnabled == AppSettings().backgroundPlaybackEnabled)
         #expect(!reset.settings.autoplayEnabled)
+        #expect(!reset.settings.airPlayMixesWithOtherAudio)
     }
 
     // MARK: - Missing new field → default, other fields preserved
@@ -148,6 +152,7 @@ struct AppSettingsMigrationTests {
         let settings = try JSONDecoder().decode(AppSettings.self, from: json)
 
         // Stored values must survive
+        #expect(!settings.airPlayMixesWithOtherAudio)
         #expect(settings.preferredQuality == .q1080)
         #expect(settings.playbackSpeed == 1.5)
         #expect(settings.autoplayEnabled == false)

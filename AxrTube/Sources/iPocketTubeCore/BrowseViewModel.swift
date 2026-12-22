@@ -36,7 +36,7 @@ public final class BrowseViewModel {
     /// True while a pagination (loadMore) request is in flight. Distinct from `isLoading`,
     /// which covers the initial/refresh fetch. Keeping these separate prevents the preload
     /// cache work that follows the initial fetch from blocking subsequent loadMore calls.
-    private var isLoadingMore: Bool = false
+    public private(set) var isLoadingMore: Bool = false
     public var error: Error?
     /// True when the current section requires authentication and the user is not signed in.
     public private(set) var isAuthRequired: Bool = false
@@ -63,6 +63,7 @@ public final class BrowseViewModel {
     /// (all results were already in the list). After 3 consecutive empty pages we clear the
     /// nextPageToken so the scroll-trigger sentinel cannot loop forever on a sparse result set.
     private var consecutiveEmptyShortPages: Int = 0
+    private var consumedSubscriptionTokens = Set<String>()
     /// True when the Recommended section fell back to a `/search?q=popular` result
     /// because the unauthenticated `/browse` home feed returned 0 videos.
     /// In this mode, pagination must also go through `/search` (not `/browse`).
@@ -138,8 +139,9 @@ public final class BrowseViewModel {
     /// Use this to retry a failed/empty fetch or to recover from an observation gap.
     public func reload(section: BrowseSection) {
         browseLog.notice("reload: forcing refresh of \(section.title)")
+        let sameSection = currentSection == section
         currentSection = section
-        loadContent(for: section, refresh: true, source: "reload")
+        startLoad(for: section, refresh: true, source: "reload", request: sameSection ? .manual : .replace)
     }
 
     /// Rebuilds the visible sections list from settings.
@@ -156,7 +158,13 @@ public final class BrowseViewModel {
 
     // MARK: - Loading
 
+    private enum CatalogueRequest { case replace, revalidate, manual }
+
     public func loadContent(for section: BrowseSection? = nil, refresh: Bool = false, source: String = "unknown") {
+        startLoad(for: section, refresh: refresh, source: source, request: .replace)
+    }
+
+    private func startLoad(for section: BrowseSection?, refresh: Bool, source: String, request: CatalogueRequest) {
         let target = section ?? currentSection
         if target.type == .history && !historyEnabled {
             resetAuthBoundContent()
@@ -172,10 +180,17 @@ public final class BrowseViewModel {
         let loading = isLoading
         browseLog.notice("loadContent source=\(source) section=\(target.title) refresh=\(refresh) channels=\(chCount) videos=\(vCount) loading=\(loading)")
         if refresh {
-            videoGroups = []
-            subscribedChannels = []
+            // Preserve only a refresh of the same catalogue, never an
+            // account/section transition. A temporary outage must not empty the screen.
+            let keepVisible = request != .replace && currentSection == target
+                && (target.type == .subscriptions || target.type == .channels)
+            if !keepVisible {
+                videoGroups = []
+                subscribedChannels = []
+                consumedSubscriptionTokens.removeAll()
+                loadedAt = nil
+            }
             recommendedShortsVideos = []
-            loadedAt = nil
             consecutiveEmptyShortPages = 0
             enrichTask?.cancel()
             enrichTask = nil
@@ -215,13 +230,22 @@ public final class BrowseViewModel {
         }
         isLoading = true
         let generation = fetchGeneration
-        fetchTask = Task { await fetchSection(target, generation: generation) }
+        fetchTask = Task { await fetchSection(target, generation: generation, userInitiated: request == .manual) }
     }
 
     public func refreshContent(for section: BrowseSection? = nil, source: String = "refreshContent") async {
-        loadContent(for: section, refresh: true, source: source)
+        startLoad(for: section, refresh: true, source: source, request: .manual)
         await fetchTask?.value
     }
+
+    /// Join the current page request and its separately scheduled metadata/sort
+    /// publication. Ordinary browsing still shows the first available snapshot.
+    func waitForCurrentPublication() async {
+        await fetchTask?.value
+        await publicationTask?.value
+    }
+
+    public var hasNextPage: Bool { videoGroups.last?.nextPageToken != nil }
 
     public var canLoadMore: Bool {
         !isLoading && !isLoadingMore && videoGroups.last?.nextPageToken != nil
@@ -261,12 +285,13 @@ public final class BrowseViewModel {
     /// Refreshes the current section's feed if the last successful fetch was more than
     /// `threshold` seconds ago (default 15 min). No-op while a fetch is already in flight.
     public func refreshIfStale(threshold: TimeInterval = 15 * 60) {
-        guard !isLoading else { return }
+        // В боевом режиме раздел загружается, когда пользователь его открывает.
+        guard !isLoading, !TrafficGate.isCombat else { return }
         let age = loadedAt.map { Date().timeIntervalSince($0) } ?? .infinity
         guard age > threshold else { return }
         let ageDesc = age.isFinite ? "\(Int(age))s" : "never loaded"
         browseLog.notice("refreshIfStale: age=\(ageDesc) > threshold=\(Int(threshold))s — refreshing \(currentSection.title)")
-        loadContent(refresh: true, source: "refreshIfStale")
+        startLoad(for: currentSection, refresh: true, source: "refreshIfStale", request: .revalidate)
     }
 
     /// Update whether history is enabled. If currently on the history section, reloads it.
@@ -330,6 +355,7 @@ public final class BrowseViewModel {
         publicationTask = nil
         videoGroups = []
         subscribedChannels = []
+        consumedSubscriptionTokens.removeAll()
         recommendedShortsVideos = []
         loadedAt = nil
         isLoading = false
@@ -343,13 +369,19 @@ public final class BrowseViewModel {
         ProcessInfo.processInfo.arguments.contains("--uitesting-extended-fetch-timeout") ? 60 : 20
     }
 
-    private func fetchSection(_ section: BrowseSection, generation: UInt64) async {
+    private func fetchSection(_ section: BrowseSection, generation: UInt64, userInitiated: Bool) async {
         guard !Task.isCancelled, fetchGeneration == generation else { return }
         defer { if fetchGeneration == generation { isLoading = false } }
         browseLog.notice("Fetching section: \(section.title) (\(String(describing: section.type)))")
         do {
+            // Guest subscriptions use bounded batches with individual URL timeouts.
+            // A single deadline for all channels starves every batch after the first few.
+            if section.type == .subscriptions, !hasAuthToken {
+                try await fetchSectionBody(section, userInitiated: userInitiated)
+                return
+            }
             try await withThrowingTaskGroup(of: Void.self) { group in
-                group.addTask { try await self.fetchSectionBody(section) }
+                group.addTask { try await self.fetchSectionBody(section, userInitiated: userInitiated) }
                 group.addTask {
                     try await Task.sleep(for: .seconds(Self.fetchTimeoutSeconds))
                     throw BrowseError.timeout
@@ -358,7 +390,7 @@ public final class BrowseViewModel {
                 group.cancelAll()
             }
         } catch {
-            if !Task.isCancelled {
+            if !Task.isCancelled, fetchGeneration == generation, !(error is CancellationError) {
                 let authSections: Set<BrowseSection.SectionType> = [.subscriptions, .history, .playlists, .channels]
                 if let apiErr = error as? APIError,
                    case .httpError(let code) = apiErr,
@@ -379,7 +411,7 @@ public final class BrowseViewModel {
         }
     }
 
-    private func fetchSectionBody(_ section: BrowseSection) async throws {
+    private func fetchSectionBody(_ section: BrowseSection, userInitiated: Bool) async throws {
         switch section.type {
 
             case .home:
@@ -459,23 +491,28 @@ public final class BrowseViewModel {
                 if hasAuthToken {
                     let group = try await api.fetchSubscriptions()
                     if !Task.isCancelled {
-                        isAuthRequired = group.videos.isEmpty
+                        isAuthRequired = false
                         var deduped = group
                         deduped.videos = VideoPublicationSortPolicy.sorted(
                             deduplicated(group.videos),
                             for: .subscriptions
                         )
-                        videoGroups = deduped.videos.isEmpty ? [] : [deduped]
+                        if deduped.nextPageToken?.isEmpty == true { deduped.nextPageToken = nil }
+                        consumedSubscriptionTokens.removeAll()
+                        videoGroups = deduped.videos.isEmpty && deduped.nextPageToken == nil ? [] : [deduped]
                     }
                 } else {
-                    let videos = await LocalSubscriptionFeedService.shared.fetchFeed(api: api)
+                    let snapshot = try await LocalSubscriptionFeedService.shared.load(api: api, forceRefresh: userInitiated)
                     if !Task.isCancelled {
                         isAuthRequired = false
                         let deduped = VideoPublicationSortPolicy.sorted(
-                            deduplicated(videos),
+                            deduplicated(snapshot.videos),
                             for: .subscriptions
                         )
                         videoGroups = deduped.isEmpty ? [] : [VideoGroup(title: "Subscriptions", videos: deduped)]
+                        if !snapshot.failures.isEmpty {
+                            error = LocalSubscriptionRefreshFailure(failedChannels: snapshot.failures.count)
+                        }
                     }
                 }
 
@@ -508,7 +545,13 @@ public final class BrowseViewModel {
                     browseLog.notice("channels fetch complete: \(channels.count) channels, isCancelled=\(Task.isCancelled)")
                     if !Task.isCancelled {
                         isAuthRequired = channels.isEmpty
-                        subscribedChannels = SubscribedChannelCatalogPolicy.sortedDeduplicated(channels)
+                        let oldAvatars = userInitiated ? Dictionary(uniqueKeysWithValues:
+                            subscribedChannels.compactMap { c in c.thumbnailURL.map { (c.id, $0) } }) : [:]
+                        subscribedChannels = SubscribedChannelCatalogPolicy.sortedDeduplicated(channels).map { item in
+                            var copy = item
+                            if copy.thumbnailURL == nil { copy.thumbnailURL = oldAvatars[item.id] }
+                            return copy
+                        }
                         videoGroups = []
                         let chCount = subscribedChannels.count
                         let authReq = isAuthRequired
@@ -561,7 +604,7 @@ public final class BrowseViewModel {
             }
             if !Task.isCancelled {
                 schedulePublicationPolicy(for: section.type)
-                loadedAt = Date()
+                if error == nil { loadedAt = Date() }
             }
     }
 
@@ -619,7 +662,7 @@ public final class BrowseViewModel {
                     }
                 }
             case .subscriptions:
-                let group = try await retryWithBackoff(label: "BrowseVM[\(section.title)]") {
+                var group = try await retryWithBackoff(label: "BrowseVM[\(section.title)]") {
                     try await api.fetchSubscriptions(continuationToken: token)
                 }
                 if Task.isCancelled {
@@ -631,6 +674,10 @@ public final class BrowseViewModel {
                     // which is jarring. The initial load (loadContent) sorts once before
                     // anything is on screen; subsequent pages are simply appended in the
                     // order the API returns them.
+                    consumedSubscriptionTokens.insert(token)
+                    if let next = group.nextPageToken, next.isEmpty || consumedSubscriptionTokens.contains(next) {
+                        group.nextPageToken = nil
+                    }
                     mergeIntoFirstGroup(group)
                 }
             case .history:
@@ -825,7 +872,7 @@ public final class BrowseViewModel {
     /// Channels section (enrichTask?.cancel() in loadContent).
     private func enrichChannelAvatars() async {
         let snapshot = subscribedChannels
-        guard !snapshot.isEmpty else { return }
+        guard !snapshot.isEmpty, !TrafficGate.isCombat else { return }
         let missing = snapshot.filter { $0.thumbnailURL == nil }
         guard !missing.isEmpty else { return }
         browseLog.notice("enrichChannelAvatars: fetching avatars for \(missing.count) channels")
@@ -836,19 +883,22 @@ public final class BrowseViewModel {
         )
 
         await withTaskGroup(of: (String, URL?).self) { group in
-            for channel in missing {
-                guard !Task.isCancelled else { break }
-                let channelId = channel.id
+            var next = 0
+            func enqueueAvatar() {
+                let channelId = missing[next].id
+                next += 1
                 group.addTask {
                     let url = try? await apiRef.fetchChannelThumbnailURL(channelId: channelId)
                     return (channelId, url)
                 }
             }
+            for _ in 0..<min(LocalSubscriptionFeedService.concurrentChannels, missing.count) { enqueueAvatar() }
             for await (channelId, thumbURL) in group {
-                guard !Task.isCancelled else { break }
+                guard !Task.isCancelled else { group.cancelAll(); break }
+                if next < missing.count { enqueueAvatar() }
                 guard let thumbURL,
                       let idx = indexByID[channelId],
-                      idx < self.subscribedChannels.count
+                      idx < self.subscribedChannels.count, self.subscribedChannels[idx].id == channelId
                 else { continue }
                 self.subscribedChannels[idx].thumbnailURL = thumbURL
             }

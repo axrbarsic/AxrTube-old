@@ -15,6 +15,8 @@ extension PlaybackViewModel {
     /// Uses `.immediate` priority so it jumps ahead of speculative card prefetches.
     /// Safe to call multiple times for the same video — the cache deduplicates.
     func prefetchQueueVideo(at index: Int) {
+        guard !settings.combatMode else { return }
+        let queue = currentQueue
         let sponsorCats = settings.activeSponsorCategories
         let token = currentAuthToken
         // Pre-warm BotGuardWebViewRunner for rqh=1 queue videos — fire once, no-ops when ready.
@@ -26,7 +28,7 @@ extension PlaybackViewModel {
         }
         #endif
         Task(priority: .userInitiated) { [weak self] in
-            guard let next = await CurrentQueueStore.shared.videoAt(index: index) else { return }
+            guard let next = await queue.videoAt(index: index) else { return }
             playerLog.notice("[prefetch] next-queue video index=\(index) id=\(next.id)")
             await VideoPreloadCache.shared.prefetch(
                 videoId: next.id,
@@ -37,7 +39,7 @@ extension PlaybackViewModel {
             // Also prefetch the one after — avoids a cold start if the user
             // taps "next" quickly before the first prefetch completes.
             guard let _ = self else { return }
-            let afterNext = await CurrentQueueStore.shared.videoAt(index: index + 1)
+            let afterNext = await queue.videoAt(index: index + 1)
             if let afterNext {
                 playerLog.notice("[prefetch] next+1 queue video index=\(index + 1) id=\(afterNext.id)")
                 await VideoPreloadCache.shared.prefetch(
@@ -60,7 +62,7 @@ extension PlaybackViewModel {
             let generation = playbackGeneration
             navigationTask?.cancel()
             navigationTask = Task {
-                let next = await CurrentQueueStore.shared.videoAt(index: idx + 1)
+                let next = await currentQueue.videoAt(index: idx + 1)
                 guard ownsPlayback(generation) else { return }
                 if let next {
                     playerLog.notice("playNext (queue): index=\(idx + 1) id=\(next.id)")
@@ -69,7 +71,7 @@ extension PlaybackViewModel {
                     load(video: next)
                 } else {
                     playerLog.notice("playNext (queue): exhausted at index=\(idx), clearing")
-                    await CurrentQueueStore.shared.clear()
+                    await currentQueue.clear()
                     guard ownsPlayback(generation) else { return }
                     playNextFromSuggestions()
                 }
@@ -80,6 +82,14 @@ extension PlaybackViewModel {
     }
 
     private func playNextFromSuggestions() {
+        if settings.combatMode, relatedVideos.isEmpty {
+            navigationTask = Task {
+                await loadCombatRecommendations()
+                guard !Task.isCancelled, !relatedVideos.isEmpty else { return }
+                playNextFromSuggestions()
+            }
+            return
+        }
         guard let next = relatedVideos.first else { return }
         playerLog.notice("playNext: id=\(next.id)")
         CrashlyticsLogger.setIntendedVideo(id: next.id, title: next.title)
@@ -132,7 +142,7 @@ extension PlaybackViewModel {
             navigationTask?.cancel()
             navigationTask = Task {
                 if settings.queueShuffleEnabled {
-                    let remaining = await CurrentQueueStore.shared.remainingVideos(after: idx)
+                    let remaining = await currentQueue.remainingVideos(after: idx)
                     guard ownsPlayback(generation), audioInterruptionState.generation == intent else { return }
                     if let pick = remaining.randomElement() {
                         playerLog.notice("Autoplay (queue, shuffle): random id=\(pick.id)")
@@ -140,12 +150,12 @@ extension PlaybackViewModel {
                         load(video: pick)
                     } else {
                         playerLog.notice("Autoplay (queue, shuffle): exhausted, falling back to recommendations")
-                        await CurrentQueueStore.shared.clear()
+                        await currentQueue.clear()
                         guard ownsPlayback(generation), audioInterruptionState.generation == intent else { return }
                         autoplayFromRecommendations()
                     }
                 } else {
-                    let next = await CurrentQueueStore.shared.videoAt(index: idx + 1)
+                    let next = await currentQueue.videoAt(index: idx + 1)
                     guard ownsPlayback(generation), audioInterruptionState.generation == intent else { return }
                     if let next {
                         playerLog.notice("Autoplay (queue): index=\(idx + 1) id=\(next.id)")
@@ -154,7 +164,7 @@ extension PlaybackViewModel {
                         load(video: next)
                     } else {
                         playerLog.notice("Autoplay (queue): exhausted, falling back to recommendations")
-                        await CurrentQueueStore.shared.clear()
+                        await currentQueue.clear()
                         guard ownsPlayback(generation), audioInterruptionState.generation == intent else { return }
                         autoplayFromRecommendations()
                     }
@@ -170,6 +180,15 @@ extension PlaybackViewModel {
     /// is enabled, otherwise autoplays the first related video if autoplay is
     /// enabled, otherwise marks the video as ended.
     private func autoplayFromRecommendations() {
+        if settings.combatMode, relatedVideos.isEmpty, settings.autoplayEnabled || settings.shuffleEnabled {
+            let intent = audioInterruptionState.generation
+            navigationTask = Task {
+                await loadCombatRecommendations()
+                guard !Task.isCancelled, audioInterruptionState.generation == intent, !relatedVideos.isEmpty else { return }
+                autoplayFromRecommendations()
+            }
+            return
+        }
         if settings.shuffleEnabled, !relatedVideos.isEmpty {
             let pick = relatedVideos[Int.random(in: 0..<relatedVideos.count)]
             playerLog.notice("Shuffle: loading id=\(pick.id)")

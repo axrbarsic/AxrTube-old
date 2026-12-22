@@ -15,6 +15,8 @@ extension HLSCachingProxy {
         switch parts[1] {
         case "master.m3u8":
             return await master(session: s.id)
+        case "live.m3u8":
+            return await livePlaylist(session: s.id)
         case "pl" where parts.count == 3:
             guard let pid = Int(parts[2].replacingOccurrences(of: ".m3u8", with: "")) else { break }
             return await mediaPlaylist(session: s.id, playlist: pid)
@@ -22,7 +24,13 @@ extension HLSCachingProxy {
             guard let pid = Int(parts[2]), let index = Int(parts[3]) else { break }
             session?.playlists[pid]?.cursor = index
             session?.playlists[pid]?.touched = Date()
-            guard let (data, mime) = await loadSegment(session: s.id, playlist: pid, index: index) else {
+            if s.direct != nil, let pl = s.playlists[pid], pl.durations.indices.contains(index) {
+                session?.window.served(index, duration: pl.durations[index])
+            }
+            let loaded = s.direct != nil
+                ? await heldSegment(session: s.id, playlist: pid, index: index)
+                : await loadSegment(session: s.id, playlist: pid, index: index)
+            guard let (data, mime) = loaded else {
                 return .init(status: 502)
             }
             return .init(status: 200, contentType: mime, body: data)
@@ -39,7 +47,9 @@ extension HLSCachingProxy {
 
     private func master(session id: String) async -> LoopbackHTTPServer.Response {
         guard let s = session, s.id == id else { return .init(status: 404) }
-        let online = try? await fetch(s.master, headers: s.headers)
+        if let track = s.direct { return await combatMaster(session: id, track: track) }
+        let online = s.cacheOnly ? nil : s.usesFiles ? s.fileMaster.map { (Data($0.utf8), Self.playlistMime) }
+            : try? await fetch(s.master, headers: s.headers)
         let text: String
         let fetchedValidMaster: Bool
         if let (data, _) = online, let fresh = String(data: data, encoding: .utf8), HLSPlaylistText.isMaster(fresh) {
@@ -87,23 +97,36 @@ extension HLSCachingProxy {
         await cache.storeNamed(Data(chosenKey.utf8), video: s.video, name: "variant")
         guard session?.id == id else { return .init(status: 404) }
         let selectedAudio = Self.audioRendition(in: text, base: base, group: chosen.audioGroup)
-        session?.expectedAudioRendition = selectedAudio.map(HLSPlaylistText.renditionKey)
+        let audioKeys = await cache.audioKeys(video: s.video, master: text, base: base)
+        guard session?.id == id else { return .init(status: 404) }
+        if fetchedValidMaster, s.fileMaster != nil, !s.usesFiles {
+            let needed = [selectedAudio, s.audioOnly && selectedAudio != nil ? nil : chosen.uri].compactMap { $0 }
+            if await playlistsAreRejected(needed, session: id, headers: s.headers) {
+                guard session?.id == id else { return .init(status: 404) }
+                log.notice("[stream-cache] HLS renditions rejected — using direct files")
+                session?.usesFiles = true
+                session?.prepared = [:]
+                return await master(session: id)
+            }
+            guard session?.id == id else { return .init(status: 404) }
+        }
+        session?.expectedAudioRendition = selectedAudio.map { audioKeys[$0] ?? HLSPlaylistText.renditionKey(for: $0) }
         if s.audioOnly, let audioURL = selectedAudio {
             // Data saver: a master whose only variant is the audio rendition.
-            let pid = registerPlaylist(audioURL, isAudio: true)
+            let pid = registerPlaylist(audioURL, isAudio: true, key: audioKeys[audioURL])
             log.notice("[stream-cache] audio-only master (data saver)")
             let master = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=160000,CODECS=\"mp4a.40.2\"\n/\(id)/pl/\(pid).m3u8\n"
             return .init(status: 200, contentType: Self.playlistMime, body: Data(master.utf8))
         }
         log.notice("[stream-cache] variant \(chosen.height)p bw=\(chosen.bandwidth) of \(all.count)")
         let rewritten = HLSPlaylistText.rewriteMaster(text, base: base, keep: chosen) { url in
-            "/\(id)/pl/\(self.registerPlaylist(url, isAudio: url != chosen.uri)).m3u8"
+            "/\(id)/pl/\(self.registerPlaylist(url, isAudio: url != chosen.uri, key: audioKeys[url])).m3u8"
         }
         return .init(status: 200, contentType: Self.playlistMime, body: Data(rewritten.utf8))
     }
 
-    private func registerPlaylist(_ url: URL, isAudio: Bool) -> Int {
-        let rendition = HLSPlaylistText.renditionKey(for: url)
+    func registerPlaylist(_ url: URL, isAudio: Bool, key: String? = nil) -> Int {
+        let rendition = key ?? HLSPlaylistText.renditionKey(for: url)
         if let existing = session?.playlists.first(where: { $0.value.rendition == rendition })?.key {
             session?.playlists[existing]?.origin = url
             return existing
@@ -120,9 +143,11 @@ extension HLSCachingProxy {
         let name = "pl-" + pl.rendition
         let text: String
         let base: URL
-        let fetched = try? await fetch(pl.origin, headers: s.headers)
+        let ready = session?.prepared.removeValue(forKey: pl.origin)
+        var fetched = ready
+        if fetched == nil, !s.cacheOnly { fetched = try? await fetchPlaylist(pl.origin, headers: s.headers) }
         guard session?.id == id else { return .init(status: 404) }
-        if let (data, _) = fetched,
+        if let data = fetched,
            let fresh = String(data: data, encoding: .utf8), fresh.hasPrefix("#EXTM3U") {
             text = fresh
             base = pl.origin
@@ -158,14 +183,21 @@ extension HLSCachingProxy {
         session?.playlists[pid]?.resources = required
         session?.playlists[pid]?.savedResources = available
         session?.playlists[pid]?.isFinite = info.isComplete
+        let startAt = s.direct != nil && info.isComplete && s.startAt > 1 && s.startAt < t - 1 ? s.startAt : 0
+        if startAt > 0 {
+            session?.playlists[pid]?.cursor = max(0, (starts.firstIndex { $0 > startAt } ?? starts.count) - 1)
+        }
         if let mime { session?.playlists[pid]?.mime = mime }
         session?.playlists[pid]?.touched = info.isComplete ? Date() : .distantPast
         notifyProgress()
-        let rewritten = HLSPlaylistText.rewriteMedia(
+        var rewritten = HLSPlaylistText.rewriteMedia(
             text, base: base,
             segmentURI: { "/\(id)/seg/\(pid)/\($0)" },
             rewrite: { url in "/\(id)/x/\(self.registerOther(url, rendition: pl.rendition))" }
         )
+        if startAt > 0, let line = rewritten.firstIndex(of: "\n") {
+            rewritten.insert(contentsOf: "\n#EXT-X-START:TIME-OFFSET=\(startAt),PRECISE=YES", at: line)
+        }
         log.notice("[stream-cache] playlist \(pl.rendition): \(info.segments.count) segments, \(done.count) on disk")
         return .init(status: 200, contentType: Self.playlistMime, body: Data(rewritten.utf8))
     }
@@ -183,7 +215,7 @@ extension HLSCachingProxy {
             resourceStored(entry.name)
             return .init(status: 200, body: data)
         }
-        guard let (data, mime) = try? await fetch(entry.url, headers: s.headers) else { return .init(status: 502) }
+        guard !s.cacheOnly, let (data, mime) = try? await fetch(entry.url, headers: s.headers) else { return .init(status: 502) }
         guard session?.id == id else { return .init(status: 404) }
         if await cache.storeNamed(data, video: s.video, name: entry.name), session?.id == id {
             resourceStored(entry.name)

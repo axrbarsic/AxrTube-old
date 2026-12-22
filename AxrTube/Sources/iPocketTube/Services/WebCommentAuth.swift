@@ -35,7 +35,7 @@ final class WebCommentAuth {
             await YouTubeWebClient.shared.configure(session: stored) { session in
                 Keychain.save(session)
             }
-            if stored?.isSignedIn == true { await verify() }
+            if stored?.isSignedIn == true, !TrafficGate.isCombat { await verify() }
         }
     }
 

@@ -1,185 +1,167 @@
 import Foundation
 
-// MARK: - LocalSubscriptionFeedService
-//
-// Builds a subscription feed from locally followed channels, with no authentication.
-// Mirrors FreeTube's SubscriptionsVideos fetch strategy:
-//   Primary:  YouTube public Atom/RSS feed (no auth, returns last ~15 videos per channel)
-//   Fallback: InnerTube fetchChannelVideos (no auth, richer metadata, more rate-limit risk)
-//
-// Implemented as a Sendable struct — all mutable state lives in the actor dependencies
-// (LocalSubscriptionStore, LocalSubscriptionFeedCache) that are passed as parameters.
+enum LocalSubscriptionFeedIssue: Error, Equatable { case unavailable, invalidFeed }
 
+struct LocalSubscriptionRefreshFailure: LocalizedError {
+    let failedChannels: Int
+    var errorDescription: String? { "Не удалось обновить каналов: \(failedChannels). Попробуйте ещё раз." }
+}
+
+struct LocalSubscriptionSnapshot: Sendable {
+    var videos: [Video] = []
+    var failures: [String: LocalSubscriptionFeedIssue] = [:]
+}
+
+/// Public Atom feeds are primary, with the existing channel provider as a fallback
+/// for small libraries. Successful empty feeds are data; errors are not.
 public struct LocalSubscriptionFeedService: Sendable {
-
-    // MARK: - Singleton
-
     public static let shared = LocalSubscriptionFeedService()
-
-    // MARK: - Dependencies
-
-    let session: URLSession
-
-    // MARK: - Init
+    static let concurrentChannels = 4    // up to two parallel RSS requests per channel
+    typealias Transport = @Sendable (URLRequest) async throws -> Data
+    private let transport: Transport
 
     public init(session: URLSession = .shared) {
-        self.session = session
+        transport = { request in
+            let (data, response) = try await session.data(for: request)
+            guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode)
+            else { throw LocalSubscriptionFeedIssue.unavailable }
+            return data
+        }
     }
 
-    // MARK: - Public API
+    init(transport: @escaping Transport) { self.transport = transport }
 
-    /// Fetches new videos for all locally followed channels.
-    /// Returns videos sorted newest-first, deduplicated by videoId.
-    /// Updates channel name / thumbnail metadata as a side effect.
-    ///
-    /// - Parameters:
-    ///   - store: Where followed channels are persisted. Defaults to `.shared`.
-    ///   - cache: Per-channel TTL cache. Defaults to `.shared`.
-    ///   - api: InnerTube API instance used as RSS fallback (no auth required for channel videos).
+    /// Compatibility entry point for consumers interested only in available videos.
     public func fetchFeed(
-        store: LocalSubscriptionStore = .shared,
-        cache: LocalSubscriptionFeedCache = .shared,
-        api: any InnerTubeAPIProtocol
+        store: LocalSubscriptionStore = .shared, cache: LocalSubscriptionFeedCache = .shared,
+        api: any InnerTubeAPIProtocol, forceRefresh: Bool = false
     ) async -> [Video] {
+        (try? await load(store: store, cache: cache, api: api, forceRefresh: forceRefresh).videos) ?? []
+    }
+
+    private struct ChannelResult: Sendable {
+        let index: Int
+        let videos: [Video]
+        var name: String?
+        var issue: LocalSubscriptionFeedIssue?
+    }
+
+    func load(store: LocalSubscriptionStore = .shared, cache: LocalSubscriptionFeedCache = .shared,
+              api: any InnerTubeAPIProtocol, forceRefresh: Bool) async throws -> LocalSubscriptionSnapshot {
         let channels = await store.allChannels()
-        guard !channels.isEmpty else { return [] }
-
-        // Force RSS-only when following many channels to avoid InnerTube rate limiting.
-        // Matches FreeTube's 125-channel threshold.
-        let forceRSS = channels.count >= 125
-
-        var allVideos: [Video] = []
-        var metadataUpdates: [(channelId: String, name: String?, thumb: URL?)] = []
-
-        await withTaskGroup(of: (channelId: String, videos: [Video], name: String?, thumb: URL?).self) { group in
-            for channel in channels {
-                let channelCopy = channel
-                let sessionCopy = session
+        try Task.checkCancellation()
+        await cache.retainChannels(Set(channels.map(\.id)))
+        let rssOnly = channels.count >= 125
+        var slots = [ChannelResult?](repeating: nil, count: channels.count)
+        try await withThrowingTaskGroup(of: ChannelResult.self) { group in
+            var next = 0
+            func enqueue() {
+                let i = next
+                next += 1
                 group.addTask {
-                    // Cache hit — skip network
-                    if let cached = await cache.videos(for: channelCopy.id) {
-                        return (channelCopy.id, cached, nil, nil)
+                    try Task.checkCancellation()
+                    let channel = channels[i]
+                    switch await cache.begin(channel.id, force: forceRefresh) {
+                    case .fresh(let videos): return ChannelResult(index: i, videos: videos)
+                    case .fetch(let id):
+                        do {
+                            let result = try await fetchChannel(channel.id, rssOnly: rssOnly,
+                                                                forceRefresh: forceRefresh, api: api)
+                            try Task.checkCancellation()
+                            let stored = await cache.commit(result.videos, channel: channel.id, attempt: id)
+                            return ChannelResult(index: i, videos: result.videos,
+                                                 name: stored ? result.channelName : nil)
+                        } catch {
+                            let previous = await cache.finishWithoutWrite(channel.id, attempt: id)
+                            try Self.propagateCancellation(error)
+                            return ChannelResult(index: i, videos: previous ?? [],
+                                                 issue: (error as? LocalSubscriptionFeedIssue) ?? .unavailable)
+                        }
                     }
-                    // Fetch from network
-                    let (videos, updatedName, updatedThumb) = await Self.fetchChannelVideos(
-                        channel: channelCopy,
-                        forceRSS: forceRSS,
-                        api: api,
-                        session: sessionCopy
-                    )
-                    await cache.store(videos: videos, for: channelCopy.id)
-                    return (channelCopy.id, videos, updatedName, updatedThumb)
                 }
             }
-
-            for await result in group {
-                allVideos.append(contentsOf: result.videos)
-                if result.name != nil || result.thumb != nil {
-                    metadataUpdates.append((result.channelId, result.name, result.thumb))
-                }
+            for _ in 0..<min(Self.concurrentChannels, channels.count) { enqueue() }
+            while let result = try await group.next() {
+                try Task.checkCancellation()
+                slots[result.index] = result
+                if next < channels.count { enqueue() }
             }
         }
 
-        // Persist any updated channel names / thumbnails from RSS
-        for update in metadataUpdates {
-            await store.updateMetadata(
-                channelId: update.channelId,
-                title: update.name,
-                thumbnailURL: update.thumb
-            )
-        }
-
-        // Deduplicate by videoId — preserve the RSS/InnerTube arrival order rather
-        // than sorting by date so both the pinned shorts row and the regular video
-        // grid show videos in the same order as they were fetched from each channel.
+        var snapshot = LocalSubscriptionSnapshot()
         var seen = Set<String>()
-        return allVideos
-            .filter { seen.insert($0.id).inserted }
+        // Interleaved responses must not reshuffle the list. Keep the followed-channel
+        // order and the provider's order within each channel. Presentation may sort by date.
+        for result in slots.compactMap({ $0 }) {
+            try Task.checkCancellation()
+            let channel = channels[result.index]
+            snapshot.videos.append(contentsOf: result.videos.filter { seen.insert($0.id).inserted })
+            if let issue = result.issue { snapshot.failures[channel.id] = issue }
+            if let name = result.name, !name.isEmpty, name != channel.title {
+                await store.updateMetadata(channelId: channel.id, title: name, thumbnailURL: nil)
+            }
+        }
+        return snapshot
     }
 
-    // MARK: - Per-channel fetch (nonisolated — no actor state accessed)
-
-    /// RSS primary → InnerTube fallback.
-    /// Returns (videos, updatedChannelName?, updatedThumbnailURL?).
-    private static func fetchChannelVideos(
-        channel: LocalChannel,
-        forceRSS: Bool,
-        api: any InnerTubeAPIProtocol,
-        session: URLSession
-    ) async -> ([Video], String?, URL?) {
-        // Try RSS first (no rate limiting, no auth)
-        if let result = await fetchViaRSS(channel: channel, session: session) {
-            return (result.videos, result.channelName, nil)
+    private static func propagateCancellation(_ error: Error) throws {
+        if Task.isCancelled || error is CancellationError || (error as? URLError)?.code == .cancelled {
+            throw CancellationError()
         }
-
-        // RSS failed — fall back to InnerTube channel videos (no auth required)
-        if !forceRSS, let videos = await fetchViaInnerTube(channel: channel, api: api) {
-            return (videos, nil, nil)
-        }
-
-        return ([], nil, nil)
     }
 
-    // MARK: - RSS fetch
-
-    private static func fetchViaRSS(channel: LocalChannel, session: URLSession) async -> RSSParseResult? {
-        // Fetch uploads and Shorts playlist feeds concurrently.
-        // Shorts RSS is best-effort: if unavailable the enrichment step is skipped.
-        async let uploadsPrimary = fetchRSS(url: YouTubeRSS.feedURL(for: channel.id),
-                                            channelId: channel.id,
-                                            session: session)
-        async let shortsFetch    = fetchRSS(url: YouTubeRSS.shortsFeedURL(for: channel.id),
-                                            channelId: channel.id,
-                                            session: session)
-
-        // Await both concurrent fetches before any serial work.
-        let primaryResult = await uploadsPrimary
-        let shortsFetchResult = await shortsFetch
-
-        // Resolve uploads: primary first, then fallback if needed.
-        let uploads: RSSParseResult
-        if let result = primaryResult {
-            uploads = result
-        } else if let fallback = await fetchRSS(url: YouTubeRSS.fallbackFeedURL(for: channel.id),
-                                                channelId: channel.id,
-                                                session: session) {
-            uploads = fallback
-        } else {
-            return nil
-        }
-
-        let shortIds = Set(shortsFetchResult?.videos.map(\.id) ?? [])
-        guard !shortIds.isEmpty else { return uploads }
-
-        let enriched = uploads.videos.map { v -> Video in
-            guard shortIds.contains(v.id) else { return v }
-            var copy = v
-            copy.isShort = true
-            return copy
-        }
-        return RSSParseResult(channelName: uploads.channelName, videos: enriched)
-    }
-
-    private static func fetchRSS(url: URL, channelId: String, session: URLSession) async -> RSSParseResult? {
+    private func fetchChannel(_ channel: String, rssOnly: Bool, forceRefresh: Bool,
+                              api: any InnerTubeAPIProtocol) async throws -> RSSParseResult {
         do {
-            let (data, response) = try await session.data(from: url)
-            guard let http = response as? HTTPURLResponse,
-                  (200..<300).contains(http.statusCode) else { return nil }
-            let result = parseYouTubeRSS(data, channelId: channelId)
-            return result.videos.isEmpty ? nil : result
+            async let shorts = fetchRSS(YouTubeRSS.shortsFeedURL(for: channel), channel, forceRefresh)
+            let uploads: RSSParseResult
+            do {
+                uploads = try await fetchRSS(YouTubeRSS.feedURL(for: channel), channel, forceRefresh)
+            } catch {
+                try Self.propagateCancellation(error)
+                let firstError = error as? LocalSubscriptionFeedIssue
+                do {
+                    uploads = try await fetchRSS(YouTubeRSS.fallbackFeedURL(for: channel), channel, forceRefresh)
+                } catch {
+                    try Self.propagateCancellation(error)
+                    if firstError == .invalidFeed { throw LocalSubscriptionFeedIssue.invalidFeed }
+                    throw error
+                }
+            }
+            // Shorts metadata is optional. Never discard a valid uploads response
+            // because a channel has no public Shorts playlist.
+            let shortIDs = Set((try? await shorts)?.videos.map(\.id) ?? [])
+            try Task.checkCancellation()
+            guard !shortIDs.isEmpty else { return uploads }
+            return RSSParseResult(channelName: uploads.channelName, videos: uploads.videos.map { video in
+                var copy = video
+                if shortIDs.contains(copy.id) { copy.isShort = true }
+                return copy
+            })
         } catch {
-            return nil
+            try Self.propagateCancellation(error)
+            let rssIssue = (error as? LocalSubscriptionFeedIssue) ?? .unavailable
+            guard !rssOnly else { throw rssIssue }
+            do {
+                let group = try await api.fetchChannelVideos(channelId: channel, continuationToken: nil)
+                try Task.checkCancellation()
+                // The fallback's generic renderer cannot differentiate a real empty
+                // channel from an unrecognized page. Only a valid Atom feed proves empty.
+                guard !group.videos.isEmpty else { throw rssIssue }
+                return RSSParseResult(channelName: nil, videos: group.videos)
+            } catch {
+                try Self.propagateCancellation(error)
+                throw rssIssue
+            }
         }
     }
 
-    // MARK: - InnerTube fallback
-
-    private static func fetchViaInnerTube(channel: LocalChannel, api: any InnerTubeAPIProtocol) async -> [Video]? {
-        do {
-            let group = try await api.fetchChannelVideos(channelId: channel.id, continuationToken: nil)
-            return group.videos.isEmpty ? nil : group.videos
-        } catch {
-            return nil
-        }
+    private func fetchRSS(_ url: URL, _ id: String, _ force: Bool) async throws -> RSSParseResult {
+        try Task.checkCancellation()
+        let request = URLRequest(url: url, cachePolicy: force ? .reloadIgnoringLocalCacheData : .useProtocolCachePolicy,
+                                 timeoutInterval: 12)
+        let data = try await transport(request)
+        try Task.checkCancellation()
+        return try parseCompleteYouTubeRSS(data, channelId: id)
     }
 }

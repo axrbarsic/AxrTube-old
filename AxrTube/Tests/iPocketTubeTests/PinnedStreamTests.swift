@@ -113,33 +113,34 @@ struct PinnedStreamTests {
     }
 
     @Test func completerFinishesMissingSegmentsAndRefreshesExpiredURLs() async throws {
+        let origin = StreamTestOrigin()
+        defer { origin.close() }
         // Old playlist points at expired URLs; the resolver yields a new master.
         var files: [String: Data] = [:]
-        let fresh = "https://m.example/hls_playlist/itag/134/new.m3u8"
-        files["https://m.example/new-master.m3u8"] = Data("""
+        let fresh = "\(origin.media)/hls_playlist/itag/134/new.m3u8"
+        files["\(origin.media)/new-master.m3u8"] = Data("""
         #EXTM3U
         #EXT-X-STREAM-INF:BANDWIDTH=900000,RESOLUTION=640x360
         \(fresh)
         """.utf8)
         var media = "#EXTM3U\n"
         for i in 0..<3 {
-            let seg = "https://cdn.example/new/\(i).ts"
+            let seg = "\(origin.cdn)/new/\(i).ts"
             media += "#EXTINF:5.0,\n\(seg)\n"
             files[seg] = Data(repeating: UInt8(i), count: 1_000)
         }
         files[fresh] = Data((media + "#EXT-X-ENDLIST\n").utf8)
-        let originFiles = files
-        FakeOrigin.state.withLock { $0 = (originFiles, false) }
+        origin.serve(files)
 
         let root = tempRoot()
         defer { try? FileManager.default.removeItem(at: root) }
         let cache = StreamSegmentCache(root: root.appendingPathComponent("c"), pinnedRoot: root.appendingPathComponent("p"))
         let video = "v3"
-        let old = "https://m.example/hls_playlist/itag/134/old.m3u8"
-        let oldText = "#EXTM3U\n#EXTINF:5.0,\nhttps://cdn.example/old/0.ts\n#EXTINF:5.0,\nhttps://cdn.example/old/1.ts\n#EXTINF:5.0,\nhttps://cdn.example/old/2.ts\n#EXT-X-ENDLIST\n"
+        let old = "\(origin.media)/hls_playlist/itag/134/old.m3u8"
+        let oldText = "#EXTM3U\n#EXTINF:5.0,\n\(origin.cdn)/old/0.ts\n#EXTINF:5.0,\n\(origin.cdn)/old/1.ts\n#EXTINF:5.0,\n\(origin.cdn)/old/2.ts\n#EXT-X-ENDLIST\n"
         await cache.pin(video)
         await cache.storeSegment(Data(repeating: 0, count: 1_000), video: video, rendition: "itag134", index: 0)
-        await cache.storeNamed(try JSONEncoder().encode(StreamSource(master: URL(string: "https://m.example/old-master.m3u8")!, headers: [:])),
+        await cache.storeNamed(try JSONEncoder().encode(StreamSource(master: URL(string: "\(origin.media)/old-master.m3u8")!, headers: [:])),
                                video: video, name: StreamSource.fileName)
         await cache.storeNamed(Data("itag134".utf8), video: video, name: "rendition-video")
         await cache.storeNamed(Data("itag134".utf8), video: video, name: "variant")
@@ -148,23 +149,23 @@ struct PinnedStreamTests {
         await cache.storeNamed(Data(oldText.utf8), video: video, name: "pl-itag134")
         await cache.storeNamed(Data(old.utf8), video: video, name: "plurl-itag134")
 
-        let config = URLSessionConfiguration.ephemeral
-        config.protocolClasses = [FakeOrigin.self]
+        let config = origin.configuration
         let proxy = HLSCachingProxy(cache: cache, configuration: config, estimateKey: "t.\(UUID().uuidString)")
-        let completer = PinnedStreamCompleter(cache: cache, proxy: proxy, configuration: config)
-        await completer.setResolver { _ in StreamSource(master: URL(string: "https://m.example/new-master.m3u8")!, headers: [:]) }
+        let completer = PinnedStreamCompleter(cache: cache, proxy: proxy, configuration: config, network: { (true, false) })
+        await completer.setResolver { _ in StreamSource(master: URL(string: "\(origin.media)/new-master.m3u8")!, headers: [:]) }
 
         let done = AsyncStream<Void>.makeStream()
         let finished = Locked(false)
+        defer { finished.value = true; done.continuation.finish() }
         await completer.start(
             pending: { finished.value ? [] : [video] },
             report: { _, _, complete in
                 if complete { finished.value = true; done.continuation.yield() }
             }
         )
-        for await _ in done.stream { break }
+        try await waitForStreamEvent(in: done.stream) { _ in true }
         #expect(await cache.cachedIndices(video: video, rendition: "itag134") == [0, 1, 2])
-        #expect(await cache.segment(video: video, rendition: "itag134", index: 2) == files["https://cdn.example/new/2.ts"])
+        #expect(await cache.segment(video: video, rendition: "itag134", index: 2) == files["\(origin.cdn)/new/2.ts"])
     }
 }
 
@@ -194,7 +195,7 @@ struct DownloadLibraryListTests {
                                    fileSizeBytes: 2_000_000)
         let items = DownloadLibraryList.items(saved: saved, files: [file])
         #expect(items.map(\.videoID) == ["s2", "f1", "s1"])
-        #expect(DownloadLibraryList.status(items[0]) == "Скачивается · 40%")
+        #expect(DownloadLibraryList.status(items[0]) == "В очереди · сохранено 40%")
         #expect(DownloadLibraryList.status(items[1]).hasPrefix("Аудио · "))
         #expect(DownloadLibraryList.status(items[2]).hasPrefix("Видео · "))
     }
@@ -243,9 +244,11 @@ struct SavedLibraryTests {
     }
 
     @Test func neverPlayedVideoIsSavedThroughTheResolver() async throws {
-        let v = "https://m.example/hls_playlist/itag/134/v.m3u8"
-        let a = "https://m.example/hls_playlist/itag/140/a.m3u8"
-        var files: [String: Data] = ["https://m.example/fresh.m3u8": Data("""
+        let origin = StreamTestOrigin()
+        defer { origin.close() }
+        let v = "\(origin.media)/hls_playlist/itag/134/v.m3u8"
+        let a = "\(origin.media)/hls_playlist/itag/140/a.m3u8"
+        var files: [String: Data] = ["\(origin.media)/fresh.m3u8": Data("""
         #EXTM3U
         #EXT-X-MEDIA:URI="\(a)",TYPE=AUDIO,GROUP-ID="140",NAME="Default",DEFAULT=YES
         #EXT-X-STREAM-INF:BANDWIDTH=900000,RESOLUTION=640x360,AUDIO="140"
@@ -254,32 +257,31 @@ struct SavedLibraryTests {
         for (pl, itag) in [(v, 134), (a, 140)] {
             var text = "#EXTM3U\n"
             for i in 0..<2 {
-                let seg = "https://cdn.example/b/\(itag)/\(i).ts"
+                let seg = "\(origin.cdn)/b/\(itag)/\(i).ts"
                 text += "#EXTINF:5.0,\n\(seg)\n"
                 files[seg] = Data(repeating: UInt8(i), count: 500)
             }
             files[pl] = Data((text + "#EXT-X-ENDLIST\n").utf8)
         }
-        let originFiles = files
-        FakeOrigin.state.withLock { $0 = (originFiles, false) }
+        origin.serve(files)
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("axr-boot-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: root) }
-        let config = URLSessionConfiguration.ephemeral
-        config.protocolClasses = [FakeOrigin.self]
+        let config = origin.configuration
         let cache = StreamSegmentCache(root: root.appendingPathComponent("c"), pinnedRoot: root.appendingPathComponent("p"))
         let proxy = HLSCachingProxy(cache: cache, configuration: config, estimateKey: "t.\(UUID().uuidString)")
-        let completer = PinnedStreamCompleter(cache: cache, proxy: proxy, configuration: config)
-        await completer.setResolver { _ in StreamSource(master: URL(string: "https://m.example/fresh.m3u8")!, headers: [:]) }
+        let completer = PinnedStreamCompleter(cache: cache, proxy: proxy, configuration: config, network: { (true, false) })
+        await completer.setResolver { _ in StreamSource(master: URL(string: "\(origin.media)/fresh.m3u8")!, headers: [:]) }
         await cache.pin("fresh")
         await cache.storeNamed(Data("1".utf8), video: "fresh", name: PinnedStreamLibrary.audioOnlyMarker)
 
         let done = AsyncStream<Void>.makeStream()
         let finished = Locked(false)
+        defer { finished.value = true; done.continuation.finish() }
         await completer.start(
             pending: { finished.value ? [] : ["fresh"] },
             report: { _, _, complete in if complete { finished.value = true; done.continuation.yield() } }
         )
-        for await _ in done.stream { break }
+        try await waitForStreamEvent(in: done.stream) { _ in true }
         // Sound-only save: the audio track only, never the video.
         #expect(await cache.cachedIndices(video: "fresh", rendition: "itag140") == [0, 1])
         #expect(await cache.cachedIndices(video: "fresh", rendition: "itag134").isEmpty)

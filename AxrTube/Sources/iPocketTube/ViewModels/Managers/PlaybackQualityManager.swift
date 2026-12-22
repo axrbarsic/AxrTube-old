@@ -28,6 +28,11 @@ protocol QualityContext: AnyObject {
     var toastMessage: String? { get set }
     /// Data saver / audio-only decision for the current video.
     var streamsAudioOnlyNow: Bool { get }
+    var latestExplicitSeek: (sequence: UInt, target: TimeInterval)? { get }
+}
+
+extension QualityContext {
+    var latestExplicitSeek: (sequence: UInt, target: TimeInterval)? { nil }
 }
 
 // MARK: - QualityEventHandler
@@ -37,6 +42,8 @@ protocol QualityContext: AnyObject {
 /// ISP-1: separates lifecycle callbacks from the context reads above.
 @MainActor
 protocol QualityEventHandler: AnyObject {
+    /// Captured when the proxy actually starts, not inferred from settings after an await.
+    func noteConfiguredProxy(_ url: URL, audioOnly: Bool)
     /// Called when a quality-switch `AVPlayerItem` becomes `.readyToPlay`.
     /// The coordinator must seek to `seekTo` (if > 0), mark `isPlaying`, and load audio tracks.
     func qualityItemDidBecomeReady(_ item: AVPlayerItem, seekTo: TimeInterval)
@@ -93,6 +100,7 @@ final class PlaybackQualityManager {
     @ObservationIgnored var qualityTask: Task<Void, Never>? = nil
     @ObservationIgnored private var itemObserverTask: Task<Void, Never>? = nil
     @ObservationIgnored private var transitionGeneration: UInt = 0
+    @ObservationIgnored private var startingExplicitSeek: UInt?
     #if canImport(WebKit)
     /// Keeps the YTHLSProxyLoader alive for the duration of WebView-HLS playback.
     @ObservationIgnored var webHLSProxyLoader: YTHLSProxyLoader? = nil
@@ -154,6 +162,7 @@ final class PlaybackQualityManager {
 
     private func beginTransition() -> UInt {
         transitionGeneration &+= 1
+        startingExplicitSeek = delegate?.latestExplicitSeek?.sequence
         itemObserverTask?.cancel()
         itemObserverTask = nil
         return transitionGeneration
@@ -185,7 +194,11 @@ final class PlaybackQualityManager {
             guard let self, self.ownsTransition(generation) else { return }
             if let av = self.player as? AVPlayer, av.currentItem !== item { return }
             if status == .readyToPlay {
-                self.delegate?.qualityItemDidBecomeReady(item, seekTo: time)
+                // A user seek may already have completed on the old stream
+                // while this replacement was being prepared. Zero is a valid target.
+                let latest = self.delegate?.latestExplicitSeek
+                let target = latest.flatMap { $0.sequence != self.startingExplicitSeek ? $0.target : nil } ?? time
+                self.delegate?.qualityItemDidBecomeReady(item, seekTo: target)
             } else if let recover {
                 self.delegate?.isQualityChangePending = false
                 recover()
@@ -284,12 +297,13 @@ final class PlaybackQualityManager {
         // Quality preference is applied as ABR hints (preferredMaximumResolution +
         // preferredPeakBitRate), which strongly guide AVPlayer without replacing the item.
         // Keep the weak-network stream cache across quality switches.
-        let playURL = await StreamCacheRouting.playbackURL(
+        let audioOnly = delegate?.streamsAudioOnlyNow ?? false
+        var playURL = await StreamCacheRouting.playbackURL(
             info: delegate?.playerInfo, masterURL: hlsURL,
             headers: uaOpts["AVURLAssetHTTPHeaderFieldsKey"] as? [String: String] ?? [:],
             maxHeight: quality.maxHeight,
-            audioOnly: delegate?.streamsAudioOnlyNow ?? false,
-            externalPlayback: (player as? AVPlayer)?.isExternalPlaybackActive ?? false
+            audioOnly: audioOnly,
+            externalPlayback: AirPlayRouting.isSelected(player as? AVPlayer)
         )
         guard ownsTransition(transition) else {
             if playURL != hlsURL, playURL.host == "127.0.0.1" {
@@ -297,6 +311,12 @@ final class PlaybackQualityManager {
             }
             return
         }
+        if playURL.host == "127.0.0.1", AirPlayRouting.isSelected(player as? AVPlayer) {
+            await HLSCachingProxy.shared.endSession(matching: playURL)
+            guard ownsTransition(transition) else { return }
+            playURL = hlsURL
+        }
+        delegate?.noteConfiguredProxy(playURL, audioOnly: audioOnly)
         let asset = AVURLAsset(url: playURL, options: uaOpts)
         let item = AVPlayerItem(asset: asset)
         item.audioTimePitchAlgorithm = .spectral

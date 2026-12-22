@@ -38,7 +38,7 @@ public actor YouTubeClientCredentialsFetcher {
     public init() {
         let config = URLSessionConfiguration.default
         config.timeoutIntervalForRequest = 15
-        self.session = URLSession(configuration: config)
+        self.session = URLSession(configuration: config, delegate: TrafficMeterDelegate.shared, delegateQueue: nil)
     }
 
     /// Returns credentials, using the cache when available.

@@ -377,7 +377,7 @@ public struct ChannelView: View {
 
     private func channelHeader(_ channel: Channel) -> some View {
         HStack(spacing: 16) {
-            AsyncImage(url: channel.thumbnailURL) { img in
+            GatedAsyncImage(url: channel.thumbnailURL) { img in
                 img.resizable().scaledToFill()
             } placeholder: {
                 Circle().fill(Color.secondary.opacity(0.3))

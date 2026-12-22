@@ -28,7 +28,7 @@ public actor YouTubeWebClient {
         config.httpCookieStorage = nil
         config.httpShouldSetCookies = false
         config.timeoutIntervalForRequest = 25
-        http = URLSession(configuration: config)
+        http = URLSession(configuration: config, delegate: TrafficMeterDelegate.shared, delegateQueue: nil)
     }
 
     public func configure(session: YouTubeWebSession?, persist: @escaping @Sendable (YouTubeWebSession?) -> Void) {

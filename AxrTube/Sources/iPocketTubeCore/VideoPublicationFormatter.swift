@@ -1,6 +1,12 @@
 import Foundation
 
 public enum VideoPublicationFormatter {
+    /// Для карточек: YouTube не пишет ничего, когда даты нет в ответе.
+    public static func knownString(for video: Video) -> String? {
+        guard video.publishedAt != nil || video.publishedTimeText?.isEmpty == false else { return nil }
+        return string(for: video)
+    }
+
     public static func string(
         for video: Video,
         now: Date = Date(),

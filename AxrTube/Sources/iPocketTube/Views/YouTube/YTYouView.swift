@@ -56,6 +56,7 @@ struct YTYouView: View {
                 case .queue:
                     PlaylistView(playlistId: CurrentQueueStore.playlistID, playlistTitle: "Очередь", api: api, catalogContext: .mediaLibrary)
                 case .downloads: YTDownloadsView()
+                case .rssFeeds: RSSFeedsView().navigationTitle("RSS")
                 case .settings: SettingsView()
                 }
             }
@@ -236,6 +237,7 @@ struct YTYouView: View {
         case .liked: row(destination, "Понравившиеся", "hand.thumbsup")
         case .queue: row(destination, "Очередь", "text.line.first.and.arrowtriangle.forward", detail: queueCount > 0 ? String(queueCount) : nil)
         case .downloads: row(destination, "Сохранённое", "bookmark", detail: downloadsDetail)
+        case .rssFeeds: row(destination, "RSS-ленты", "dot.radiowaves.left.and.right")
         case .settings: row(destination, "Настройки", "gearshape")
         }
     }

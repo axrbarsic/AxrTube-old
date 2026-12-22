@@ -21,13 +21,22 @@ DerivedData/
 .build/
 .swiftpm/xcode/
 *.resolved
-# Keep Package.resolved when using SPM directly:
-# !Package.resolved
+!/AxrTube/Package.resolved
 
 # CocoaPods
 Pods/
 *.xcworkspace/
 !*.xcworkspace/contents.xcworkspacedata
+
+# Keep the app workspace lock without committing private/local Xcode state.
+!/AxrTube.xcworkspace/
+/AxrTube.xcworkspace/*
+!/AxrTube.xcworkspace/contents.xcworkspacedata
+!/AxrTube.xcworkspace/xcshareddata/
+/AxrTube.xcworkspace/xcshareddata/*
+!/AxrTube.xcworkspace/xcshareddata/swiftpm/
+/AxrTube.xcworkspace/xcshareddata/swiftpm/*
+!/AxrTube.xcworkspace/xcshareddata/swiftpm/Package.resolved
 
 # Fastlane
 fastlane/report.xml

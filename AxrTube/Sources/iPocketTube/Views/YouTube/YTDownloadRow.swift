@@ -72,12 +72,12 @@ struct YTDownloadRow: View {
     private var info: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(item.title)
-                .font(.system(size: 14, weight: .medium))
+                .font(.subheadline.weight(.medium))
                 .foregroundStyle(YTColor.primaryText)
                 .lineLimit(2)
                 .multilineTextAlignment(.leading)
             Text(item.channelTitle)
-                .font(.system(size: 12))
+                .font(.caption)
                 .foregroundStyle(YTColor.secondaryText)
                 .lineLimit(1)
             if isNowPlaying {
@@ -86,7 +86,7 @@ struct YTDownloadRow: View {
                     .foregroundStyle(YTColor.brandRed)
             } else {
                 Text(DownloadLibraryList.status(item))
-                    .font(.system(size: 12, weight: item.state == .ready ? .regular : .medium))
+                    .font(.caption.weight(item.state == .ready ? .regular : .medium))
                     .foregroundStyle(statusColor)
                     .lineLimit(1)
             }
@@ -128,7 +128,7 @@ struct YTDownloadRow: View {
                 .rotationEffect(.degrees(90))
                 .font(.system(size: 16, weight: .semibold))
                 .foregroundStyle(YTColor.primaryText)
-                .frame(width: 32, height: 44)
+                .frame(width: 44, height: 44)
                 .contentShape(Rectangle())
         }
         .accessibilityLabel("Действия")
@@ -136,14 +136,15 @@ struct YTDownloadRow: View {
 
     private var progress: Double? {
         switch item.state {
-        case .downloading(let p), .paused(let p): return min(max(p, 0), 1)
+        case .downloading(let p), .pending(_, let p), .paused(let p):
+            return p.isFinite ? min(max(p, 0), 0.99) : 0
         default: return nil
         }
     }
 
     private var statusColor: Color {
         switch item.state {
-        case .ready: YTColor.secondaryText
+        case .ready, .pending: YTColor.secondaryText
         case .downloading, .paused: YTProgressLayers.cacheColor
         case .failed: YTColor.brandRed
         case .notDownloaded: YTColor.secondaryText

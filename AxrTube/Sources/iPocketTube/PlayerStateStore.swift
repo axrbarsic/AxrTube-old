@@ -60,6 +60,8 @@ public final class PlayerStateStore {
     }
 
     public private(set) var presentation: Presentation = .hidden
+    /// Stable for one visit to the watch page, even as the queue changes items.
+    private(set) var fullScreenRequestID: UUID?
 
     /// Selection belongs to the playback session, including internal queue,
     /// previous/next, and autoplay transitions. A parked item is not presented.
@@ -84,11 +86,14 @@ public final class PlayerStateStore {
     /// between full-screen and mini-player containers via UIView.addSubview.
     let playerHostView: PersistentPlayerHostView
     private var lifecycleObservers: [NSObjectProtocol] = []
+    private let settingsStore: SettingsStore?
+    @ObservationIgnored private var lastObservedAirPlayMixingPreference: Bool?
 
     // MARK: - Init
 
-    public init(api: InnerTubeAPI) {
-        let vm = PlaybackViewModel(api: api)
+    public init(api: InnerTubeAPI, settingsStore: SettingsStore? = nil) {
+        self.settingsStore = settingsStore
+        let vm = PlaybackViewModel(api: api, settings: settingsStore?.settings ?? AppSettings())
         self.vm = vm
         let hostView = PersistentPlayerHostView()
         hostView.playerLayer.player = vm.player
@@ -112,6 +117,26 @@ public final class PlayerStateStore {
             }
             lifecycleObservers.append(observer)
         }
+        observeSettings()
+    }
+
+    private func observeSettings() {
+        guard let settingsStore else { return }
+        let settings = withObservationTracking {
+            settingsStore.settings
+        } onChange: { [weak self] in
+            Task { @MainActor [weak self] in self?.observeSettings() }
+        }
+        let speedChanged = vm.settings.playbackSpeed != settings.playbackSpeed
+        vm.updateSettings(settings)
+        // Track the app-lifetime owner's observed preference independently of
+        // updates to the VM copy from PlayerView and presentation changes.
+        let mixes = settings.airPlayMixesWithOtherAudio
+        if lastObservedAirPlayMixingPreference != mixes {
+            lastObservedAirPlayMixingPreference = mixes
+            vm.refreshAirPlayAudioMixingPreference(preferenceChanged: true)
+        }
+        if speedChanged { vm.setPlaybackSpeed(settings.playbackSpeed) }
     }
 
     // MARK: - Actions
@@ -132,14 +157,13 @@ public final class PlayerStateStore {
         if vm.audioForcedFor == video.id { vm.audioForcedFor = nil }
         // Re-tapping the video already in the player continues it (YouTube
         // expands the mini player); only a different or dead item reloads.
-        if vm.currentVideoId != video.id || vm.player.currentItem == nil || vm.error != nil
-            || vm.player.currentItem?.status == .failed || vm.parkedVideoId != nil {
+        if needsLoad(video) {
             vm.load(video: video)
         } else if !vm.isPlaying, !vm.isLoading {
             vm.togglePlayPause()
         }
         vm.applyAudioOnlyDecision()
-        presentation = .fullScreen
+        setPresentation(.fullScreen)
         storeLog.notice("[PlayerStateStore] play — presentation set to .fullScreen")
     }
 
@@ -149,20 +173,27 @@ public final class PlayerStateStore {
         storeLog.notice("[PlayerStateStore] playAudio — id=\(video.id)")
         CrashlyticsLogger.setIntendedVideo(id: video.id, title: video.title)
         vm.loopsCurrentItem = false
+        let changeOfMode = !needsLoad(video) && !vm.requestedAudioOnlyMode
         vm.videoRequestedFor = nil
         vm.audioForcedFor = video.id
-        if vm.currentVideoId != video.id || vm.player.currentItem == nil || vm.error != nil
-            || vm.player.currentItem?.status == .failed || vm.parkedVideoId != nil {
+        if needsLoad(video) {
             vm.load(video: video)
         } else {
             vm.applyAudioOnlyDecision()
-            if !vm.isPlaying, !vm.isLoading { vm.togglePlayPause() }
+            // Changing format on the selected item isn't a new Play command.
+            if !changeOfMode, !vm.isPlaying, !vm.isLoading { vm.togglePlayPause() }
         }
-        if presentation != .fullScreen { presentation = .miniPlayer }
+        if presentation != .fullScreen { setPresentation(.miniPlayer) }
     }
 
     /// Opens the watch page with the picture, even under data saver.
     public func playVideo(video: Video) {
+        if !needsLoad(video), vm.requestedAudioOnlyMode || vm.isAudioOnlyMode {
+            vm.loopsCurrentItem = false
+            vm.setVideoWanted(true)
+            setPresentation(.fullScreen)
+            return
+        }
         vm.audioForcedFor = nil
         vm.videoRequestedFor = video.id
         play(video: video)
@@ -176,14 +207,28 @@ public final class PlayerStateStore {
         storeLog.notice("[PlayerStateStore] playInline — id=\(video.id) currentPresentation=\(String(describing: self.presentation))")
         CrashlyticsLogger.setIntendedVideo(id: video.id, title: video.title)
         vm.loopsCurrentItem = true
-        if vm.currentVideoId != video.id || vm.player.currentItem == nil || vm.error != nil
-            || vm.player.currentItem?.status == .failed || vm.parkedVideoId != nil {
+        if needsLoad(video) {
             vm.load(video: video)
         } else if !vm.isPlaying, !vm.isLoading {
             vm.togglePlayPause()
         }
-        presentation = .inline
+        setPresentation(.inline)
         storeLog.notice("[PlayerStateStore] playInline — presentation set to .inline")
+    }
+
+    private func needsLoad(_ video: Video) -> Bool {
+        vm.currentVideo?.hasSamePlaybackSource(as: video) != true
+            || vm.player.currentItem == nil || vm.error != nil
+            || vm.player.currentItem?.status == .failed || vm.parkedVideoId != nil
+    }
+
+    private func setPresentation(_ next: Presentation) {
+        guard presentation != next else { return }
+        let dismiss = presentation == .fullScreen ? dismissPlayerAction : nil
+        if presentation == .fullScreen { dismissPlayerAction = nil }
+        fullScreenRequestID = next == .fullScreen ? UUID() : nil
+        presentation = next
+        dismiss?()
     }
 
     /// Collapse the full-screen player to the mini-player bar. Playback continues.
@@ -193,17 +238,14 @@ public final class PlayerStateStore {
             storeLog.notice("[PlayerStateStore] minimize — ignored duplicate request")
             return
         }
-        presentation = .miniPlayer
-        let action = dismissPlayerAction
-        dismissPlayerAction = nil
-        storeLog.notice("[PlayerStateStore] minimize — presentation set to .miniPlayer, dismissPlayerAction=\(action != nil)")
-        action?()
+        setPresentation(.miniPlayer)
+        storeLog.notice("[PlayerStateStore] minimize — presentation set to .miniPlayer")
     }
 
     /// Expand the mini-player back to full-screen.
     func expand() {
         storeLog.notice("[PlayerStateStore] expand — currentPresentation=\(String(describing: self.presentation))")
-        presentation = .fullScreen
+        setPresentation(.fullScreen)
         storeLog.notice("[PlayerStateStore] expand — presentation set to .fullScreen")
     }
 
@@ -215,11 +257,8 @@ public final class PlayerStateStore {
             return
         }
         vm.stop(discardItem: discardItem)
-        presentation = .hidden
-        let action = dismissPlayerAction
-        dismissPlayerAction = nil
-        storeLog.notice("[PlayerStateStore] stop — presentation set to .hidden, dismissPlayerAction=\(action != nil)")
-        action?()
+        setPresentation(.hidden)
+        storeLog.notice("[PlayerStateStore] stop — presentation set to .hidden")
     }
 }
 #endif

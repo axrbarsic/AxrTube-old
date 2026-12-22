@@ -20,14 +20,9 @@ public enum YouTubeHomeChip: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
-/// Home feed with YouTube iOS refresh semantics:
-/// - pull-to-refresh (or re-tapping the Home tab) requests Home without a
-///   continuation and replaces the whole feed with the response, in service
-///   order, dropping previously appended pages;
-/// - a failed refresh keeps the visible feed and reports the error;
-/// - a stale feed refreshes itself when the user returns;
-/// - filters (the Russian-only policy) run before a page is committed, so
-///   the visible list changes exactly once per refresh or appended page.
+/// Home displays videos in the order of the service response.
+/// A refresh keeps the previous page visible until the replacement
+/// arrives. Pagination never delays a first page that already has results.
 @MainActor
 @Observable
 public final class YouTubeHomeFeedModel {
@@ -36,23 +31,23 @@ public final class YouTubeHomeFeedModel {
     public private(set) var isLoading = false
     public private(set) var isLoadingMore = false
     public private(set) var errorMessage: String?
+    public private(set) var didFailLoadingMore = false
     public private(set) var loadedAt: Date?
-    /// Bumped on every committed replacement so the view can scroll to top.
+    /// Only an explicit reload should send the viewport back to the top.
     public private(set) var replacementID = 0
 
     private var nextPageToken: String?
+    private var consumedPageTokens: Set<String> = []
     private var generation = 0
     private var loadTask: Task<Void, Never>?
+    private var pendingRefreshCompletion: AsyncStream<Void>.Continuation?
     private var moreTask: Task<Void, Never>?
     private var hasAuth = false
     private var authGeneration: UInt64?
-    private var admission: FeedAdmission = .all
     private let api: any InnerTubeAPIProtocol
 
-    /// A first page shorter than this (after filtering) pulls continuation
-    /// pages before it is shown, up to `maxFillPages`.
-    nonisolated static let minimumFirstPage = 8
-    nonisolated static let maxFillPages = 3
+    /// Bound the work when continuation pages contain only duplicates.
+    private nonisolated static let maxPagesPerContinuation = 3
 
     public init(api: any InnerTubeAPIProtocol) {
         self.api = api
@@ -75,14 +70,8 @@ public final class YouTubeHomeFeedModel {
         hasAuth = signedIn
         if changed { clear() }
         await api.applyAuthSnapshot(snapshot)
-        if changed || loadedAt == nil { load() }
-    }
-
-    /// Sets the admission policy. A different policy reloads a loaded feed.
-    public func setAdmission(_ newAdmission: FeedAdmission) {
-        guard newAdmission.key != admission.key else { return }
-        admission = newAdmission
-        if loadedAt != nil || isLoading { load() }
+        guard authGeneration == snapshot.generation else { return }
+        if loadedAt == nil && !isLoading { load() }
     }
 
     // MARK: Loading
@@ -97,26 +86,35 @@ public final class YouTubeHomeFeedModel {
     /// Starts a fresh first page. Keeps the current feed visible until the
     /// response arrives, then replaces it atomically.
     public func load() {
+        startReload(scrollsToTop: true)
+    }
+
+    private func startReload(scrollsToTop: Bool, completion: AsyncStream<Void>.Continuation? = nil) {
         generation &+= 1
         let gen = generation
         loadTask?.cancel()
+        pendingRefreshCompletion?.finish()
+        pendingRefreshCompletion = completion
         moreTask?.cancel()
         isLoadingMore = false
+        didFailLoadingMore = false
+        errorMessage = nil
         isLoading = true
         let chip = chip
         let api = api
-        let admission = admission
         loadTask = Task { [weak self] in
-            let result = await Self.fetchFirstPage(chip: chip, api: api, admission: admission)
+            defer { completion?.finish() }
+            let result = await Self.fetchFirstPage(chip: chip, api: api)
             guard let self, !Task.isCancelled, gen == self.generation else { return }
+            self.pendingRefreshCompletion = nil
             self.isLoading = false
             switch result {
             case .success(let page):
                 self.videos = Self.unique(page.videos)
                 self.nextPageToken = page.nextPageToken
-                self.errorMessage = nil
+                self.consumedPageTokens = page.consumedTokens
                 self.loadedAt = Date()
-                self.replacementID &+= 1
+                if scrollsToTop { self.replacementID &+= 1 }
             case .failure:
                 self.errorMessage = self.videos.isEmpty
                     ? "Не удалось загрузить ленту. Проверьте подключение."
@@ -125,33 +123,46 @@ public final class YouTubeHomeFeedModel {
         }
     }
 
-    /// Pull-to-refresh: awaits the replacement so the system spinner stays up.
+    /// Keep the system spinner until this request completes or a newer one
+    /// takes over, even if the superseded transport takes time to cancel.
     public func refresh() async {
-        load()
-        await loadTask?.value
+        let (signal, completion) = AsyncStream<Void>.makeStream()
+        startReload(scrollsToTop: true, completion: completion)
+        var iterator = signal.makeAsyncIterator()
+        _ = await iterator.next()
     }
 
     public func refreshIfStale(threshold: TimeInterval = 30 * 60, now: Date = Date()) {
-        guard !isLoading else { return }
-        guard let loadedAt else { load(); return }
-        if now.timeIntervalSince(loadedAt) > threshold { load() }
+        guard !isLoading, !isLoadingMore else { return }
+        if loadedAt.map({ now.timeIntervalSince($0) > threshold }) ?? true {
+            startReload(scrollsToTop: false)
+        }
     }
 
     public func loadMore() {
         guard let token = nextPageToken, !isLoadingMore, !isLoading, chip == .all else { return }
         isLoadingMore = true
+        didFailLoadingMore = false
         let gen = generation
         let api = api
-        let admission = admission
         let known = Set(videos.map(\.id))
+        let consumedTokens = consumedPageTokens
         moreTask = Task { [weak self] in
-            let page = await Self.fetchContinuation(token: token, known: known, api: api, admission: admission)
-            guard let self, !Task.isCancelled, gen == self.generation else { return }
-            self.isLoadingMore = false
-            guard let page else { return }
-            var seen = Set(self.videos.map(\.id))
-            self.videos += page.videos.filter { seen.insert($0.id).inserted }
-            self.nextPageToken = page.nextPageToken
+            do {
+                let page = try await Self.fetchContinuation(
+                    token: token, known: known, consumedTokens: consumedTokens, api: api
+                )
+                guard let self, !Task.isCancelled, gen == self.generation else { return }
+                self.isLoadingMore = false
+                var seen = Set(self.videos.map(\.id))
+                self.videos += page.videos.filter { seen.insert($0.id).inserted }
+                self.nextPageToken = page.nextPageToken
+                self.consumedPageTokens = page.consumedTokens
+            } catch {
+                guard let self, !Task.isCancelled, gen == self.generation else { return }
+                self.isLoadingMore = false
+                self.didFailLoadingMore = true
+            }
         }
     }
 
@@ -162,13 +173,17 @@ public final class YouTubeHomeFeedModel {
     private func clear() {
         generation &+= 1
         loadTask?.cancel()
+        pendingRefreshCompletion?.finish()
+        pendingRefreshCompletion = nil
         moreTask?.cancel()
         videos = []
         nextPageToken = nil
+        consumedPageTokens = []
         loadedAt = nil
         errorMessage = nil
         isLoading = false
         isLoadingMore = false
+        didFailLoadingMore = false
     }
 
     // MARK: Fetching
@@ -176,15 +191,15 @@ public final class YouTubeHomeFeedModel {
     private struct Page: Sendable {
         var videos: [Video]
         var nextPageToken: String?
+        var consumedTokens: Set<String> = []
     }
 
     private nonisolated static func fetchFirstPage(
         chip: YouTubeHomeChip,
-        api: any InnerTubeAPIProtocol,
-        admission: FeedAdmission
+        api: any InnerTubeAPIProtocol
     ) async -> Result<Page, Error> {
-        let raw: Page
         do {
+            let raw: Page
             switch chip {
             case .all: raw = flatten(try await api.fetchHomeRows(continuationToken: nil))
             case .music: raw = page(try await api.fetchMusic())
@@ -193,51 +208,38 @@ public final class YouTubeHomeFeedModel {
             case .live: raw = page(try await api.fetchLive())
             case .sports: raw = page(try await api.fetchSports())
             }
+            try Task.checkCancellation()
+            return .success(raw)
         } catch {
             return .failure(error)
         }
-        var result = Page(videos: await admission.admit(raw.videos), nextPageToken: raw.nextPageToken)
-        // Fill a heavily filtered first page before showing it, so the
-        // refresh lands as one complete screen.
-        var fills = 0
-        while chip == .all, admission.key != FeedAdmission.all.key, fills < maxFillPages, let token = result.nextPageToken,
-              result.videos.filter({ !$0.isShort }).count < minimumFirstPage, !Task.isCancelled {
-            fills += 1
-            guard let more = await fetchContinuation(
-                token: token, known: Set(result.videos.map(\.id)), api: api, admission: admission, maxPages: 1
-            ) else { break }
-            result.videos += more.videos
-            result.nextPageToken = more.nextPageToken
-        }
-        return .success(result)
     }
 
-    /// Fetches continuation pages until one yields an admitted new video
-    /// (or `maxPages` is reached). Nil means the request failed.
+    /// Advances past duplicate pages, bounded per request. Never
+    /// reuses a consumed cursor, including one from an earlier pagination call.
     private nonisolated static func fetchContinuation(
         token: String,
         known: Set<String>,
-        api: any InnerTubeAPIProtocol,
-        admission: FeedAdmission,
-        maxPages: Int = maxFillPages
-    ) async -> Page? {
-        var token: String? = token
-        var seen = known
-        var collected: [Video] = []
-        var pages = 0
-        while let current = token, pages < maxPages, !Task.isCancelled {
-            pages += 1
-            guard let rows = try? await api.fetchHomeRows(continuationToken: current) else {
-                return collected.isEmpty ? nil : Page(videos: collected, nextPageToken: current)
-            }
+        consumedTokens: Set<String>,
+        api: any InnerTubeAPIProtocol
+    ) async throws -> Page {
+        var next: String? = token
+        var seenVideos = known
+        var seenTokens = consumedTokens
+        for _ in 0..<maxPagesPerContinuation {
+            try Task.checkCancellation()
+            guard let current = next else { break }
+            let rows = try await api.fetchHomeRows(continuationToken: current)
+            try Task.checkCancellation()
+            seenTokens.insert(current)
             let page = flatten(rows)
-            let fresh = page.videos.filter { seen.insert($0.id).inserted }
-            collected += await admission.admit(fresh)
-            // A page with the same cursor ends the feed.
-            token = page.nextPageToken == current ? nil : page.nextPageToken
-            if !collected.isEmpty { break }
+            next = page.nextPageToken.flatMap { seenTokens.contains($0) ? nil : $0 }
+            let fresh = page.videos.filter { seenVideos.insert($0.id).inserted }
+            if !fresh.isEmpty {
+                return Page(videos: fresh, nextPageToken: next, consumedTokens: seenTokens)
+            }
         }
-        return Page(videos: collected, nextPageToken: token)
+        return Page(videos: [], nextPageToken: next, consumedTokens: seenTokens)
     }
 
     private nonisolated static func page(_ group: VideoGroup) -> Page {

@@ -15,6 +15,7 @@ public struct SettingsView: View {
     @Environment(SettingsStore.self) private var store
     @Environment(DownloadStore.self) private var downloadStore
     @Environment(VideoDownloadService.self) private var downloadService
+    @Environment(AudioDownloadService.self) private var audioDownloadService
     @State private var showSignIn = false
     @State private var reportSent = false
     @State private var showClearOfflineConfirmation = false
@@ -60,8 +61,8 @@ public struct SettingsView: View {
         #endif
         .alert("Clear Offline Collection", isPresented: $showClearOfflineConfirmation) {
             Button("Удалить всё", role: .destructive) {
-                downloadService.cancelAll()
-                downloadStore.clearAll()
+                OfflineDownloadRemoval.perform(downloadStore.entries, store: downloadStore, video: downloadService,
+                                               audio: audioDownloadService, collection: true)
             }
             Button("Отмена", role: .cancel) {}
         } message: {
@@ -144,7 +145,7 @@ public struct SettingsView: View {
     @ViewBuilder private var matrixAccountContent: some View {
         if auth.isSignedIn {
             HStack(spacing: 12) {
-                AsyncImage(url: auth.accountAvatarURL) { phase in
+                GatedAsyncImage(url: auth.accountAvatarURL) { phase in
                     if case .success(let image) = phase {
                         image.resizable().scaledToFill()
                     } else {
@@ -395,20 +396,6 @@ public struct SettingsView: View {
 
             Divider().overlay(iPocketTubeVisualTokens.stroke)
 
-            Toggle(isOn: hapticBinding($store.settings.russianOnlySearchEnabled)) {
-                VStack(alignment: .leading, spacing: 3) {
-                    Label("Только русскоязычные ролики", systemImage: "waveform.and.mic")
-                    Text("Главная, рекомендации и поиск. Ролики без подтверждённого русского аудио скрываются.")
-                        .font(.caption)
-                        .foregroundStyle(iPocketTubeVisualTokens.secondaryText)
-                }
-            }
-            .tint(iPocketTubeVisualTokens.mint)
-            .frame(minHeight: 60)
-            .accessibilityIdentifier("settings.russianOnlySearchToggle")
-
-            Divider().overlay(iPocketTubeVisualTokens.stroke)
-
             Toggle(isOn: Binding(
                 get: { store.settings.showShorts },
                 set: {
@@ -499,7 +486,7 @@ public struct SettingsView: View {
                     #else
                     let avatarSize: CGFloat = 40
                     #endif
-                    AsyncImage(url: auth.accountAvatarURL) { phase in
+                    GatedAsyncImage(url: auth.accountAvatarURL) { phase in
                         switch phase {
                         case .success(let image):
                             image.resizable().scaledToFill()

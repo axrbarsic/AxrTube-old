@@ -13,7 +13,7 @@ import AVFoundation
 
 public class PlaylistMimeTypeDetector {
   private(set) var mimeType: String?
-  private(set) var fileExtension: String?  // When nil, assume `mpg` format.
+  private(set) var fileExtension: String?  // No extension when the format is unknown or is a playlist.
 
   init(url: URL) {
     let possibleFileExtension = url.pathExtension.lowercased()
@@ -27,7 +27,9 @@ public class PlaylistMimeTypeDetector {
   }
 
   init(mimeType: String) {
-    if let fileExtension = mimeTypeMap[mimeType.lowercased()] {
+    let mimeType = mimeType.split(separator: ";", maxSplits: 1).first?
+      .trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
+    if let fileExtension = mimeTypeMap[mimeType] {
       self.mimeType = mimeType
       self.fileExtension = fileExtension
     } else if let mimeType = PlaylistMimeTypeDetector.supportedAVAssetMimeTypes().first(where: { $0.lowercased() == mimeType.lowercased() }) {
@@ -37,19 +39,14 @@ public class PlaylistMimeTypeDetector {
   }
 
   init(data: Data) {
-    // Assume mpg by default. If it can't play, it will fail anyway..
-    // AVPlayer REQUIRES that you give a file extension no matter what and will refuse to determine the extension for you without an
-    // AVResourceLoaderDelegate :S
-
+    // WebM and Matroska have the same EBML magic. Only the header's DocType
+    // distinguishes them. A bare or unfamiliar EBML header is inconclusive.
     if findHeader(offset: 0, data: data, header: [0x1A, 0x45, 0xDF, 0xA3]) {
-      mimeType = "video/webm"
-      fileExtension = "webm"
-      return
-    }
-
-    if findHeader(offset: 0, data: data, header: [0x1A, 0x45, 0xDF, 0xA3]) {
-      mimeType = "video/matroska"
-      fileExtension = "mkv"
+      switch Self.ebmlDocType(in: Array(data.prefix(Self.probeSize))) {
+      case "webm": (mimeType, fileExtension) = ("video/webm", "webm")
+      case "matroska": (mimeType, fileExtension) = ("video/matroska", "mkv")
+      default: break
+      }
       return
     }
 
@@ -67,7 +64,7 @@ public class PlaylistMimeTypeDetector {
 
     if findHeader(offset: 0, data: data, header: [0xFF, 0xFB]) || findHeader(offset: 0, data: data, header: [0x49, 0x44, 0x33]) {
       mimeType = "audio/mpeg"
-      fileExtension = "mp4"
+      fileExtension = "mp3"
       return
     }
 
@@ -77,15 +74,16 @@ public class PlaylistMimeTypeDetector {
       return
     }
 
-    if findHeader(offset: 4, data: data, header: [0x66, 0x74, 0x79, 0x70, 0x4D, 0x53, 0x4E, 0x56]) || findHeader(offset: 4, data: data, header: [0x66, 0x74, 0x79, 0x70, 0x69, 0x73, 0x6F, 0x6D]) || findHeader(offset: 4, data: data, header: [0x66, 0x74, 0x79, 0x70, 0x6D, 0x70, 0x34, 0x32]) || findHeader(offset: 0, data: data, header: [0x33, 0x67, 0x70, 0x35]) {
-      mimeType = "video/mp4"
-      fileExtension = "mp4"
-      return
-    }
-
-    if findHeader(offset: 0, data: data, header: [0x00, 0x00, 0x00, 0x1C, 0x66, 0x74, 0x79, 0x70, 0x4D, 0x34, 0x56]) {
-      mimeType = "video/x-m4v"
-      fileExtension = "m4v"
+    if data.count >= 12, findHeader(offset: 4, data: data, header: Array("ftyp".utf8)) {
+      let brand = String(decoding: data.dropFirst(8).prefix(4), as: UTF8.self)
+      switch brand {
+      case "qt  ": (mimeType, fileExtension) = ("video/quicktime", "mov")
+      case "M4A ", "M4B ": (mimeType, fileExtension) = ("audio/mp4", "m4a")
+      case "M4V ": (mimeType, fileExtension) = ("video/x-m4v", "m4v")
+      case "3gp4", "3gp5", "3gp6": (mimeType, fileExtension) = ("video/3gpp", "3gp")
+      case "avif", "avis", "heic", "heix", "hevc", "hevx", "mif1", "msf1", "jp2 ": break
+      default: (mimeType, fileExtension) = ("video/mp4", "mp4")
+      }
       return
     }
 
@@ -114,12 +112,6 @@ public class PlaylistMimeTypeDetector {
       return
     }
 
-    if findHeader(offset: 0, data: data, header: [0x49, 0x44, 0x33]) || findHeader(offset: 0, data: data, header: [0xFF, 0xFB]) {
-      mimeType = "audio/mpeg"
-      fileExtension = "mp3"
-      return
-    }
-
     if findHeader(offset: 0, data: data, header: [0x4D, 0x34, 0x41, 0x20]) || findHeader(offset: 4, data: data, header: [0x66, 0x74, 0x79, 0x70, 0x4D, 0x34, 0x41]) {
       mimeType = "audio/m4a"
       fileExtension = "m4a"
@@ -138,8 +130,11 @@ public class PlaylistMimeTypeDetector {
       return
     }
 
-    mimeType = "application/x-mpegURL"  // application/vnd.apple.mpegurl
-    fileExtension = nil
+    let bom: [UInt8] = [0xEF, 0xBB, 0xBF]
+    let text = data.dropFirst(data.starts(with: bom) ? bom.count : 0)
+    if text.starts(with: "#EXTM3U\n".utf8) || text.starts(with: "#EXTM3U\r\n".utf8) {
+      mimeType = "application/vnd.apple.mpegurl"
+    }
   }
 
   private func findHeader(offset: Int, data: Data, header: [UInt8]) -> Bool {
@@ -147,19 +142,70 @@ public class PlaylistMimeTypeDetector {
       return false
     }
 
-    return [UInt8](data[offset..<(offset + header.count)]) == header
+    return data.dropFirst(offset).starts(with: header)
   }
 
-  /// Converts a list of AVFileType to a list of file extensions
+  static let probeSize = 4_096
+
+  /// Inspect only a prefix, not the whole file. URLSession download files can
+  /// be very large and its delegate must relinquish the temporary URL promptly.
+  static func atFileStart(_ url: URL) throws -> PlaylistMimeTypeDetector {
+    let file = try FileHandle(forReadingFrom: url)
+    defer { try? file.close() }
+    return PlaylistMimeTypeDetector(data: try file.read(upToCount: probeSize) ?? Data())
+  }
+
+  var isHLS: Bool {
+    switch mimeType {
+    case "application/vnd.apple.mpegurl", "application/x-mpegurl", "audio/mpegurl", "audio/x-mpegurl": true
+    default: false
+    }
+  }
+
+  // RFC 8794 §4 and §11.2.6: scan the EBML Header's immediate children,
+  // stopping at its declared boundary (or the end of the bounded prefix).
+  private static func ebmlDocType(in bytes: [UInt8]) -> String? {
+    var index = 4
+    guard let headerSize = readVInt(bytes, index: &index, end: bytes.count, forSize: true) else { return nil }
+    let end = index + min(headerSize, bytes.count - index)
+    while index < end {
+      guard let id = readVInt(bytes, index: &index, end: end, forSize: false),
+            let length = readVInt(bytes, index: &index, end: end, forSize: true),
+            length <= end - index else { return nil }
+      if id == 0x4282 { // DocType
+        return String(bytes: bytes[index..<(index + length)], encoding: .ascii)
+      }
+      index += length
+    }
+    return nil
+  }
+
+  private static func readVInt(_ bytes: [UInt8], index: inout Int, end: Int, forSize: Bool) -> Int? {
+    guard index < end, bytes[index] != 0 else { return nil }
+    let width = bytes[index].leadingZeroBitCount + 1
+    guard end - index >= width, forSize || width <= 4 else { return nil }
+    let marker = 0x80 >> (width - 1)
+    var value = Int(bytes[index]) & (forSize ? marker - 1 : 0xFF)
+    for byte in bytes[(index + 1)..<(index + width)] { value = (value << 8) | Int(byte) }
+    index += width
+    if forSize, value == (1 << (width * 7)) - 1 { return nil } // Unknown size.
+    return value
+  }
+
+  private static let audiovisualTypes: [UTType] = {
+    if #available(macOS 26, iOS 26, tvOS 26, *) {
+      return AVURLAsset.audiovisualContentTypes
+    }
+    return AVURLAsset.audiovisualTypes().compactMap { UTType($0.rawValue) }
+  }()
+
   private static func supportedAVAssetFileExtensions() -> [String] {
-    let types = AVURLAsset.audiovisualTypes()
-    return types.compactMap({ UTType($0.rawValue)?.preferredFilenameExtension }).filter({ !$0.isEmpty })
+    audiovisualTypes.compactMap(\.preferredFilenameExtension)
   }
 
   /// Converts a list of AVFileType to a list of mime-types
   private static func supportedAVAssetMimeTypes() -> [String] {
-    let types = AVURLAsset.audiovisualTypes()
-    return types.compactMap({ UTType($0.rawValue)?.preferredMIMEType }).filter({ !$0.isEmpty })
+    audiovisualTypes.compactMap(\.preferredMIMEType)
   }
 
   private let knownFileExtensions = [

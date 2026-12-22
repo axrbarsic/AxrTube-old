@@ -197,9 +197,17 @@ public final class PlaybackViewModel {
     public internal(set) var statsSnapshot: StatsForNerdsSnapshot = .empty
     /// End-screen cards to overlay during the final seconds of the video.
     public internal(set) var endCards: [EndCard] = []
-    /// When `true`, the player loads only the audio-only adaptive stream and displays
-    /// the video thumbnail in place of the player layer. Updated from `AppSettings.audioOnlyMode`.
-    public var isAudioOnlyMode: Bool = false
+    /// Presentation mode of the installed stream. A pending switch doesn't
+    /// advertise a video picture while AVPlayer is still using an audio-only master.
+    public internal(set) var isAudioOnlyMode = false
+    /// Last user/data-saver decision; drives the toggle even while an item is preparing.
+    var requestedAudioOnlyMode = false
+    @ObservationIgnored var installedProxyMode: (path: String, audioOnly: Bool)?
+    @ObservationIgnored var modeRebuildID: UUID?
+    @ObservationIgnored var returnFromExternalVideoID: String?
+    @ObservationIgnored var mobilePath = MobilePathSettler()
+    @ObservationIgnored var secondaryAudioHintTask: Task<Void, Never>?
+    @ObservationIgnored var airPlayWasInterrupted = false
     /// `true` when an actual audio-only AVPlayerItem (not HLS) is the current item.
     /// Used by `toggleAudioOnlyLive` to decide whether to reload HLS on turn-off.
     var audioOnlyItemActive: Bool = false
@@ -254,6 +262,8 @@ public final class PlaybackViewModel {
     /// A→B→A must not let the first A publish into the last A's session.
     @ObservationIgnored var playbackGeneration: UInt = 0
     @ObservationIgnored var exhaustiveRetryID: UUID?
+    /// Запасной путь для этого запуска уже использован.
+    @ObservationIgnored var exhaustiveRetryGeneration: UInt?
     @ObservationIgnored var navigationTask: Task<Void, Never>?
 
     // MARK: - AVPlayer
@@ -301,8 +311,17 @@ public final class PlaybackViewModel {
     /// True while a SponsorBlock auto-skip seek is in-flight — forwarded to sponsorBlockManager.
     var isSkippingSegment: Bool { sponsorBlockManager.isSkippingSegment }
     var itemObserverTask: Task<Void, Never>?
-    var endObserverTask: Task<Void, Never>?
-    var stallObserverTask: Task<Void, Never>?
+    @ObservationIgnored nonisolated(unsafe) var itemLifecycleTask: Task<Void, Never>?
+    @ObservationIgnored nonisolated(unsafe) var playbackProgressTask: Task<Void, Never>?
+    @ObservationIgnored weak var playbackProgressItem: AVPlayerItem?
+    @ObservationIgnored var playbackProgressIntent: UInt?
+    @ObservationIgnored nonisolated(unsafe) var localTransportRepairTask: Task<Void, Never>?
+    @ObservationIgnored var localTransportRepairGeneration: UInt?
+    @ObservationIgnored var localTransportRepairTarget: (position: TimeInterval, sequence: UInt)?
+    @ObservationIgnored nonisolated(unsafe) var playbackSeekDeadlineTask: Task<Void, Never>?
+    @ObservationIgnored var airPlaySeekOwner: AirPlaySeekOwner?
+    @ObservationIgnored var latestExplicitSeek: (sequence: UInt, target: TimeInterval)?
+    @ObservationIgnored var airPlayReturnCoordinator = AirPlayReturnCoordinator()
     #if canImport(UIKit)
     /// Installs the one decoded-PCM tap used by the Downloads live scope. The
     /// task is cancelled on item replacement so a late track load cannot attach
@@ -337,10 +356,16 @@ public final class PlaybackViewModel {
     @ObservationIgnored var videoRequestedFor: String?
     /// The user asked for sound only for this video (tap in «Скачанные»).
     @ObservationIgnored var audioForcedFor: String?
-    /// Last video seen by the progress sampler (for «Удалять после просмотра»).
-    @ObservationIgnored var lastSampledVideoID: String?
+    /// Keep a parked item protected, but count media time only while the
+    /// observed AVPlayerItem still belongs to this selection and generation.
+    @ObservationIgnored var watchedVideoID: String?
+    @ObservationIgnored weak var watchedPlayerItem: AVPlayerItem?
+    @ObservationIgnored var watchedGeneration: UInt?
     /// Video whose «Далее» successor was already head-prefetched.
     @ObservationIgnored var upNextPrefetchedFor: String?
+    @ObservationIgnored var combatHeadTask: Task<Void, Never>?
+    @ObservationIgnored let combatRecovery = CombatRecoveryState()
+    @ObservationIgnored var modeResumePosition: TimeInterval?
     #if os(iOS)
     /// Keeps the stream amplitude source alive (the registry holds it weakly).
     @ObservationIgnored var streamAudioScope: StreamAudioScope?
@@ -388,17 +413,18 @@ public final class PlaybackViewModel {
     /// interruption end. User actions, item changes, and newer system events
     /// cancel it through the interruption generation gate.
     @ObservationIgnored nonisolated(unsafe) var audioInterruptionResumeTask: Task<Void, Never>?
+    @ObservationIgnored nonisolated(unsafe) var airPlayResumePositionTask: Task<Void, Never>?
     @ObservationIgnored nonisolated(unsafe) var remotePauseClassificationTask: Task<Void, Never>?
     @ObservationIgnored var remotePauseClassificationID: UUID?
+    @ObservationIgnored var recentAirPlayBufferStall: AirPlayBufferStallSignal?
+    @ObservationIgnored var airPlayVODTimeline = AirPlayVODTimeline()
     var audioInterruptionBackgroundTaskID: UIBackgroundTaskIdentifier = .invalid
     /// A route-disconnected interruption may omit `.ended`. Only a later concrete
     /// route-available event for this exact generation may close that cycle.
     var routeDisconnectedInterruptionGeneration: UInt?
     /// Injectable only for deterministic activation retry tests. Production uses
     /// the process-wide AVAudioSession owner below.
-    @ObservationIgnored var audioSessionActivator: (String) -> Bool = {
-        PlaybackViewModel.activatePlaybackAudioSession(reason: $0)
-    }
+    @ObservationIgnored var audioSessionActivator: ((String) -> Bool)?
     @ObservationIgnored var audioInterruptionRetryDelays: [Duration] = [
         .milliseconds(120),
         .milliseconds(300),
@@ -523,6 +549,7 @@ public final class PlaybackViewModel {
 
     // MARK: - Dependencies
 
+    let currentQueue: CurrentQueueStore
     let api: InnerTubeAPI
     let sponsorBlock: SponsorBlockService
     let deArrow: DeArrowService
@@ -538,8 +565,10 @@ public final class PlaybackViewModel {
         api: InnerTubeAPI = InnerTubeAPI(),
         sponsorBlock: SponsorBlockService = SponsorBlockService(),
         deArrow: DeArrowService = DeArrowService(),
-        settings: AppSettings = AppSettings()
+        settings: AppSettings = AppSettings(),
+        currentQueue: CurrentQueueStore = .shared
     ) {
+        self.currentQueue = currentQueue
         self.api = api
         self.tracker = WatchtimeTracker(api: api)
         self.sponsorBlock = sponsorBlock
@@ -629,6 +658,10 @@ public final class PlaybackViewModel {
         if let obs = timeObserver { player.removeTimeObserver(obs) }
         durationItemObservation?.invalidate()
         durationObserverTask?.cancel()
+        itemLifecycleTask?.cancel()
+        playbackProgressTask?.cancel()
+        localTransportRepairTask?.cancel()
+        playbackSeekDeadlineTask?.cancel()
         rateObserver?.invalidate()
         airPlayObserver?.invalidate()
         if let obs = audioSessionObserver { NotificationCenter.default.removeObserver(obs) }
@@ -641,6 +674,7 @@ public final class PlaybackViewModel {
         audioScopeInstallationTask?.cancel()
         audioScopeItemObservation?.invalidate()
         audioInterruptionResumeTask?.cancel()
+        airPlayResumePositionTask?.cancel()
         remotePauseClassificationTask?.cancel()
         #endif
         #if canImport(UIKit)
@@ -664,8 +698,36 @@ public final class PlaybackViewModel {
     public var currentVideoId: String? { currentVideo?.id }
 
     public func updateSettings(_ newSettings: AppSettings) {
+        let switching = settings.combatMode != newSettings.combatMode
+        let streamModeChanged = settings.audioOnlyMode != newSettings.audioOnlyMode
+            || settings.dataSaver != newSettings.dataSaver
         settings = newSettings
-        applyAudioOnlyDecision()
+        // Звук на AirPlay отдаёт сам iPhone: приёмнику кэш телефона недоступен.
+        let external = !newSettings.combatMode
+        if player.allowsExternalPlayback != external { player.allowsExternalPlayback = external }
+        if switching {
+            combatRecovery.reset()
+            combatHeadTask?.cancel()
+            upNextPrefetchedFor = nil
+            #if canImport(WebKit)
+            wkHLSEarlyTask?.cancel()
+            wkHLSEarlyTask = nil
+            wkHLSEarlyTaskVideoId = nil
+            #endif
+            if let video = currentVideo, parkedVideoId == nil, !videoEnded,
+               player.currentItem != nil || isLoading || error != nil {
+                let position = pendingSeekTarget ?? modeResumePosition ?? savedPositionToRestore ?? currentTime
+                selectVideo(video, recordHistory: false, switchingAt: position)
+                applyAudioOnlyDecision()
+                return
+            }
+            if parkedVideoId != nil {
+                endStreamCacheSession()
+                player.replaceCurrentItem(with: nil)
+                parkedVideoId = nil
+            }
+        }
+        applyAudioOnlyDecision(userRequestedMode: streamModeChanged)
     }
 
     #if canImport(UIKit)
@@ -692,7 +754,7 @@ public final class PlaybackViewModel {
                         RealtimeAudioScopeRegistry.shared.activate(attachment.context)
                     } catch {
                         // HLS has no audio tap: decode the cached segments instead.
-                        if (item.asset as? AVURLAsset)?.url.host == "127.0.0.1" {
+                        if (item.asset as? AVURLAsset)?.url.host == "127.0.0.1", !self.settings.combatMode {
                             let scope = StreamAudioScope(videoID: videoID, player: self.player)
                             scope.start()
                             self.streamAudioScope = scope
@@ -727,15 +789,22 @@ extension PlaybackViewModel: QualityEventHandler {
     func qualityItemDidBecomeReady(_ item: AVPlayerItem, seekTo time: TimeInterval) {
         guard player.currentItem === item else { return }
         isQualityChangePending = false
-        let seekTarget = pendingSeekTarget ?? (currentTime.isFinite ? currentTime : time)
+        isLoading = false
+        let userTarget = pendingSeekTarget
+        let seekTarget = userTarget ?? savedPositionToRestore ?? time
         observeItemLifecycle(item)
-        seek(to: seekTarget)
+        // The transition captured the original position before swapping items.
+        // A low time tick from the replacement is not a new user command.
+        if userTarget != nil || !usesAirPlayRoute || seekTarget > 0 {
+            seek(to: seekTarget, restoring: userTarget == nil)
+        }
         requestPlaybackStart(expectedItem: item, reason: "quality ready")
         loadAudioTracks(from: item)
+        applyAudioOnlyDecision()
     }
 
     func qualityItemDidFail(error: Error?, quality: AppSettings.VideoQuality, hasAppliedH264Cap: Bool) async {
-        guard !Task.isCancelled else { return }
+        guard !Task.isCancelled, !settings.combatMode else { return }
         isQualityChangePending = false
         let generation = playbackGeneration
         let nsErr = (error as? NSError) ?? NSError(domain: "", code: 0)
@@ -773,6 +842,7 @@ extension PlaybackViewModel: QualityEventHandler {
     }
 
     func qualitySelectDASHFormat(videoURL: URL, audioURL: URL, seekTo: TimeInterval) async {
+        guard !settings.combatMode else { return }
         await rebuildCompositionForQuality(videoURL: videoURL, audioURL: audioURL, seekTo: seekTo)
     }
 

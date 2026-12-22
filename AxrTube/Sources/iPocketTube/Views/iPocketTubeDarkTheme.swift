@@ -50,23 +50,40 @@ struct iPocketTubeThemePalette: Equatable, Sendable {
     let error: iPocketTubeThemeRGBA
     let disabled: iPocketTubeThemeRGBA
 
-    static let dark = Self(
-        background: .init(0.004, 0.020, 0.014),
-        backgroundDepth: .init(0.000, 0.115, 0.058),
-        panel: .init(0.010, 0.042, 0.029),
-        panelElevated: .init(0.018, 0.068, 0.044),
-        tabBar: .init(0.006, 0.030, 0.020),
+    static let matrixPrimaryTextRGB: UInt32 = 0x96F5AE
+    static let matrixSecondaryTextRGB: UInt32 = 0x83C697
+
+    static let dark = terminalPalette(
         primaryText: .init(0.956, 0.988, 0.969),
-        secondaryText: .init(0.650, 0.780, 0.690),
-        accent: .init(0.310, 1.000, 0.580),
-        accentSoft: .init(0.570, 0.910, 0.690),
-        accentForeground: .init(0.000, 0.090, 0.040),
-        stroke: .init(0.280, 0.950, 0.550, 0.32),
-        success: .init(0.310, 1.000, 0.580),
-        warning: .init(1.000, 0.670, 0.240),
-        error: .init(1.000, 0.310, 0.300),
-        disabled: .init(0.390, 0.470, 0.420)
+        secondaryText: .init(0.650, 0.780, 0.690)
     )
+
+    static let iPhoneMatrix = terminalPalette(
+        primaryText: hex(matrixPrimaryTextRGB),
+        secondaryText: hex(matrixSecondaryTextRGB)
+    )
+
+    private static func terminalPalette(
+        primaryText: iPocketTubeThemeRGBA, secondaryText: iPocketTubeThemeRGBA
+    ) -> Self {
+        Self(
+            background: .init(0.004, 0.020, 0.014),
+            backgroundDepth: .init(0.000, 0.115, 0.058),
+            panel: .init(0.010, 0.042, 0.029),
+            panelElevated: .init(0.018, 0.068, 0.044),
+            tabBar: .init(0.006, 0.030, 0.020),
+            primaryText: primaryText,
+            secondaryText: secondaryText,
+            accent: .init(0.310, 1.000, 0.580),
+            accentSoft: .init(0.570, 0.910, 0.690),
+            accentForeground: .init(0.000, 0.090, 0.040),
+            stroke: .init(0.280, 0.950, 0.550, 0.32),
+            success: .init(0.310, 1.000, 0.580),
+            warning: .init(1.000, 0.670, 0.240),
+            error: .init(1.000, 0.310, 0.300),
+            disabled: .init(0.390, 0.470, 0.420)
+        )
+    }
 
     /// iPhone follows YouTube's palette so screens shared with the TV/Mac
     /// builds look like the rest of the iPhone app; other platforms keep the
@@ -172,9 +189,10 @@ enum iPocketTubeVisualTokens {
     private static func adaptive(_ keyPath: KeyPath<iPocketTubeThemePalette, iPocketTubeThemeRGBA>) -> AdaptiveColor {
         let light = iPocketTubeThemePalette.activeLight[keyPath: keyPath]
         let dark = iPocketTubeThemePalette.activeDark[keyPath: keyPath]
+        let matrix = iPocketTubeThemePalette.iPhoneMatrix[keyPath: keyPath]
         return AdaptiveColor(
             standard: .iPocketTubeAdaptive(light: light, dark: dark),
-            matrix: .iPocketTubeAdaptive(light: light, dark: iPocketTubeThemePalette.dark[keyPath: keyPath])
+            matrix: Color(red: matrix.red, green: matrix.green, blue: matrix.blue, opacity: matrix.alpha)
         )
     }
 

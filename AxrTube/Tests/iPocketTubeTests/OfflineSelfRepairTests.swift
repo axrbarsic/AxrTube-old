@@ -15,7 +15,7 @@ struct OfflineSelfRepairTests {
         let video = Video(id: "test_video", title: "Test", channelTitle: "Test")
         let file = store.destinationURL(for: video.id + "-" + UUID().uuidString, kind: .video)
         try media.write(to: file)
-        store.complete(video: video, kind: .video, fileURL: file, fileSizeBytes: Int64(media.count))
+        try store.complete(video: video, kind: .video, fileURL: file, fileSizeBytes: Int64(media.count))
         try FileManager.default.moveItem(at: old, to: moved)
         let restored = DownloadStore(baseDirectory: moved)
         let entry = try #require(restored.entry(videoId: video.id, kind: .video))

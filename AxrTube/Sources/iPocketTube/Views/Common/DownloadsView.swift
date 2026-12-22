@@ -244,25 +244,8 @@ struct DownloadsView: View {
     }
 
     private func removeDownloads(_ entries: [DownloadedVideo], clearAll: Bool = false) {
-        let videoIDs = Set(entries.map(\.videoId))
-        OfflineRemovalTransaction.perform(
-            removingVideoIDs: videoIDs,
-            currentVideoID: playerState.currentVideo?.id,
-            stopPlayback: { playerState.stop(discardItem: true) },
-            cancelDownloads: {
-                downloadService.cancel(videoIDs: Set(entries.filter { $0.kind == .video }.map(\.videoId)))
-                for entry in entries where entry.kind == .audio { audioDownloadService.cancel(videoID: entry.videoId) }
-            },
-            removeFiles: {
-                if clearAll {
-                    downloadStore.clearAll()
-                } else {
-                    for entry in entries {
-                        downloadStore.remove(videoId: entry.videoId, kind: entry.kind)
-                    }
-                }
-            }
-        )
+        OfflineDownloadRemoval.perform(entries, store: downloadStore,
+                                       video: downloadService, audio: audioDownloadService, collection: clearAll, player: playerState)
     }
 
     private func retry(_ entry: DownloadedVideo) {
@@ -673,9 +656,9 @@ private struct DownloadTimestampLabel: View {
 }
 
 private func mediaThumbnail(entry: DownloadedVideo, width: CGFloat, height: CGFloat) -> some View {
-    AsyncImage(url: entry.thumbnailURL) { phase in
+    GatedAsyncImage(url: entry.thumbnailURL) { phase in
         if case .success(let image) = phase {
-            image.resizable().aspectRatio(contentMode: .fill)
+            image.resizable().iPocketTubeVideoPreviewAppearance().aspectRatio(contentMode: .fill)
         } else {
             Rectangle().foregroundStyle(iPocketTubeVisualTokens.panelElevated)
                 .overlay(Image(systemName: entry.kind == .audio ? "waveform" : "film").foregroundStyle(iPocketTubeVisualTokens.mintSoft))

@@ -30,9 +30,11 @@ struct ShortsCardView: View {
     var body: some View {
         ZStack(alignment: .bottom) {
             ThumbnailFillView(primaryURL: primaryURL, fallbackURLs: video.thumbnailFallbackURLs)
+                #if !os(iOS)
                 .saturation(store.settings.themeName.usesMonochromeThumbnails ? 0 : 1)
                 .contrast(store.settings.themeName.usesMonochromeThumbnails ? 1.06 : 1)
                 .colorMultiply(shortsThumbnailTint)
+                #endif
 
             // Dark gradient + title overlay at the bottom.
             LinearGradient(
@@ -44,7 +46,11 @@ struct ShortsCardView: View {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(video.title)
                         .font(.caption.weight(.medium))
+                        #if os(iOS)
+                        .foregroundStyle(YTColor.previewTitle)
+                        #else
                         .foregroundStyle(.white)
+                        #endif
                         .fixedSize(horizontal: false, vertical: true)
                     VideoPublicationLabel(video: video)
                         .foregroundStyle(.white.opacity(0.82))
@@ -205,6 +211,7 @@ struct ShortsCardView: View {
         }
     }
 
+    #if !os(iOS)
     private var shortsThumbnailTint: Color {
         switch store.settings.themeName {
         case .matrix:
@@ -216,4 +223,5 @@ struct ShortsCardView: View {
             return .white
         }
     }
+    #endif
 }

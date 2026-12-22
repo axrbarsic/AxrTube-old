@@ -112,6 +112,23 @@ struct VideoStateStoreTests {
         #expect(stateB?.position == 60)
     }
 
+    @Test("Passive route samples cannot erase a saved position, but an explicit reset can")
+    func passiveRouteCheckpointPreservesPosition() async {
+        let store = makeStore()
+        let id = "routePlayback"
+        await store.save(videoId: id, position: 42, duration: 100)
+        for unstable in [0.0, 0.6, -1.0, .nan] {
+            await store.savePassiveCheckpoint(videoId: id, position: unstable, duration: 100)
+            #expect(await store.state(for: id)?.position == 42)
+        }
+        await store.savePassiveCheckpoint(videoId: id, position: 41, duration: 0.7)
+        #expect(await store.state(for: id)?.position == 42)
+        await store.savePassiveCheckpoint(videoId: id, position: 44, duration: 100)
+        #expect(await store.state(for: id)?.position == 44)
+        await store.save(videoId: id, position: 0, duration: 100)
+        #expect(await store.state(for: id) == nil)
+    }
+
     @Test("Restore clamps a stale position to actual duration")
     func restoreClampsToDuration() async {
         let state = VideoStateStore.State(position: 90, watchedFraction: 0.45, duration: 200)

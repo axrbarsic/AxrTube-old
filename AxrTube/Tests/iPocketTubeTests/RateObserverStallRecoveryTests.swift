@@ -39,11 +39,14 @@ struct RateObserverStallRecoveryTests {
         #expect(ContiguousPlaybackBuffer.end(at: 0, ranges: [0...(.infinity), 0...4]) == 4)
     }
 
-    @Test @MainActor func duplicateAndStaleTriggersCannotReplaceCurrentWatcher() throws {
+    @Test @MainActor func duplicateAndStaleTriggersCannotReplaceCurrentWatcher() async throws {
         let vm = PlaybackViewModel()
-        let current = AVPlayerItem(asset: AVMutableComposition())
-        let stale = AVPlayerItem(asset: AVMutableComposition())
-        vm.player.replaceCurrentItem(with: current)
+        // Prepare both fixtures: the stale trigger must fail the identity gate,
+        // not silently pass this test because its status is still unknown.
+        let other = PlaybackViewModel()
+        let stale = try await readyItem(on: other)
+        let current = try await readyItem(on: vm)
+        defer { other.player.replaceCurrentItem(with: nil) }
         vm.audioInterruptionState.selectedItem()
         defer { vm.cancelStallRecovery() }
 
@@ -56,10 +59,9 @@ struct RateObserverStallRecoveryTests {
         #expect(!active.isCancelled)
     }
 
-    @Test @MainActor func aPauseCancelsRecoveryEvenWhenAnotherStallArrives() throws {
+    @Test @MainActor func aPauseCancelsRecoveryEvenWhenAnotherStallArrives() async throws {
         let vm = PlaybackViewModel()
-        let item = AVPlayerItem(asset: AVMutableComposition())
-        vm.player.replaceCurrentItem(with: item)
+        let item = try await readyItem(on: vm)
         vm.audioInterruptionState.selectedItem()
         defer { vm.cancelStallRecovery() }
 
@@ -77,8 +79,7 @@ struct RateObserverStallRecoveryTests {
 
     @Test @MainActor func oldCompletionCannotClearAReplacementOnTheSameItem() async throws {
         let vm = PlaybackViewModel()
-        let item = AVPlayerItem(asset: AVMutableComposition())
-        vm.player.replaceCurrentItem(with: item)
+        let item = try await readyItem(on: vm)
         vm.audioInterruptionState.selectedItem()
         defer { vm.cancelStallRecovery() }
 
@@ -103,10 +104,9 @@ struct RateObserverStallRecoveryTests {
         #expect(vm.exhaustiveRetryID == nil)
     }
 
-    @Test @MainActor func anEndedItemDoesNotStartStallRecovery() {
+    @Test @MainActor func anEndedItemDoesNotStartStallRecovery() async throws {
         let vm = PlaybackViewModel()
-        let item = AVPlayerItem(asset: AVMutableComposition())
-        vm.player.replaceCurrentItem(with: item)
+        let item = try await readyItem(on: vm)
         vm.audioInterruptionState.selectedItem()
         vm.videoEnded = true
         defer { vm.cancelStallRecovery() }
@@ -114,6 +114,30 @@ struct RateObserverStallRecoveryTests {
         vm.beginStallRecovery(item: item, source: "test video ended")
 
         #expect(vm.stallRecoveryTask == nil)
+    }
+
+    @Test @MainActor func unpreparedItemCannotStartRecovery() throws {
+        let vm = PlaybackViewModel()
+        let file = try #require(Bundle.module.url(forResource: "progressive-audio", withExtension: "m4a"))
+        let deferred = try DeferredAudioFixture(file: file)
+        let item = AVPlayerItem(asset: deferred.asset)
+        vm.player.replaceCurrentItem(with: item)
+        defer { deferred.release(); vm.player.replaceCurrentItem(with: nil) }
+        vm.audioInterruptionState.selectedItem()
+        #expect(item.status == .unknown)
+        vm.beginStallRecovery(item: item, source: "unprepared fixture")
+        #expect(vm.stallRecoveryTask == nil)
+    }
+
+    /// The watcher owns a ready item. Exercise the production gate with real
+    /// media, without a network request, timing sleeps or status overrides.
+    @MainActor private func readyItem(on vm: PlaybackViewModel) async throws -> AVPlayerItem {
+        let file = try #require(Bundle.module.url(forResource: "progressive-audio", withExtension: "m4a"))
+        let item = AVPlayerItem(url: file)
+        vm.player.replaceCurrentItem(with: item)
+        let status = await PlaybackViewModel.waitForPlaybackItemStatus(item)
+        try #require(status == .readyToPlay)
+        return item
     }
 
     private func decision(

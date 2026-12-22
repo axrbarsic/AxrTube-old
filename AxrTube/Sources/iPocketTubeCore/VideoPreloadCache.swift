@@ -211,7 +211,7 @@ public actor VideoPreloadCache {
     ) {
         // Global kill-switch: DebugFlags.cachingDisabled covers both the hardcoded flag
         // and the --uitesting-disable-prefetch launch argument.
-        if DebugFlags.cachingDisabled { return }
+        if DebugFlags.cachingDisabled || TrafficGate.isCombat { return }
         // Playlist IDs are not video IDs — skip them to avoid wasted /player calls.
         let isPlaylistId = videoId == "WL" || videoId == "LL" || videoId.hasPrefix("PL")
         if isPlaylistId { return }

@@ -29,11 +29,24 @@ public struct RSSParseResult: Sendable {
 ///   - `duration` / `lengthSeconds` — not available; left nil
 ///   - `isShort` — not detectable; left false
 public func parseYouTubeRSS(_ data: Data, channelId: String) -> RSSParseResult {
+    decodeYouTubeAtom(data, channelId: channelId).result
+}
+
+/// A truncated response or HTTP-200 HTML error page must never replace a good
+/// subscription snapshot. Other RSS callers can still explicitly accept partial results.
+func parseCompleteYouTubeRSS(_ data: Data, channelId: String) throws -> RSSParseResult {
+    let parsed = decodeYouTubeAtom(data, channelId: channelId)
+    guard parsed.complete else { throw LocalSubscriptionFeedIssue.invalidFeed }
+    return parsed.result
+}
+
+private func decodeYouTubeAtom(_ data: Data, channelId: String) -> (complete: Bool, result: RSSParseResult) {
     let delegate = RSSParserDelegate(channelId: channelId)
     let parser = XMLParser(data: data)
     parser.delegate = delegate
-    parser.parse()
-    return RSSParseResult(channelName: delegate.channelName, videos: delegate.videos)
+    let complete = parser.parse() && parser.parserError == nil && delegate.isAtomFeed
+        && delegate.entries == delegate.videos.count
+    return (complete, RSSParseResult(channelName: delegate.channelName, videos: delegate.videos))
 }
 
 // MARK: - RSSParserDelegate
@@ -43,6 +56,9 @@ private final class RSSParserDelegate: NSObject, XMLParserDelegate, @unchecked S
     let channelId: String
     private(set) var channelName: String?
     private(set) var videos: [Video] = []
+    private(set) var root: String?
+    private(set) var isAtomFeed = false
+    private(set) var entries = 0
 
     // Per-entry accumulator
     private var inEntry = false
@@ -79,9 +95,14 @@ private final class RSSParserDelegate: NSObject, XMLParserDelegate, @unchecked S
         attributes: [String: String] = [:]
     ) {
         currentText = ""
+        if root == nil {
+            root = elementName
+            isAtomFeed = elementName == "feed" && attributes["xmlns"] == "http://www.w3.org/2005/Atom"
+        }
 
         switch elementName {
         case "entry":
+            entries += 1
             inEntry = true
             currentVideoId = nil
             currentTitle = nil

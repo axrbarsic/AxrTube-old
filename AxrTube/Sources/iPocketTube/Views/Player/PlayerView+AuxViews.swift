@@ -117,7 +117,7 @@ struct CommentRowView: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
-            AsyncImage(url: comment.authorAvatarURL) { image in
+            GatedAsyncImage(url: comment.authorAvatarURL) { image in
                 image.resizable().scaledToFill()
             } placeholder: {
                 Circle().fill(Color.secondary.opacity(0.3))
@@ -211,10 +211,10 @@ struct EndCardButton: View {
             onSelect(card)
         } label: {
             ZStack(alignment: .bottom) {
-                AsyncImage(url: card.thumbnailURL) { phase in
+                GatedAsyncImage(url: card.thumbnailURL) { phase in
                     switch phase {
                     case .success(let image):
-                        image.resizable().scaledToFill()
+                        image.resizable().iPocketTubeVideoPreviewAppearance().scaledToFill()
                     default:
                         Color.gray.opacity(0.4)
                     }
@@ -268,6 +268,8 @@ struct AirPlayRoutePickerView: UIViewRepresentable {
 
     func makeUIView(context: Context) -> AVRoutePickerView {
         let picker = AVRoutePickerView()
+        picker.delegate = context.coordinator
+        picker.prioritizesVideoDevices = true
         picker.tintColor = tint
         picker.activeTintColor = UIColor.systemBlue
         // Set the identifier directly on the UIKit view so XCUITest can find it.
@@ -279,5 +281,19 @@ struct AirPlayRoutePickerView: UIViewRepresentable {
         return picker
     }
     func updateUIView(_ uiView: AVRoutePickerView, context: Context) { uiView.tintColor = tint }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    @MainActor final class Coordinator: NSObject, AVRoutePickerViewDelegate {
+        nonisolated func routePickerViewWillBeginPresentingRoutes(_ routePickerView: AVRoutePickerView) {
+            AudioDiagnostics.shared.record(event: "airplay.picker.open")
+        }
+
+        nonisolated func routePickerViewDidEndPresentingRoutes(_ routePickerView: AVRoutePickerView) {
+            // Dismissal also happens on Cancel. Only the system route
+            // observation can confirm a selection.
+            AudioDiagnostics.shared.record(event: "airplay.picker.closed")
+        }
+    }
 }
 #endif

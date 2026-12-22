@@ -1,4 +1,21 @@
 import SwiftUI
+import iPocketTubeCore
+
+extension Image {
+    /// An iPhone Matrix style for loaded static video art only. Keeping it on
+    /// Image leaves originals, placeholders, avatars and live player layers unfiltered.
+    @ViewBuilder func iPocketTubeVideoPreviewAppearance() -> some View {
+        #if os(iOS)
+        if YTTheme.isMatrix {
+            saturation(0).contrast(1.06).colorMultiply(YTTheme.matrixThumbnailTint)
+        } else {
+            self
+        }
+        #else
+        self
+        #endif
+    }
+}
 
 // MARK: - ThumbnailFillView
 //
@@ -15,39 +32,18 @@ struct ThumbnailFillView: View {
     var fallbackURLs: [URL] = []
 
     var body: some View {
-        #if os(iOS)
-        let matrix = YTTheme.isMatrix
-        #endif
         GeometryReader { geo in
             CachedRemoteImage(urls: [primaryURL].compactMap { $0 } + fallbackURLs) { image in
-                #if os(iOS)
-                if matrix {
-                    // «Матрица»: monochrome thumbnails tinted green, as originally.
-                    Image(uiImage: image)
-                        .resizable()
-                        .scaledToFill()
-                        .saturation(0)
-                        .contrast(1.06)
-                        .colorMultiply(YTTheme.matrixThumbnailTint)
-                        .frame(width: geo.size.width, height: geo.size.height)
-                        .clipped()
-                } else {
-                    thumbnail(image, size: geo.size)
-                }
-                #else
-                thumbnail(image, size: geo.size)
-                #endif
+                Image(uiImage: image)
+                    .resizable()
+                    .iPocketTubeVideoPreviewAppearance()
+                    .scaledToFill()
+                    .frame(width: geo.size.width, height: geo.size.height)
+                    .clipped()
             } placeholder: {
                 Color.secondary.opacity(0.15)
             }
         }
-    }
-    private func thumbnail(_ image: UIImage, size: CGSize) -> some View {
-        Image(uiImage: image)
-            .resizable()
-            .scaledToFill()
-            .frame(width: size.width, height: size.height)
-            .clipped()
     }
 }
 
@@ -60,6 +56,10 @@ struct CachedRemoteImage<Content: View, Placeholder: View>: View {
 
     @State private var image: UIImage?
     @State private var loadedKey: [URL] = []
+    @Environment(SettingsStore.self) private var store: SettingsStore?
+
+    /// Выключение боевого режима запускает пропущенную загрузку.
+    private struct Request: Equatable { let urls: [URL]; let isCombat: Bool }
 
     init(
         urls: [URL],
@@ -87,7 +87,7 @@ struct CachedRemoteImage<Content: View, Placeholder: View>: View {
                 placeholder()
             }
         }
-        .task(id: urls) {
+        .task(id: Request(urls: urls, isCombat: store?.settings.combatMode == true)) {
             if loadedKey != urls {
                 loadedKey = urls
                 image = urls.lazy.compactMap(RemoteImageLoader.shared.cached).first
@@ -130,6 +130,11 @@ final class RemoteImageLoader: @unchecked Sendable {
         memory.object(forKey: url as NSURL)
     }
 
+    /// Боевой режим включён: уже начатые загрузки тоже останавливаются.
+    func cancelTransfers() {
+        session.getAllTasks { $0.forEach { $0.cancel() } }
+    }
+
     func image(for url: URL) async -> UIImage? {
         if let hit = cached(url) { return hit }
         let task: Task<UIImage?, Never> = lock.withLock {
@@ -154,7 +159,8 @@ final class RemoteImageLoader: @unchecked Sendable {
     private func finish(_ url: URL, image: UIImage?) {
         lock.withLock {
             inFlight[url] = nil
-            if image == nil { failedAt[url] = Date() } else { failedAt[url] = nil }
+            // Отказ боевого режима не ошибка: после него ссылку надо пробовать сразу.
+            if image == nil, !TrafficGate.isCombat { failedAt[url] = Date() } else { failedAt[url] = nil }
         }
         if let image {
             let cost = Int(image.size.width * image.size.height * image.scale * image.scale * 4)
@@ -164,8 +170,10 @@ final class RemoteImageLoader: @unchecked Sendable {
 
     private func download(_ url: URL) async -> UIImage? {
         for attempt in 0..<3 {
+            let cacheOnly = TrafficGate.isCombat
             do {
-                let (data, response) = try await session.data(from: url)
+                let request = URLRequest(url: url, cachePolicy: cacheOnly ? .returnCacheDataDontLoad : .returnCacheDataElseLoad)
+                let (data, response) = try await session.data(for: request)
                 let status = (response as? HTTPURLResponse)?.statusCode ?? 200
                 // 404/410 are final (missing size variant); retry only transient errors.
                 if status == 404 || status == 410 { return nil }
@@ -173,7 +181,7 @@ final class RemoteImageLoader: @unchecked Sendable {
                     return await image.byPreparingForDisplay() ?? image
                 }
             } catch {
-                if (error as? URLError)?.code == .cancelled { return nil }
+                if cacheOnly || (error as? URLError)?.code == .cancelled { return nil }
             }
             try? await Task.sleep(for: .milliseconds(400 * (attempt + 1)))
         }
@@ -197,7 +205,7 @@ struct ThumbnailFillView: View {
 
     var body: some View {
         GeometryReader { geo in
-            AsyncImage(url: activeURL) { phase in
+            GatedAsyncImage(url: activeURL) { phase in
                 switch phase {
                 case .success(let img):
                     img.resizable()

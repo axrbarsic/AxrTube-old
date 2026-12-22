@@ -114,9 +114,6 @@ public struct SearchView: View {
         }
         #endif
         .task(id: vm.query) { await vm.updateSuggestions(for: vm.query) }
-        .task(id: store.settings.russianOnlySearchEnabled) {
-            vm.setRussianOnlySearchEnabled(store.settings.russianOnlySearchEnabled)
-        }
         .onChange(of: isSearchFocused) { _, focused in
             if focused { Task { await vm.updateSuggestions(for: vm.query) } }
         }
@@ -237,8 +234,8 @@ public struct SearchView: View {
                 iPocketTubeHaptics.shared.perform(.filterPresentation)
                 showFilterSheet = true
             } label: {
-                Image(systemName: vm.filter.isDefault && !store.settings.russianOnlySearchEnabled ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill")
-                    .foregroundStyle(store.settings.russianOnlySearchEnabled ? Color.accentColor : .secondary)
+                Image(systemName: vm.filter.isDefault ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill")
+                    .foregroundStyle(.secondary)
                     .frame(width: 44, height: 44)
             }
             .buttonStyle(.plain)
@@ -613,14 +610,6 @@ struct SearchFilterSheet: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section("Язык видео") {
-                    Toggle("Только русский", isOn: Binding(
-                        get: { store.settings.russianOnlySearchEnabled },
-                        set: { store.settings.russianOnlySearchEnabled = $0 }
-                    ))
-                    Text("Применяется к главной, рекомендациям и поиску. Неизвестный язык скрывается.")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
                 Section("Сортировать по") {
                     Picker("Сортировка", selection: $draft.sortOrder) {
                         ForEach(SearchFilter.SortOrder.allCases, id: \.self) { order in

@@ -123,6 +123,14 @@ public actor VideoStateStore: UserDefaultsBackedStore {
             prune()
         }
         persist()
+        NotificationCenter.default.post(name: .videoStateDidChange, object: videoId)
+    }
+
+    /// Lifecycle samples are observations, not deliberate resets. AVPlayer can
+    /// report a near-zero time while an existing AirPlay route reconnects.
+    public func savePassiveCheckpoint(videoId: String, position: TimeInterval, duration: TimeInterval) {
+        guard position.isFinite, duration.isFinite, min(position, duration) >= 1 else { return }
+        save(videoId: videoId, position: position, duration: duration)
     }
 
     public func restoredPosition(for videoId: String, actualDuration: TimeInterval) -> TimeInterval {

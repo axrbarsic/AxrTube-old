@@ -177,17 +177,19 @@ struct YTWatchDetails: View {
                 actions.downloadVideo()
             }
         case .saving(let fraction):
+            let progress = fraction.isFinite ? min(max(fraction, 0), 0.99) : 0
+            let percent = Int((progress * 100).rounded(.down))
             Button { confirmRemove = true } label: {
                 HStack(spacing: 6) {
                     ZStack {
                         Circle().stroke(YTColor.divider, lineWidth: 2.5)
-                        Circle().trim(from: 0, to: max(0.02, fraction))
+                        Circle().trim(from: 0, to: progress)
                             .stroke(YTProgressLayers.cacheColor, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
                             .rotationEffect(.degrees(-90))
-                            .animation(.linear(duration: 0.2), value: fraction)
+                            .animation(.linear(duration: 0.2), value: progress)
                     }
                     .frame(width: 16, height: 16)
-                    Text("\(Int((fraction * 100).rounded(.down)))%")
+                    Text(percent > 0 ? "\(percent)%" : "В очереди")
                         .font(.system(size: 14, weight: .medium).monospacedDigit())
                 }
                 .foregroundStyle(YTColor.primaryText)
@@ -196,7 +198,7 @@ struct YTWatchDetails: View {
                 .background(YTColor.chip, in: Capsule())
             }
             .buttonStyle(YTPressStyle())
-            .accessibilityLabel("Скачивается, \(Int(fraction * 100)) процентов")
+            .accessibilityLabel(percent > 0 ? "Сохранено \(percent) процентов, ещё не готово" : "Сохранение в очереди")
         case .saved:
             Button { confirmRemove = true } label: {
                 chipLabel("bookmark.fill", "Сохранено").background(YTColor.chip, in: Capsule())
@@ -230,8 +232,7 @@ struct YTWatchDetails: View {
     private var metaLine: String {
         var parts: [String] = []
         if let views = video.viewCount { parts.append(YouTubeMetaFormatter.views(views)) }
-        let published = VideoPublicationFormatter.string(for: video)
-        if !published.isEmpty { parts.append(published) }
+        if let published = VideoPublicationFormatter.knownString(for: video) { parts.append(published) }
         return parts.joined(separator: "  ")
     }
 

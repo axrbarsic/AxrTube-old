@@ -46,10 +46,10 @@ struct TOSMiniPlayerView: View {
                     // The same WKWebView remains attached while playback is minimized.
                     TOSMiniPlayerLayerView(webView: webView)
                 } else if let thumb = tosState.currentVideo?.thumbnailURL {
-                    AsyncImage(url: thumb) { phase in
+                    GatedAsyncImage(url: thumb) { phase in
                         switch phase {
                         case .success(let image):
-                            image.resizable().scaledToFill()
+                            image.resizable().iPocketTubeVideoPreviewAppearance().scaledToFill()
                         default:
                             Color.gray.opacity(0.3)
                         }

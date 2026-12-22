@@ -14,21 +14,35 @@ struct YTVideoCard: View {
 
     @Environment(AuthService.self) private var authService
     @Environment(SettingsStore.self) private var store
-    @State private var progress: Double?
+    @State private var saved: VideoStateStore.State?
 
     var body: some View {
         Button {
             iPocketTubeHaptics.shared.perform(.contentSelection)
             onSelect()
         } label: {
-            switch style {
+            if store.settings.combatMode {
+                YTCombatCard(title: displayTitle, meta: metaLine, watched: watched) {
+                    durationBadge
+                } menu: {
+                    YTVideoMenu(video: video, currentPlaylistId: currentPlaylistId)
+                }
+            } else {
+                switch style {
             case .large: largeLayout
             case .row: rowLayout
+                }
             }
         }
         .buttonStyle(YTPressStyle())
-        .task(id: video.id) {
-            progress = await VideoStateStore.shared.state(for: video.id)?.watchedFraction
+        .onReceive(NotificationCenter.default.publisher(for: .videoStateDidChange).receive(on: RunLoop.main)) { note in
+            guard note.object as? String == video.id else { return }
+            Task { saved = await VideoStateStore.shared.state(for: video.id) }
+        }
+        .task(id: "\(video.id)-\(store.settings.combatMode)") {
+            // Прогресс лежит на телефоне, поэтому нужен и в боевом режиме.
+            saved = await VideoStateStore.shared.state(for: video.id)
+            guard !store.settings.combatMode else { return }
             // Warm stream data while the card is on screen so the tap starts instantly.
             await VideoPreloadCache.shared.prefetch(
                 videoId: video.id,
@@ -123,17 +137,10 @@ struct YTVideoCard: View {
 
     @ViewBuilder
     private var progressBar: some View {
-        if let fraction = progress ?? video.watchProgress, fraction > 0.01 {
-            GeometryReader { geo in
-                ZStack(alignment: .leading) {
-                    Rectangle().fill(.white.opacity(0.35))
-                    Rectangle().fill(YTColor.brandRed)
-                        .frame(width: geo.size.width * min(fraction, 1))
-                }
-            }
-            .frame(height: 3)
-        }
+        if let watched { YTWatchedBar(fraction: watched.fraction) }
     }
+
+    private var watched: WatchedProgress? { WatchedProgress(local: saved, video: video) }
 
     private var displayTitle: String {
         if store.settings.deArrowEnabled, let title = video.deArrowTitle, !title.isEmpty { return title }
@@ -141,7 +148,7 @@ struct YTVideoCard: View {
     }
 
     private var metaLine: String {
-        YouTubeMetaFormatter.metaLine(for: video, published: VideoPublicationFormatter.string(for: video))
+        YouTubeMetaFormatter.metaLine(for: video, published: VideoPublicationFormatter.knownString(for: video))
     }
 }
 
@@ -181,7 +188,7 @@ struct YTCardAvatar: View {
         .buttonStyle(.plain)
         .accessibilityLabel(video.channelTitle)
         .task(id: video.channelId) {
-            guard video.channelAvatarURL == nil, let id = video.channelId, !id.isEmpty, !id.hasPrefix("@") else { return }
+            guard !TrafficGate.isCombat, video.channelAvatarURL == nil, let id = video.channelId, !id.isEmpty, !id.hasPrefix("@") else { return }
             let api = api
             url = await ChannelAvatarCache.shared.avatar(for: id) {
                 try? await api.fetchChannelThumbnailURL(channelId: id)

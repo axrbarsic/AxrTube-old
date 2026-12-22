@@ -191,6 +191,9 @@ public struct VideoFormat: Identifiable, Hashable, Sendable {
     public var mimeType: String
     public var url: URL?
     public var bitrate: Int?
+    public var audioTrackID: String?
+    public var audioTrackName: String?
+    public var audioIsDefault = false
 
     public init(id: UUID = UUID(), itag: Int? = nil, label: String, width: Int, height: Int, fps: Int, mimeType: String, url: URL? = nil, bitrate: Int? = nil) {
         self.id = id

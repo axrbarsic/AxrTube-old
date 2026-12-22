@@ -9,40 +9,68 @@ import iPocketTubeCore
 final class SavedStreamService {
     static let shared = SavedStreamService()
 
-    private(set) var watchLater: [Video] = []
-    private(set) var isSyncing = false
-    private(set) var syncError: Error?
+    enum LocalSaveResult: Equatable {
+        case ready(audioOnly: Bool), queued(audioOnly: Bool), failed, superseded
+
+        var message: String? {
+            switch self {
+            case .ready(audioOnly: true): "Звук сохранён и доступен без интернета"
+            case .ready(audioOnly: false): "Видео сохранено и доступно без интернета"
+            case .queued(audioOnly: true): "Сохранение звука в очереди"
+            case .queued(audioOnly: false): "Сохранение видео в очереди"
+            case .failed: "Не удалось начать сохранение"
+            case .superseded: nil
+            }
+        }
+
+        fileprivate var accepted: Bool {
+            switch self {
+            case .ready, .queued: true
+            case .failed, .superseded: false
+            }
+        }
+    }
+
+    private let remoteState: SavedWatchLaterState
+    var watchLater: [Video] { remoteState.videos }
+    var isSyncing: Bool { remoteState.loading }
+    var syncError: Error? { remoteState.error }
+    var hasMoreWatchLater: Bool { remoteState.hasMore }
 
     private let library: PinnedStreamLibrary
     private let completer: PinnedStreamCompleter
     private let defaults: UserDefaults
     private var configured = false
-    private var api: InnerTubeAPI?
     private var settings: () -> AppSettings = { AppSettings() }
-    private var auth: () -> AuthSessionSnapshot = { .signedOut(generation: 0) }
-    private var acceptedGeneration: UInt64?
-    private var lastSync: Date?
-    private var syncTask: Task<Void, Never>?
-    private var mutations: [String: (id: UUID, task: Task<Void, Never>)] = [:]
-    private var mutationRevision: UInt = 0
+    private let coverage: SavedWatchedCoverage
+    private let clock: () -> Double
+    private var activePlaybackID: String?
+    private var autoDeleteEpoch: UInt = 0
     private var pendingAutoDelete: [String: Date] = [:]
     private var excludedFromAutoDownload: Set<String>
+    private var localWork: [String: (id: UUID, task: Task<Void, Never>)] = [:]
 
     private static let exclusionsKey = "axr.savedStreams.explicitlyRemoved"
     static let autoDownloadLimit = 8
 
     init(library: PinnedStreamLibrary = .shared, completer: PinnedStreamCompleter = .shared,
-         defaults: UserDefaults = .standard) {
+         defaults: UserDefaults = .standard, settings: @escaping () -> AppSettings = { AppSettings() },
+         clock: @escaping () -> Double = { ProcessInfo.processInfo.systemUptime },
+         remoteState: SavedWatchLaterState = SavedWatchLaterState()) {
         self.library = library
         self.completer = completer
         self.defaults = defaults
+        self.settings = settings
+        self.clock = clock
+        self.remoteState = remoteState
+        coverage = SavedWatchedCoverage(defaults: defaults)
         excludedFromAutoDownload = Set(defaults.stringArray(forKey: Self.exclusionsKey) ?? [])
     }
 
     func start(api: InnerTubeAPI, settings: @escaping () -> AppSettings, auth: @escaping () -> AuthSessionSnapshot) {
-        self.api = api
         self.settings = settings
-        self.auth = auth
+        remoteState.remote = api
+        remoteState.auth = auth
         authenticationChanged()
         if !configured {
             configured = true
@@ -54,7 +82,7 @@ final class SavedStreamService {
                         "User-Agent": InnerTubeClients.Web.userAgent,
                         "Origin": "https://www.youtube.com",
                         "Referer": "https://www.youtube.com/",
-                    ])
+                    ], fileMaster: DirectFileHLS.master(formats: info.formats))
                 }
                 await library.validateCompleted()
                 self?.resume()
@@ -66,31 +94,22 @@ final class SavedStreamService {
     }
 
     func authenticationChanged() {
-        let snapshot = auth()
-        guard resetRemoteStateIfNeeded(snapshot) else { return }
+        let snapshot = remoteState.auth()
+        guard remoteState.activate(snapshot) else { return }
         if snapshot.isSignedIn { Task { await syncWatchLater() } }
     }
 
-    private func resetRemoteStateIfNeeded(_ snapshot: AuthSessionSnapshot) -> Bool {
-        guard acceptedGeneration != snapshot.generation else { return false }
-        acceptedGeneration = snapshot.generation
-        watchLater = []
-        lastSync = nil
-        syncError = nil
-        isSyncing = false
-        syncTask?.cancel()
-        syncTask = nil
-        mutations.values.forEach { $0.task.cancel() }
-        mutations.removeAll()
-        mutationRevision &+= 1
-        return true
+    func reconcileTrafficMode() async {
+        if settings().combatMode { await completer.suspendTransfers() }
+        if !settings().combatMode { resume() }
     }
 
     func resume() {
-        guard !library.pending.isEmpty else { return }
+        guard configured, !settings().combatMode, !library.pending.isEmpty else { return }
         Task { [weak self, library, completer] in
+            guard self?.settings().combatMode == false else { return }
             await completer.startVerified(
-                pending: { await library.pending },
+                pending: { @MainActor [weak self] in self?.settings().combatMode == false ? library.pending : [] },
                 allowsMobileVideo: { @MainActor [weak self] in
                     guard let self else { return false }
                     return !self.settings().downloadsWiFiOnly
@@ -105,45 +124,68 @@ final class SavedStreamService {
     func isSaved(_ videoID: String) -> Bool { library.entry(videoID) != nil }
 
     /// Explicit Save keeps the video on this phone and adds it to Watch Later.
-    func save(_ video: Video, audioOnly: Bool, cachedFraction: Double = 0, isComplete: Bool = false) {
-        _ = resetRemoteStateIfNeeded(auth())
+    func save(_ video: Video, audioOnly: Bool, onResult: ((LocalSaveResult) -> Void)? = nil) {
+        let snapshot = remoteState.auth()
+        remoteState.activate(snapshot)
         setExcluded(video.id, false)
-        keepOnPhone(video, audioOnly: audioOnly, cachedFraction: cachedFraction, isComplete: isComplete)
-        if !watchLater.contains(where: { $0.id == video.id }) {
-            mutateWatchLater(video.id, adding: video)
+        keepOnPhone(video, audioOnly: audioOnly) { [weak self] result in
+            if let self, result.accepted, remoteState.isCurrent(snapshot) {
+                remoteState.request(video.id, video: video)
+            }
+            onResult?(result)
         }
     }
 
     /// The download action on a remote-only row has no remote side effect.
-    func download(_ video: Video) {
+    func download(_ video: Video, onResult: ((LocalSaveResult) -> Void)? = nil) {
         setExcluded(video.id, false)
-        keepOnPhone(video, audioOnly: wantsAudioOnlyDownload)
+        keepOnPhone(video, audioOnly: wantsAudioOnlyDownload, onResult: onResult)
     }
 
-    private func keepOnPhone(_ video: Video, audioOnly: Bool, cachedFraction: Double = 0, isComplete: Bool = false) {
-        Task {
-            await library.pin(video, progress: cachedFraction, isComplete: isComplete, audioOnly: audioOnly,
-                              whileAuthorized: { !self.excludedFromAutoDownload.contains(video.id) })
-            resume()
+    private func keepOnPhone(_ video: Video, audioOnly: Bool, onResult: ((LocalSaveResult) -> Void)?) {
+        let id = video.id
+        pendingAutoDelete[id] = nil // an explicit re-save must survive old cleanup
+        enqueueLocal(id) { eligible in
+            let authorized = { @MainActor in eligible() && !self.excludedFromAutoDownload.contains(id) }
+            guard authorized() else { onResult?(.superseded); return }
+            if self.library.entry(id) == nil {
+                await self.library.pin(video, progress: 0, isComplete: false, audioOnly: audioOnly, whileAuthorized: authorized)
+            }
+            guard authorized() else { onResult?(.superseded); return }
+            guard let entry = self.library.entry(id) else { onResult?(.failed); return }
+            if entry.isComplete { onResult?(.ready(audioOnly: entry.isAudioOnly)) }
+            else { self.resume(); onResult?(.queued(audioOnly: entry.isAudioOnly)) }
         }
     }
 
-    /// Explicit removal from the combined list: phone and, if known, Watch Later.
+    /// Only an explicit combined-list removal changes Watch Later. Whether a
+    /// video exists on a later page must not be guessed from currently shown rows.
     func remove(_ videoID: String) {
-        _ = resetRemoteStateIfNeeded(auth())
         removeLocal(videoID)
-        if watchLater.contains(where: { $0.id == videoID }) || mutations[videoID] != nil {
-            mutateWatchLater(videoID, adding: nil)
-        }
+        remoteState.request(videoID, video: nil)
     }
 
-    /// Local removals must not delete from Watch Later or immediately repin the
-    /// same item on the next sync. An explicit download clears this exclusion.
     func removeLocal(_ videoID: String) {
         setExcluded(videoID, true)
         pendingAutoDelete[videoID] = nil
-        Task { await library.remove(videoID) }
+        coverage.forget(videoID)
+        enqueueLocal(videoID) { current in
+            _ = await self.library.remove(videoID, whileAuthorized: current)
+        }
     }
+
+    private typealias CurrentOperation = @MainActor () -> Bool
+    private func enqueueLocal(_ id: String, work: @escaping @MainActor (@escaping CurrentOperation) async -> Void) {
+        let prior = localWork[id]?.task, operation = UUID()
+        let task = Task { @MainActor in
+            await prior?.value
+            await work { self.localWork[id]?.id == operation }
+            if self.localWork[id]?.id == operation { self.localWork[id] = nil }
+        }
+        localWork[id] = (operation, task)
+    }
+
+    func waitForLocalOperation(_ id: String) async { await localWork[id]?.task.value }
 
     private func setExcluded(_ videoID: String, _ excluded: Bool) {
         if excluded { excludedFromAutoDownload.insert(videoID) }
@@ -157,100 +199,74 @@ final class SavedStreamService {
                                                 onMobileNetwork: NetworkPathObserver.shared.isMobile, videoRequested: false)
     }
 
-    func playbackProgress(videoID: String, time: Double, duration: Double) {
-        guard duration > 30, time / duration >= 0.92,
-              let entry = library.entry(videoID), entry.watchedAt == nil else { return }
-        library.markWatched(videoID)
-        // Removing mid-play would cut off the ending.
-        if settings().deleteSavedAfterWatching { pendingAutoDelete[videoID] = entry.pinnedAt }
+    func playbackProgress(videoID: String, time: Double, duration: Double, rate: Double, transport: UInt, isPlaying: Bool) {
+        if !settings().deleteSavedAfterWatching, !pendingAutoDelete.isEmpty { autoDeleteDisabled() }
+        guard activePlaybackID == videoID, let entry = library.entry(videoID) else { return }
+        if coverage.sample(id: videoID, pin: entry.pinnedAt, time: time, duration: duration, rate: rate,
+                           transport: transport, playing: isPlaying, clock: clock()) {
+            library.markWatched(videoID)
+            if settings().deleteSavedAfterWatching { pendingAutoDelete[videoID] = entry.pinnedAt }
+        }
     }
 
-    func playbackMoved(from videoID: String?) {
-        guard let videoID, let pinDate = pendingAutoDelete.removeValue(forKey: videoID),
-              library.entry(videoID)?.pinnedAt == pinDate else { return }
-        removeLocal(videoID)
+    func playbackDiscontinuity(videoID: String?) {
+        if videoID == activePlaybackID { coverage.interrupt() }
+    }
+
+    func autoDeleteDisabled() {
+        autoDeleteEpoch &+= 1
+        pendingAutoDelete.removeAll()
+    }
+
+    func playbackMoved(from oldID: String?, to newID: String?) {
+        guard oldID != newID else { return }
+        let former = activePlaybackID
+        activePlaybackID = newID
+        coverage.leave()
+        guard let id = oldID, id == former, let pin = pendingAutoDelete.removeValue(forKey: id),
+              settings().deleteSavedAfterWatching else { return }
+        let epoch = autoDeleteEpoch
+        enqueueLocal(id) { current in
+            let allowed = { @MainActor in
+                current() && self.autoDeleteEpoch == epoch && self.activePlaybackID != id
+                    && self.settings().deleteSavedAfterWatching
+            }
+            if await self.library.remove(id, expectedPin: pin, whileAuthorized: allowed), current() {
+                self.setExcluded(id, true)
+                self.coverage.forget(id)
+            }
+        }
     }
 
     func syncWatchLater(force: Bool = false) async {
-        let snapshot = auth()
-        _ = resetRemoteStateIfNeeded(snapshot)
-        guard snapshot.isSignedIn, let api else { return }
-        if let syncTask { await syncTask.value; return }
-        if !force, let lastSync, Date().timeIntervalSince(lastSync) < 120 { return }
-        isSyncing = true
-        syncError = nil
-        let task = Task { [weak self] in
-            guard let self else { return }
-            await self.fetchWatchLater(api: api, snapshot: snapshot)
-        }
-        syncTask = task
-        await task.value
+        let snapshot = remoteState.auth()
+        await remoteState.sync(force: force)
+        await autoPinFirstRows(snapshot)
     }
 
-    private func fetchWatchLater(api: InnerTubeAPI, snapshot: AuthSessionSnapshot) async {
-        defer {
-            if isCurrent(snapshot) { isSyncing = false; syncTask = nil }
-        }
-        let expectedRevision = mutationRevision
-        await api.applyAuthSnapshot(snapshot)
-        guard isCurrent(snapshot), !Task.isCancelled else { return }
-        do {
-            let group = try await api.fetchWatchLaterPage(expectedAuthGeneration: snapshot.generation)
-            guard isCurrent(snapshot), !Task.isCancelled, expectedRevision == mutationRevision else { return }
-            lastSync = Date()
-            var seen = Set<String>()
-            watchLater = group.videos.filter { !$0.id.isEmpty && seen.insert($0.id).inserted }
-            guard settings().watchLaterAutoDownload else { return }
-            let audioOnly = wantsAudioOnlyDownload
-            for video in watchLater.prefix(Self.autoDownloadLimit) {
-                let eligible: @MainActor @Sendable () -> Bool = {
-                    self.isCurrent(snapshot) && !Task.isCancelled && self.settings().watchLaterAutoDownload
-                        && !self.excludedFromAutoDownload.contains(video.id)
-                }
-                guard isCurrent(snapshot), !Task.isCancelled else { return }
-                await library.pin(video, progress: 0, isComplete: false, audioOnly: audioOnly, whileAuthorized: eligible)
-            }
-            resume()
-        } catch {
-            if isCurrent(snapshot), !Task.isCancelled { syncError = error }
-        }
+    func retryWatchLater() async {
+        let snapshot = remoteState.auth()
+        await remoteState.retry()
+        await autoPinFirstRows(snapshot)
     }
 
-    private func mutateWatchLater(_ videoID: String, adding video: Video?) {
-        let snapshot = auth()
-        guard snapshot.isSignedIn, let api else { return }
-        let previous = mutations[videoID]?.task
-        let mutationID = UUID()
-        mutationRevision &+= 1
-        lastSync = nil
-        syncError = nil
-        let task = Task { [weak self] in
-            await previous?.value
-            guard let self, self.isCurrent(snapshot), !Task.isCancelled else { return }
-            defer {
-                if self.mutations[videoID]?.id == mutationID { self.mutations[videoID] = nil }
-            }
-            await api.applyAuthSnapshot(snapshot)
-            guard self.isCurrent(snapshot), !Task.isCancelled else { return }
-            do {
-                if video != nil {
-                    try await api.addToWatchLater(videoId: videoID, expectedAuthGeneration: snapshot.generation)
-                } else {
-                    try await api.removeFromWatchLater(videoId: videoID, expectedAuthGeneration: snapshot.generation)
-                }
-                guard self.isCurrent(snapshot), !Task.isCancelled else { return }
-                self.mutationRevision &+= 1
-                self.lastSync = nil
-                self.watchLater.removeAll { $0.id == videoID }
-                if let video { self.watchLater.insert(video, at: 0) }
-            } catch {
-                if self.isCurrent(snapshot), !Task.isCancelled { self.syncError = error }
-            }
-        }
-        mutations[videoID] = (mutationID, task)
-    }
+    func loadMoreWatchLater() async { await remoteState.loadMore() }
 
-    private func isCurrent(_ snapshot: AuthSessionSnapshot) -> Bool {
-        acceptedGeneration == snapshot.generation && auth().generation == snapshot.generation
+    /// Paging metadata never starts bulk media downloads. Only the first eight
+    /// confirmed entries are eligible, matching the existing opt-in policy.
+    private func autoPinFirstRows(_ snapshot: AuthSessionSnapshot) async {
+        guard !settings().combatMode else { return }
+        guard settings().watchLaterAutoDownload, remoteState.isCurrent(snapshot), !Task.isCancelled else { return }
+        let audioOnly = wantsAudioOnlyDownload
+        for video in watchLater.prefix(Self.autoDownloadLimit) {
+            let eligible = { @MainActor in
+                self.remoteState.isCurrent(snapshot) && !Task.isCancelled && self.settings().watchLaterAutoDownload
+                    && !self.excludedFromAutoDownload.contains(video.id) && self.localWork[video.id] == nil
+            }
+            guard remoteState.isCurrent(snapshot), !Task.isCancelled else { return }
+            guard eligible(), library.entry(video.id) == nil else { continue }
+            await library.pin(video, progress: 0, isComplete: false, audioOnly: audioOnly, whileAuthorized: eligible)
+        }
+        resume()
     }
 }

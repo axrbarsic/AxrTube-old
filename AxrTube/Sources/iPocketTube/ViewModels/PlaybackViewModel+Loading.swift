@@ -16,14 +16,9 @@ extension PlaybackViewModel {
         selectVideo(video, recordHistory: true)
     }
 
-    func selectVideo(_ video: Video, recordHistory: Bool) {
+    func selectVideo(_ video: Video, recordHistory: Bool, switchingAt: TimeInterval? = nil) {
         playerLog.notice("[load] load() called — id=\(video.id) currentVideo=\(self.currentVideo?.id ?? "nil") isLoading=\(self.isLoading) player.item=\(self.player.currentItem != nil)")
         playerLog.notice("[benchmark] load started — videoId=\(video.id) title=\(video.title)")
-        videoLoadStartedAt = Date()
-        lastSuccessfulStreamType = "unknown"
-        timeToPlayMs = 0
-        timeToHighQualityMs = 0
-        cacheStatusSummary = ""
         if currentVideo?.id == video.id, !isLoading {
             playerLog.notice("[load] re-opening same video \(video.id) — stop() may have deactivated AVAudioSession")
         } else if let prev = currentVideo, prev.id != video.id, !isLoading {
@@ -33,13 +28,21 @@ extension PlaybackViewModel {
         // SwiftUI can trigger load() multiple times during a single navigation (e.g.
         // selectedVideo binding re-evaluated while a queue autoplay is in flight).
         // Each duplicate spawns its own loadAsync → its own Crashlytics event storm.
-        if currentVideo?.id == video.id, isLoading {
+        if switchingAt == nil, currentVideo?.hasSamePlaybackSource(as: video) == true, isLoading {
             playerLog.notice("[load] already loading \(video.id) — ignoring duplicate call")
             return
         }
+        if currentVideo?.id != video.id { TrafficMeter.shared.startVideo() }
+        videoLoadStartedAt = Date()
+        lastSuccessfulStreamType = "unknown"
+        timeToPlayMs = 0
+        timeToHighQualityMs = 0
+        cacheStatusSummary = ""
         invalidatePlaybackWork()
         let generation = playbackGeneration
-        audioInterruptionState.selectedItem()
+        modeResumePosition = switchingAt
+        mobilePath.reset()
+        if switchingAt == nil { audioInterruptionState.selectedItem() }
         // A cancelled quality swap belongs to the old video, not the new clock.
         isQualityChangePending = false
         #if canImport(WebKit)
@@ -68,6 +71,7 @@ extension PlaybackViewModel {
         // Expected: <0.1s in-app → ~0.5s reported (XCTest polling overhead only).
         if let parked = parkedVideoId,
            parked == video.id,
+           currentVideo?.hasSamePlaybackSource(as: video) == true,
            let parkedItem = player.currentItem,
            parkedItem.status == .readyToPlay {
             playerLog.notice("[fix12] same-video re-open — reusing parked AVPlayerItem for \(video.id)")
@@ -87,6 +91,7 @@ extension PlaybackViewModel {
             wasPlayingBeforeSuspend = false
             setupRateObserver()
             observeItemLifecycle(parkedItem)
+            applyAudioOnlyDecision()
             #if canImport(UIKit)
             setupRemoteCommandCenter()
             UIApplication.shared.isIdleTimerDisabled = true
@@ -149,6 +154,8 @@ extension PlaybackViewModel {
         if recordHistory, let prev = currentVideo, prev.id != video.id {
             history.append(prev)
         }
+        if currentVideo?.id != video.id { returnFromExternalVideoID = nil }
+        moveWatchedOwner(to: video.id)
         currentVideo = video
         _ = captionsManager.beginPlaybackItem(
             video.id,
@@ -224,8 +231,17 @@ extension PlaybackViewModel {
     /// Resets the retry guard and reloads the current video from scratch.
     public func retryLoad() {
         guard let video = currentVideo else { return }
+        // «Повторить» продолжает с места остановки, а не с последней записи истории.
+        if settings.combatMode, !video.isLive {
+            let position = pendingSeekTarget ?? savedPositionToRestore ?? currentTime
+            modeResumePosition = position > 0 ? position : modeResumePosition
+        }
         invalidatePlaybackWork()
         let generation = playbackGeneration
+        audioInterruptionState.selectedItem()
+        parkedVideoId = nil
+        videoLoadStartedAt = Date()
+        timeToPlayMs = 0
         qualityManager.cancel()
         detachItemLifecycle()
         isQualityChangePending = false
@@ -246,37 +262,55 @@ extension PlaybackViewModel {
     /// Reactivates the AVAudioSession and resumes the player if it was playing
     /// before the interruption/background transition.
     public func handleForeground() {
-        Task { await HLSCachingProxy.shared.ensureServerAlive() }
         playbackSceneState = .active
-        guard player.currentItem != nil else { return }
+        if resumeCombatIfIdle(userInitiated: false) { return }
+        guard let item = player.currentItem, parkedVideoId == nil else { return }
+        setupRateObserver()
+        if itemLifecycleTask == nil { observeItemLifecycle(item) }
+        if currentItemIsProxied { Task { await HLSCachingProxy.shared.ensureServerAlive() } }
         synchronizePlaybackTimeFromPlayer(reason: "foreground")
         #if canImport(UIKit)
         _ = audioInterruptionState.enteredForeground()
         AudioDiagnostics.shared.record(
             event: "lifecycle.foreground",
-            decision: isPlaying ? "playIntent" : "pausedIntent",
+            decision: audioInterruptionState.userWantsPlayback ? "playIntent" : "pausedIntent",
             player: player,
             recoveryGeneration: audioInterruptionGeneration
         )
+        if reconcileForegroundAirPlayHint() { return }
         guard !isHandlingAudioInterruption,
               !audioInterruptionState.mediaServicesAreLost else { return }
         #endif
-        // Resume only if we consider ourselves to be in playing state.
-        // isPlaying is kept in sync with player.rate via KVO, so this only fires
-        // when the player was paused while still intending to play (e.g. background transition).
-        if isPlaying && !videoEnded && player.rate == 0 {
-            #if canImport(UIKit)
-            guard Self.activatePlaybackAudioSession(reason: "foreground transition") else {
-                isPlaying = false
-                updateNowPlayingPlayback()
+        guard !videoEnded, !isQualityChangePending, audioInterruptionState.allowsAutomaticPlayback else { return }
+        #if canImport(UIKit)
+        if hasAirPlayAudioOutput, item.status == .readyToPlay {
+            // Foreground can arrive during the rate observer's causal window.
+            // Returning to the app is not affirmative permission to turn an
+            // unexplained AirPlay pause into a new start or a recovery watch.
+            if remotePauseClassificationID != nil { return }
+            let decision = AirPlayZeroRatePolicy.decide(
+                airPlayAudioOutput: true, itemReady: true, timeControl: player.timeControlStatus,
+                waitingReason: player.reasonForWaitingToPlay, bufferIsEmpty: item.isPlaybackBufferEmpty,
+                recentMatchingStall: hasRecentAirPlayBufferStall(for: item)
+            )
+            if player.timeControlStatus == .paused && decision == .preserveUnattributedPause {
+                // KVO may have been superseded by a route change. The next
+                // tap must be Play, not a second Pause against a silent item.
+                if isPlaying, player.rate == 0, !isLoading, !isSwappingItem,
+                   !isScrubbing, pendingSeekTarget == nil {
+                    performUnattributedAirPlayPause(item: item)
+                }
                 return
             }
-            _ = resumeAudiblePlayback(reason: "foreground transition")
-            #else
-            player.rate = Float(settings.playbackSpeed)
-            #endif
-            playerLog.notice("[handleForeground] resumed player after foreground transition")
         }
+        #endif
+        // Player rate may remain nonzero while the renderer/loopback stream is
+        // stalled. Require real media-clock progress even in that case, without
+        // starting a video that was explicitly paused before backgrounding.
+        if player.timeControlStatus == .paused {
+            requestPlaybackStart(expectedItem: item, reason: "foreground transition")
+        }
+        watchPlaybackProgress(of: item, timeout: startupTimeout)
     }
 
     /// Scene inactivity is commonly the first phase of pressing the side button.
@@ -284,6 +318,9 @@ extension PlaybackViewModel {
     /// or Now Playing reset is allowed here.
     public func handleSceneInactive() {
         playbackSceneState = .inactive
+        #if canImport(UIKit)
+        noteAirPlayTimelineTransition()
+        #endif
         synchronizePlaybackTimeFromPlayer(reason: "scene inactive")
         #if canImport(UIKit)
         AudioDiagnostics.shared.record(
@@ -301,6 +338,9 @@ extension PlaybackViewModel {
     /// Pauses playback when the user has disabled background audio.
     public func handleBackground() {
         playbackSceneState = .background
+        #if canImport(UIKit)
+        noteAirPlayTimelineTransition()
+        #endif
         synchronizePlaybackTimeFromPlayer(reason: "background")
         #if canImport(UIKit)
         let action = audioInterruptionState.enteredBackground(
@@ -426,7 +466,7 @@ extension PlaybackViewModel {
         stallCount = 0
         firstRapidStallTime = nil
         cancelStallRecovery()
-        isAudioOnlyMode = video.localMediaKind == .audio || wantsAudioOnly(video)
+        applyAudioOnlyDecision()
         needsQuickStartup = true
         // Note: isLoading = false is set in the AVPlayerItem .readyToPlay observer so the
         // spinner stays visible until the first frame is actually ready. It was previously
@@ -442,7 +482,7 @@ extension PlaybackViewModel {
         // during which PlayerRemoteXPC reports err=-12860/-12785 and the widget is absent.
         setupRemoteCommandCenter()
         if audioInterruptionState.allowsAutomaticPlayback,
-           Self.activatePlaybackAudioSession(reason: "load pre-seed") {
+           activateCurrentPlaybackAudioSession(reason: "load pre-seed") {
             playerLog.notice("[loadAsync] AVAudioSession activated early (lock-screen pre-seed)")
         }
         updateNowPlayingInfo()
@@ -453,7 +493,9 @@ extension PlaybackViewModel {
             actualDuration: video.duration ?? 0
         )
         guard ownsPlayback(generation, videoID: video.id) else { return }
-        savedPositionToRestore = savedPosition > 0 ? savedPosition : nil
+        let resumePosition = modeResumePosition ?? savedPosition
+        modeResumePosition = nil
+        savedPositionToRestore = resumePosition > 0 ? resumePosition : nil
 
         // Local-file fast path — bypass all network fetches for downloaded videos.
         // The legacy directory name is retained for install-over data compatibility.
@@ -471,7 +513,7 @@ extension PlaybackViewModel {
                FileManager.default.fileExists(atPath: resolvedFile.path) {
                 // A local M4A uses the exact same AVPlayer/audio-session/remote-command
                 // path as video, but keeps the thumbnail visible as player chrome.
-                isAudioOnlyMode = video.localMediaKind == .audio || wantsAudioOnly(video)
+                applyAudioOnlyDecision()
                 let item = AVPlayerItem(url: resolvedFile)
                 playLocalItem(item, video: video, label: localURL.lastPathComponent)
                 return
@@ -480,11 +522,20 @@ extension PlaybackViewModel {
             playerLog.notice("[loadAsync] localFileURL set but file not accessible, falling through: \(localURL.path)")
         }
         // Offline: play what the stream cache saved for this video.
-        if !NetworkPathObserver.shared.isAvailable,
+        let offline = !NetworkPathObserver.shared.isAvailable
+        var usesPinned = false
+        if settings.combatMode, PinnedStreamLibrary.shared.entry(video.id)?.isComplete == true {
+            usesPinned = await HLSCachingProxy.shared.pinnedAudioIsOriginal(video: video.id)
+        }
+        if offline || usesPinned,
            await playSavedStreamIfAvailable(video, generation: generation) { return }
         guard ownsPlayback(generation, videoID: video.id) else { return }
 
 
+        if settings.combatMode {
+            await loadCombatAudio(video, generation: generation)
+            return
+        }
         // Start the BotGuard PO token prefetch off the playback critical path.
         // The initial HLS stream does not need to wait for it, and awaiting a
         // structured-task timeout here could still block until an uncooperative
@@ -773,9 +824,11 @@ extension PlaybackViewModel {
             }
             // Weak-network cache: play VOD HLS through the local caching proxy,
             // which saves every segment and downloads the rest ahead in parallel.
+            let configuredAudioOnly = wantsAudioOnly(video)
             let playbackURL = await streamCachePlaybackURL(
                 for: video, masterURL: initialStreamURL, headers: initialHeaders,
-                isHLS: isHLS, maxHeight: initialMaxH
+                isHLS: isHLS, maxHeight: initialMaxH, audioOnly: configuredAudioOnly,
+                formats: info.formats
             )
             guard ownsPlayback(generation, videoID: video.id) else {
                 if playbackURL.host == "127.0.0.1" {
@@ -818,8 +871,11 @@ extension PlaybackViewModel {
             // BUG-009 fix: replaceCurrentItem BEFORE wiring the observer to avoid a race
             // where statusStream fires with stale state before the item is installed.
             // This matches the already-correct ordering in all fallback/audio-only paths.
+            noteConfiguredProxy(playbackURL, audioOnly: configuredAudioOnly)
             player.replaceCurrentItem(with: item)
             duration = info.video.duration ?? 0
+            let deferNetworkStartForRestore = usesAirPlayRoute && !video.isLive
+                && (savedPositionToRestore ?? 0) > 2
             itemObserverTask?.cancel()
             itemObserverTask = Task { [weak self] in
                 let status = await Self.waitForPlaybackItemStatus(item) ?? .failed
@@ -846,13 +902,16 @@ extension PlaybackViewModel {
                         )
                     }
                     self.restoreWatchPositionIfNeeded()
+                    if deferNetworkStartForRestore {
+                        self.requestPlaybackStart(expectedItem: item, reason: "receiver restore ready")
+                    }
                     // Load alternate audio renditions (dubbed / translated tracks).
-                    self.loadAudioTracks(from: item)                        // Dismiss the spinner: the first frame is ready to display.
-                    // Previously this was done after player.rate was set, which
-                    // dismissed the spinner before buffering completed on slow
-                    // networks (GitHub issue #53).
+                    self.loadAudioTracks(from: item)
+                    // The item is prepared, but a displayed frame (or advancing
+                    // audio position) is a separate playback milestone.
                     self.isLoading = false
-                    // Fast-start quality ramp: first frame is visible now. Upgrade
+                    self.applyAudioOnlyDecision()
+                    // Fast-start quality ramp after item readiness. Upgrade
                     // ABR hints to the user's preferred quality so AVPlayer switches
                     // to a higher-quality variant during continued playback. This is
                     // a hint update only — no item replacement, no stutter.
@@ -882,8 +941,8 @@ extension PlaybackViewModel {
                     let err = item.error.map { "\($0)" } ?? "nil"
                     playerLog.error("❌ AVPlayerItem failed: \(err)")
                     if let video = self.currentVideo {
-                        self.exhaustiveRetryTask?.cancel()
-                        self.startExhaustiveRetry(video: video, error: item.error)
+                        // Сторож воспроизведения мог заметить отказ раньше.
+                        if self.exhaustiveRetryTask == nil { self.startExhaustiveRetry(video: video, error: item.error) }
                     } else {
                         self.error = item.error
                     }
@@ -906,7 +965,9 @@ extension PlaybackViewModel {
             // starts silently because AVFoundation cannot acquire the inactive session.
             #endif
             playerLog.notice("[loadAsync] setting rate=\(self.settings.playbackSpeed) — player.timeControlStatus=\(self.player.timeControlStatus.rawValue) isAudioOnlyMode=\(self.isAudioOnlyMode)")
-            requestPlaybackStart(reason: "network playback")
+            if !deferNetworkStartForRestore {
+                requestPlaybackStart(expectedItem: item, reason: "network playback")
+            }
             playerLog.notice("[loadAsync] rate set — player.rate=\(self.player.rate) timeControlStatus=\(self.player.timeControlStatus.rawValue)")
             #if canImport(UIKit)
             UIApplication.shared.isIdleTimerDisabled = true
@@ -1012,6 +1073,7 @@ extension PlaybackViewModel {
         if discardItem {
             endStreamCacheSession()
             player.replaceCurrentItem(with: nil)
+            moveWatchedOwner(to: nil)
         }
         isPlaying = false
         #if canImport(UIKit)
@@ -1051,7 +1113,7 @@ extension PlaybackViewModel {
         // exhaustiveRetry race entirely → ~0.5s faster). The task is also assigned to
         // wkHLSEarlyTask so racePathB can use it if the re-tap happens before extraction
         // completes (< 1.25s after stop).
-        if !discardItem, player.currentItem?.status != .readyToPlay,
+        if !settings.combatMode, !discardItem, player.currentItem?.status != .readyToPlay,
            currentVideo?.localFileURL == nil, !currentItemIsProxied,
            let stoppedVideoId = currentVideo?.id {
             Task { await VideoPreloadCache.shared.invalidateWKHLSURL(for: stoppedVideoId) }
@@ -1198,7 +1260,7 @@ extension PlaybackViewModel {
         if !hasNext,
            video.playlistId == CurrentQueueStore.playlistID,
            let idx = video.playlistIndex {
-            let next = await CurrentQueueStore.shared.videoAt(index: idx + 1)
+            let next = await currentQueue.videoAt(index: idx + 1)
             guard ownsPlayback(generation, videoID: video.id) else { return }
             hasNext = next != nil
         }

@@ -21,3 +21,12 @@ func waitForStreamEvent<Element: Sendable>(
         return value
     }
 }
+
+/// Ждёт события, а не времени: под нагрузкой тест становится медленнее, но не красным.
+@MainActor
+func eventually(timeout: Duration = .seconds(20), _ condition: @MainActor () -> Bool) async {
+    let deadline = ContinuousClock.now + timeout
+    while !condition(), ContinuousClock.now < deadline {
+        try? await Task.sleep(for: .milliseconds(10))
+    }
+}

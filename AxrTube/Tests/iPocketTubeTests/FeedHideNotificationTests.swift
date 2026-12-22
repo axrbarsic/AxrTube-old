@@ -28,15 +28,12 @@ private func postHideChannel(id: String) {
     )
 }
 
-/// Posts `.hideVideoFromFeed` and waits for the ViewModel's notification
-/// observer task to process it before returning.
+/// Для проверок «ничего не изменилось»: даёт наблюдателю время ошибиться.
 private func postHideVideoAndWait(id: String) async {
     postHideVideo(id: id)
     try? await Task.sleep(for: .milliseconds(100))
 }
 
-/// Posts `.hideChannelFromFeed` and waits for the ViewModel's notification
-/// observer task to process it before returning.
 private func postHideChannelAndWait(id: String) async {
     postHideChannel(id: id)
     try? await Task.sleep(for: .milliseconds(100))
@@ -61,10 +58,7 @@ struct SearchViewModelFeedHideTests {
         let vm = makeVM(videos: videos)
         vm.query = "test query"
         vm.search()
-        let deadline = Date().addingTimeInterval(2)
-        while vm.results.isEmpty && Date() < deadline {
-            try await Task.sleep(for: .milliseconds(50))
-        }
+        await eventually { !vm.results.isEmpty }
         return vm
     }
 
@@ -78,7 +72,8 @@ struct SearchViewModelFeedHideTests {
         ])
         #expect(vm.results.count == 2)
 
-        await postHideVideoAndWait(id: id2)
+        postHideVideo(id: id2)
+        await eventually { vm.results.count == 1 }
 
         #expect(vm.results.count == 1)
         #expect(vm.results.first?.id == id1)
@@ -105,7 +100,8 @@ struct SearchViewModelFeedHideTests {
         ])
         #expect(vm.results.count == 3)
 
-        await postHideChannelAndWait(id: channel1)
+        postHideChannel(id: channel1)
+        await eventually { vm.results.count == 1 }
 
         #expect(vm.results.count == 1)
         #expect(vm.results.first?.channelId == channel2)
@@ -136,10 +132,7 @@ struct ChannelViewModelFeedHideTests {
         )
         let vm = ChannelViewModel(api: mock)
         vm.load(channelId: "ch_root")
-        let deadline = Date().addingTimeInterval(2)
-        while vm.videos.isEmpty && Date() < deadline {
-            try await Task.sleep(for: .milliseconds(50))
-        }
+        await eventually { !vm.videos.isEmpty }
         return vm
     }
 
@@ -153,7 +146,8 @@ struct ChannelViewModelFeedHideTests {
         ])
         #expect(vm.videos.count == 2)
 
-        await postHideVideoAndWait(id: id2)
+        postHideVideo(id: id2)
+        await eventually { vm.videos.count == 1 }
 
         #expect(vm.videos.count == 1)
         #expect(vm.videos.first?.id == id1)
@@ -169,7 +163,8 @@ struct ChannelViewModelFeedHideTests {
         ])
         #expect(vm.videos.count == 2)
 
-        await postHideChannelAndWait(id: ch1)
+        postHideChannel(id: ch1)
+        await eventually { vm.videos.count == 1 }
 
         #expect(vm.videos.count == 1)
         #expect(vm.videos.first?.channelId == ch2)
@@ -191,10 +186,7 @@ struct PlaylistViewModelFeedHideTests {
         mock.playlistVideosResult = VideoGroup(title: "Playlist", videos: videos)
         let vm = PlaylistViewModel(api: mock, queueLoader: EmptyQueueLoader())
         vm.load(playlistId: "pl_test_123")
-        let deadline = Date().addingTimeInterval(2)
-        while vm.videos.isEmpty && Date() < deadline {
-            try await Task.sleep(for: .milliseconds(50))
-        }
+        await eventually { !vm.videos.isEmpty }
         return vm
     }
 
@@ -208,7 +200,8 @@ struct PlaylistViewModelFeedHideTests {
         ])
         #expect(vm.videos.count == 2)
 
-        await postHideVideoAndWait(id: id2)
+        postHideVideo(id: id2)
+        await eventually { vm.videos.count == 1 }
 
         #expect(vm.videos.count == 1)
         #expect(vm.videos.first?.id == id1)
@@ -225,7 +218,8 @@ struct PlaylistViewModelFeedHideTests {
         ])
         #expect(vm.videos.count == 3)
 
-        await postHideChannelAndWait(id: ch1)
+        postHideChannel(id: ch1)
+        await eventually { vm.videos.count == 1 }
 
         #expect(vm.videos.count == 1)
         #expect(vm.videos.first?.channelId == ch2)

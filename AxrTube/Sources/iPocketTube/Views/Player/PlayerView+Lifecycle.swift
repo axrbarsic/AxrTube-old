@@ -701,23 +701,6 @@ extension PlayerView {
             requestConfiguredOfflineSaveIfNeeded(playbackRunning: playing)
         }
         #endif
-        .confirmationDialog(
-            "Save Offline",
-            isPresented: $showDownloadFormatPicker,
-            titleVisibility: .visible
-        ) {
-            Button("Сохранить видео в AxrTube") {
-                downloadService.download(
-                    video: displayedVideo,
-                    kind: .video,
-                    saveVideoToPhotos: false,
-                    storageLimitMB: store.settings.offlineStorageLimitMB
-                )
-            }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("Видео будет доступно в медиатеке AxrTube без интернета.")
-        }
         #endif
         // Intercept ipockettube://seek/<seconds> links emitted by timestamp spans in
         // descriptions and comments, and forward them to the player seek function.
@@ -733,21 +716,9 @@ extension PlayerView {
 
     #if os(macOS)
     private func requestConfiguredOfflineSaveIfNeeded(playbackRunning: Bool) {
-        guard playbackRunning,
-              !video.isDownloaded,
-              !downloadService.state.isActive else { return }
-        let kind: OfflineMediaKind
-        switch store.settings.offlineAutoSaveMode {
-        case .off: return
-        case .audio: kind = .video
-        case .video: kind = .video
-        }
-        downloadService.download(
-            video: displayedVideo,
-            kind: kind,
-            storageLimitMB: store.settings.offlineStorageLimitMB,
-            isAutomatic: true
-        )
+        guard playbackRunning, store.settings.offlineAutoSaveMode != .off,
+              !SavedStreamService.shared.isSaved(displayedVideo.id) else { return }
+        SavedStreamService.shared.download(displayedVideo)
     }
     #endif
 

@@ -50,7 +50,7 @@
 
 ## Лицензия и связь
 
-AXR Tube основан на [SmartTubeIOS](https://github.com/milika/SmartTubeIOS). Код проекта распространяется по [GNU GPL v3](LICENSE). Сведения о компонентах из Brave iOS и их лицензии приведены в [документе об авторстве](docs/BRAVE_PLAYLIST_ATTRIBUTION.md).
+AXR Tube основан на [SmartTubeIOS](https://github.com/milika/SmartTubeIOS). Код проекта распространяется по [GNU GPL v3](LICENSE).
 
 [Политика конфиденциальности](PRIVACY_POLICY.md) · [Сообщить об ошибке](https://github.com/axrbarsic/AxrTube/issues)
 

@@ -8,7 +8,6 @@ import iPocketTubeCore
 struct YTSettingsView: View {
     @Environment(AuthService.self) private var auth
     @Environment(SettingsStore.self) private var store
-    @Environment(DownloadStore.self) private var downloadStore
     @Environment(\.colorScheme) private var colorScheme
     @State private var showSignIn = false
     @State private var showSignOutFailure = false
@@ -93,7 +92,7 @@ struct YTSettingsView: View {
                 NavigationLink {
                     YTStorageSettingsView()
                 } label: {
-                    LabeledContent("Хранилище", value: YTStorageSettingsView.format(PinnedStreamLibrary.shared.totalBytes + streamCacheBytes + downloadStore.totalSizeBytes))
+                    LabeledContent("Хранилище", value: YTStorageSettingsView.format(PinnedStreamLibrary.shared.totalBytes + streamCacheBytes))
                 }
                 .accessibilityIdentifier("settings.storage")
             } header: {

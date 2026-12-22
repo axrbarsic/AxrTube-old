@@ -7,29 +7,19 @@ import Testing
 @Suite("Installed item timeline") @MainActor
 struct PlaybackItemTimelineTests {
     @Test func localSwitchClearsQualityWaitAndSupportsScrubbing() async throws {
-        let fixture = try #require(Bundle.module.url(forResource: "progressive-audio", withExtension: "m4a"))
-        let directory = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("SmartTubeDownloads")
-            .appendingPathComponent("switch-test-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let local = directory.appendingPathComponent("fixture.m4a")
-        try FileManager.default.copyItem(at: fixture, to: local)
+        let saved = SavedFileFixture()
+        let first = try await saved.audio("local-switch-a", title: "A", file: "fixture.m4a")
+        let second = try await saved.audio("local-switch-b", title: "B", file: "fixture.m4a")
         let vm = PlaybackViewModel()
+        vm.library = saved.library
         vm.settings.historyState = .disabled
         vm.player.isMuted = true
         defer {
             vm.loadTask?.cancel()
             vm.player.pause()
             vm.player.replaceCurrentItem(with: nil)
-            try? FileManager.default.removeItem(at: directory)
+            saved.remove()
         }
-        var first = Video(id: "local-switch-a", title: "A", channelTitle: "Fixture")
-        first.localFileURL = local
-        first.localMediaKind = .audio
-        var second = Video(id: "local-switch-b", title: "B", channelTitle: "Fixture")
-        second.localFileURL = local
-        second.localMediaKind = .audio
-
         vm.load(video: first)
         try await waitUntil { vm.duration > 0 && vm.currentTime > 0.1 }
         vm.isQualityChangePending = true

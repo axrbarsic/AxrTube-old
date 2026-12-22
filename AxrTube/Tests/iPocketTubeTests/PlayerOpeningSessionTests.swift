@@ -31,28 +31,20 @@ struct PlayerOpeningSessionTests {
     @Test func sameIDCanSelectAnotherLocalFileWhileLoadingOrAfterParking() async throws {
         // Both files use the existing authorized fixture; distinct paths are
         // sufficient to detect whether AVPlayer's asset was actually replaced.
-        let fixture = try #require(Bundle.module.url(forResource: "progressive-audio", withExtension: "m4a"))
-        let directory = URL.documentsDirectory.appending(path: "SmartTubeDownloads")
-            .appending(path: "opening-test-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let firstURL = directory.appending(path: "first.m4a")
-        let secondURL = directory.appending(path: "second.m4a")
-        try FileManager.default.copyItem(at: fixture, to: firstURL)
-        try FileManager.default.copyItem(at: fixture, to: secondURL)
-
-        var first = Video(id: "opening-test", title: "Fixture", channelTitle: "Tests")
-        first.localFileURL = firstURL
-        first.localMediaKind = .audio
-        var second = first
-        second.localFileURL = secondURL
+        let saved = SavedFileFixture()
+        defer { saved.remove() }
+        let first = try await saved.audio("opening-test", file: "first.m4a")
+        let firstURL = try #require(first.localFileURL)
         let vm = PlaybackViewModel()
+        vm.library = saved.library
         vm.settings.historyState = .disabled
         vm.player.isMuted = true
         defer { vm.stop(discardItem: true) }
 
         vm.load(video: first)
         #expect(vm.isLoading)
+        let second = try await saved.audio("opening-test", file: "second.m4a")
+        let secondURL = try #require(second.localFileURL)
         vm.load(video: second)
         #expect(vm.currentVideo?.localFileURL == secondURL)
         try await waitUntil { vm.player.currentItem?.status == .readyToPlay }
@@ -61,6 +53,7 @@ struct PlayerOpeningSessionTests {
 
         vm.stop()
         #expect(vm.player.currentItem === secondItem)
+        _ = try await saved.audio("opening-test", file: "first.m4a")
         vm.load(video: first)
         #expect(vm.player.currentItem !== secondItem)
         try await waitUntil { vm.player.currentItem?.status == .readyToPlay }

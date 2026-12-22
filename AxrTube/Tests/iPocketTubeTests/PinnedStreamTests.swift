@@ -190,10 +190,10 @@ struct DownloadLibraryListTests {
             PinnedStream(videoId: "s2", title: "S2", channelTitle: "c", thumbnailURL: nil, duration: 60,
                          pinnedAt: old, progress: 0.4, isComplete: false, bytes: 0),
         ]
-        let file = DownloadedVideo(videoId: "f1", title: "F1", channelTitle: "c", thumbnailURL: nil, duration: 60,
-                                   fileURL: URL(fileURLWithPath: "/tmp/f1.m4a"), downloadedAt: new, kind: .audio,
-                                   fileSizeBytes: 2_000_000)
-        let items = DownloadLibraryList.items(saved: saved, files: [file])
+        var file = PinnedStream(videoId: "f1", title: "F1", channelTitle: "c", thumbnailURL: nil, duration: 60,
+                                pinnedAt: new, progress: 1, isComplete: true, bytes: 2_000_000)
+        file.audioOnly = true
+        let items = DownloadLibraryList.items(saved: saved + [file])
         #expect(items.map(\.videoID) == ["s2", "f1", "s1"])
         #expect(DownloadLibraryList.status(items[0]) == "В очереди · сохранено 40%")
         #expect(DownloadLibraryList.status(items[1]).hasPrefix("Аудио · "))
@@ -214,15 +214,15 @@ struct SavedLibraryTests {
 
     @Test func watchLaterRowsAppearOnlyWhenNotOnThePhone() {
         let items = DownloadLibraryList.items(
-            saved: [pinned("a")], files: [],
+            saved: [pinned("a")],
             watchLater: [Video(id: "a", title: "a", channelTitle: "c"), Video(id: "w", title: "w", channelTitle: "c")]
         )
         #expect(items.map(\.videoID) == ["a", "w"])
-        #expect(items[1].source == .watchLater && items[1].state == .notDownloaded && items[1].isPlayable)
+        #expect(items[1].source == .watchLater && items[1].state == .notDownloaded)
     }
 
     @Test func filtersSelectTheRightRows() {
-        let items = DownloadLibraryList.items(saved: [pinned("v"), pinned("s", audio: true), pinned("d", watched: true)], files: [])
+        let items = DownloadLibraryList.items(saved: [pinned("v"), pinned("s", audio: true), pinned("d", watched: true)])
         #expect(items.filter(DownloadLibraryList.Filter.audio.includes).map(\.videoID) == ["s"])
         #expect(!items.filter(DownloadLibraryList.Filter.unwatched.includes).map(\.videoID).contains("d"))
         #expect(DownloadLibraryList.status(items.first { $0.videoID == "d" }!).hasSuffix("просмотрено"))

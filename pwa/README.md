@@ -541,8 +541,7 @@ MP3, YouTube video, YouTube audio-only, Lock Screen, уход в другое п
 `ios/brave-ios/Sources/Playlist/PlaylistMediaStreamer.swift` использует AVFoundation,
 а `PlaylistDownloadManager.swift` использует AVAssetDownloadURLSession и фоновые
 URLSession. Эти нативные API отсутствуют в обычной PWA. Код Brave не копировался
-в этот прототип. Его адаптации уже есть в основной iOS-версии AxrTube,
-см. ../../docs/BRAVE_PLAYLIST_ATTRIBUTION.md.
+в этот прототип. Из iOS-версии AxrTube его адаптации удалены 22 декабря 2026.
 
 [Brave об изменениях офлайн-сохранения и кэширования на iOS](https://community.brave.app/t/notice-playlist-offline-video-on-ios-disallowed-by-apple/654965).
 

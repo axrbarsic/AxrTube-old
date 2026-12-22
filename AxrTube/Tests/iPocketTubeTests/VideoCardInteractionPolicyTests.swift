@@ -28,28 +28,4 @@ struct VideoCardInteractionPolicyTests {
             #expect(capabilities.contains(.menuActions))
         }
     }
-
-    @Test("Inline playback requests offline storage only after playback starts")
-    func inlinePlayRequestsOfflineStorageAfterPlaybackStarts() {
-        #expect(!VideoCardOfflineSavePolicy.shouldRequestDownload(
-            existingStatus: nil,
-            playbackIsRunning: false
-        ))
-        #expect(VideoCardOfflineSavePolicy.shouldRequestDownload(
-            existingStatus: nil,
-            playbackIsRunning: true
-        ))
-    }
-
-    @Test("Inline transport taps do not duplicate offline work")
-    func inlineTransportDoesNotDuplicateDownload() {
-        #expect(!VideoCardOfflineSavePolicy.shouldRequestDownload(
-            existingStatus: .downloading,
-            playbackIsRunning: true
-        ))
-        #expect(!VideoCardOfflineSavePolicy.shouldRequestDownload(
-            existingStatus: .completed,
-            playbackIsRunning: true
-        ))
-    }
 }

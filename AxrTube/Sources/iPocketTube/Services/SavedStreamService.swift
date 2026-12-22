@@ -37,6 +37,9 @@ final class SavedStreamService {
     var syncError: Error? { remoteState.error }
     var hasMoreWatchLater: Bool { remoteState.hasMore }
 
+    /// Итог действия из меню карточки: показывает корневой экран.
+    var notice: String?
+
     private let library: PinnedStreamLibrary
     private let completer: PinnedStreamCompleter
     private let defaults: UserDefaults
@@ -84,12 +87,22 @@ final class SavedStreamService {
                         "Referer": "https://www.youtube.com/",
                     ], fileMaster: DirectFileHLS.master(formats: info.formats))
                 }
+                _ = await LegacyDownloadsImport(library: library).run()
                 await library.validateCompleted()
                 self?.resume()
+                await self?.nameRecovered(api: api)
             }
         } else {
             resume()
             Task { await syncWatchLater() }
+        }
+    }
+
+    /// У файлов, потерянных прежней версией, не сохранилось названий.
+    private func nameRecovered(api: InnerTubeAPI) async {
+        for id in library.untitled where settings().policy.allows(.enrichment) {
+            guard let video = try? await api.fetchStartupPlayerInfo(videoId: id).video else { continue }
+            library.describe(id, title: video.title, channelTitle: video.channelTitle)
         }
     }
 
@@ -142,6 +155,16 @@ final class SavedStreamService {
     func download(_ video: Video, onResult: ((LocalSaveResult) -> Void)? = nil) {
         setExcluded(video.id, false)
         keepOnPhone(video, audioOnly: wantsAudioOnlyDownload, onResult: onResult)
+    }
+
+    /// Пункт меню карточки: итог виден всплывающей строкой.
+    func downloadFromCard(_ video: Video) {
+        download(video) { [weak self] in self?.notice = $0.message }
+    }
+
+    /// Освобождает телефон. «Смотреть позже» на YouTube не меняется.
+    func removeAllLocal() {
+        for entry in library.entries { removeLocal(entry.videoId) }
     }
 
     private func keepOnPhone(_ video: Video, audioOnly: Bool, onResult: ((LocalSaveResult) -> Void)?) {

@@ -571,22 +571,15 @@ extension PlayerView {
         Button {
             iPocketTubeHaptics.shared.perform(.primaryAction)
             showMoreMenu = false
-            showDownloadFormatPicker = true
+            SavedStreamService.shared.download(displayedVideo) { vm.toastMessage = $0.message }
         } label: {
-            Group {
-                if downloadService.state.isActive {
-                    Label("Загрузка…", systemImage: AppSymbol.download)
-                } else {
-                    Label("Сохранить офлайн", systemImage: AppSymbol.download)
-                }
-            }
+            Label("Сохранить офлайн", systemImage: AppSymbol.download)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding()
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .foregroundStyle(.primary)
-        .disabled(downloadService.state.isActive)
         .accessibilityIdentifier("player.moreMenu.downloadButton")
         .iPocketTubeEDRPressEffect(
             enabled: store.settings.experimentalEDRPressGlowEnabled,

@@ -9,6 +9,11 @@ private let playerLog = CrashlyticsLogger(category: "Player")
 // MARK: - Local playback (downloaded files and saved streams)
 
 extension PlaybackViewModel {
+    /// Играет сохранённый ролик или его кэш: перед удалением плеер надо остановить.
+    var playsFromLibrary: Bool {
+        currentItemIsProxied || (player.currentItem?.asset as? AVURLAsset)?.url.isFileURL == true
+    }
+
     /// Plays an item that needs no YouTube metadata request: a downloaded file
     /// or a saved stream served by the local cache proxy.
     func playLocalItem(_ item: AVPlayerItem, video: Video, label: String,

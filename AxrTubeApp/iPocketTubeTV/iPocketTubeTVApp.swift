@@ -11,11 +11,6 @@ struct iPocketTubeTVApp: App {
     @State private var authService: AuthService
     @State private var browseViewModel: BrowseViewModel
     @State private var settingsStore: SettingsStore
-    /// Shared download service — required by RootView and VideoCardView even on
-    /// tvOS (where downloads are disabled in UI). Must be present in the environment
-    /// or SwiftUI throws a fatal "No Observable object of type VideoDownloadService"
-    /// error at launch.
-    @State private var cardDownloadService: VideoDownloadService
 
     init() {
         let settingsStore = SettingsStore()
@@ -24,7 +19,6 @@ struct iPocketTubeTVApp: App {
         _authService         = State(initialValue: AuthService())
         _browseViewModel     = State(initialValue: BrowseViewModel(api: api))
         _settingsStore       = State(initialValue: settingsStore)
-        _cardDownloadService = State(initialValue: VideoDownloadService(api: api, settingsStore: settingsStore))
     }
 
     var body: some Scene {
@@ -34,7 +28,6 @@ struct iPocketTubeTVApp: App {
                 .environment(browseViewModel)
                 .environment(settingsStore)
                 .environment(\.innerTubeAPI, api)
-                .environment(cardDownloadService)
                 .task(id: authService.authSnapshot) {
                     let snapshot = authService.authSnapshot
                     await api.applyAuthSnapshot(snapshot)

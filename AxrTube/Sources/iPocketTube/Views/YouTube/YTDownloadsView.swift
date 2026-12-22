@@ -3,12 +3,8 @@ import SwiftUI
 import iPocketTubeCore
 
 /// «Сохранённое» on iPhone: YouTube «Смотреть позже» merged with what is on
-/// the phone — saves from the stream cache and older file downloads — in
-/// one YouTube-style list with filters.
+/// the phone in one YouTube-style list with filters.
 struct YTDownloadsView: View {
-    @Environment(DownloadStore.self) private var downloadStore
-    @Environment(VideoDownloadService.self) private var downloadService
-    @Environment(AudioDownloadService.self) private var audioDownloadService
     @Environment(SettingsStore.self) private var settingsStore
     @Environment(PlayerRouter.self) private var playerRouter
     @Environment(PlayerStateStore.self) private var playerState
@@ -22,7 +18,7 @@ struct YTDownloadsView: View {
     @State private var saveMessage: String?
 
     private var items: [DownloadLibraryItem] {
-        DownloadLibraryList.items(saved: library.entries, files: downloadStore.entries, watchLater: saved.watchLater)
+        DownloadLibraryList.items(saved: library.entries, watchLater: saved.watchLater)
     }
 
     var body: some View {
@@ -113,11 +109,7 @@ struct YTDownloadsView: View {
 
     private func activeRowID(in items: [DownloadLibraryItem]) -> String? {
         guard let current = playerState.currentVideo else { return nil }
-        let candidates = items.filter { $0.videoID == current.id && $0.isPlayable }
-        let source: DownloadLibraryItem.Source = current.localMediaKind.map { .file($0) } ?? .saved
-        return candidates.first(where: { $0.source == source })?.id
-            ?? candidates.first(where: { $0.isAudio == playerState.vm.isAudioOnlyMode })?.id
-            ?? candidates.first?.id
+        return items.first { $0.videoID == current.id }?.id
     }
 
     private var chips: some View {
@@ -176,13 +168,11 @@ struct YTDownloadsView: View {
     // MARK: Actions
 
     private func actions(for item: DownloadLibraryItem) -> YTDownloadRow.Actions {
-        let file = fileEntry(item)
-        return YTDownloadRow.Actions(
-            play: { play(item, file: file, withVideo: false) },
-            watchVideo: item.source == .file(.audio) ? nil : { play(item, file: file, withVideo: true) },
-            transcript: { transcriptVideo = file?.video ?? library.entry(item.videoID)?.video ?? watchLaterVideo(item) },
-            pauseOrResume: file.flatMap(pauseOrResume),
-            retry: item.state == .failed ? file.map { entry in { retry(entry) } } : nil,
+        YTDownloadRow.Actions(
+            play: { play(item, withVideo: false) },
+            // Из готового звукового файла картинку взять неоткуда.
+            watchVideo: library.entry(item.videoID)?.file?.kind == .audio ? nil : { play(item, withVideo: true) },
+            transcript: { transcriptVideo = video(item) },
             download: item.source == .watchLater ? {
                 saved.download(watchLaterVideo(item)) { result in
                     if let message = result.message { saveMessage = message }
@@ -192,25 +182,11 @@ struct YTDownloadsView: View {
         )
     }
 
-    private func pauseOrResume(_ entry: DownloadedVideo) -> (() -> Void)? {
-        if entry.status == .paused { return { retry(entry) } }
-        if entry.kind == .video, entry.status.isActive, entry.status != .saving {
-            return { downloadService.pause(videoID: entry.videoId) }
-        }
-        return nil
-    }
-
-    private func fileEntry(_ item: DownloadLibraryItem) -> DownloadedVideo? {
-        guard case .file(let kind) = item.source else { return nil }
-        return downloadStore.entry(videoId: item.videoID, kind: kind)
-    }
-
     /// Tap plays sound only and stays in the list; «Смотреть видео» opens
     /// the watch page with the picture.
-    private func play(_ item: DownloadLibraryItem, file: DownloadedVideo?, withVideo: Bool) {
+    private func play(_ item: DownloadLibraryItem, withVideo: Bool) {
         iPocketTubeHaptics.shared.perform(.downloadSelection)
-        guard let video = file?.video ?? library.entry(item.videoID)?.video
-                ?? (item.source == .watchLater ? watchLaterVideo(item) : nil) else { return }
+        let video = video(item)
         if withVideo {
             playerRouter.openWithVideo(video: video)
         } else {
@@ -218,15 +194,8 @@ struct YTDownloadsView: View {
         }
     }
 
-    private func retry(_ entry: DownloadedVideo) {
-        iPocketTubeHaptics.shared.perform(.downloadRetry)
-        if entry.kind == .audio {
-            var video = entry.video
-            video.localFileURL = nil
-            audioDownloadService.download(video: video)
-        } else {
-            downloadService.retry(entry: entry, storageLimitMB: settingsStore.settings.offlineStorageLimitMB)
-        }
+    private func video(_ item: DownloadLibraryItem) -> Video {
+        library.playable(item.videoID) ?? watchLaterVideo(item)
     }
 
     private func watchLaterVideo(_ item: DownloadLibraryItem) -> Video {
@@ -239,18 +208,15 @@ struct YTDownloadsView: View {
     /// only frees the phone ("Удалить всё с телефона").
     private func delete(_ items: [DownloadLibraryItem], keepWatchLater: Bool = false) {
         iPocketTubeHaptics.shared.perform(.primaryAction)
-        let files = items.compactMap(fileEntry)
-        for item in items where item.source == .saved || item.source == .watchLater {
+        for item in items {
             if item.source == .saved, playerState.vm.currentVideo?.id == item.videoID,
-               playerState.vm.currentItemIsProxied { playerState.stop(discardItem: true) }
+               playerState.vm.playsFromLibrary { playerState.stop(discardItem: true) }
             if keepWatchLater {
                 saved.removeLocal(item.videoID)
             } else {
                 saved.remove(item.videoID)
             }
         }
-        OfflineDownloadRemoval.perform(files, store: downloadStore, video: downloadService,
-                                       audio: audioDownloadService, collection: keepWatchLater, player: playerState)
     }
 
     static func videosWord(_ n: Int) -> String {

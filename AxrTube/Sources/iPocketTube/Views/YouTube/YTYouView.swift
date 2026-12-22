@@ -9,7 +9,6 @@ struct YTYouView: View {
 
     @Environment(AuthService.self) private var auth
     @Environment(SettingsStore.self) private var store
-    @Environment(DownloadStore.self) private var downloadStore
     @Environment(PlayerRouter.self) private var playerRouter
     @Environment(\.innerTubeAPI) private var api
     @State private var showSignIn = false
@@ -223,8 +222,7 @@ struct YTYouView: View {
     // MARK: Rows
 
     private var downloadsDetail: String? {
-        let count = downloadStore.entries.filter { $0.status == .completed }.count
-            + PinnedStreamLibrary.shared.entries.count
+        let count = PinnedStreamLibrary.shared.entries.count
         return count > 0 ? "\(count)" : nil
     }
 

@@ -96,13 +96,9 @@ extension PlaybackViewModel {
 
     /// Уже скачанный файл не требует ни байта сети.
     private func playCompletedDownload(_ video: Video) -> Bool {
-        let store = DownloadStore.shared
-        let kinds: [OfflineMediaKind] = [.audio, .video]
         guard settings.preferredAudioLanguage == nil || !NetworkPathObserver.shared.isAvailable,
-              let entry = kinds.compactMap({ store.entry(videoId: video.id, kind: $0) })
-                .first(where: { $0.status == .completed && FileManager.default.fileExists(atPath: $0.fileURL.path) })
-        else { return false }
-        playLocalItem(AVPlayerItem(url: entry.fileURL), video: video, label: "combat download", resetRecommendations: false)
+              let file = library.fileURL(video.id) else { return false }
+        playLocalItem(AVPlayerItem(url: file), video: video, label: "combat download", resetRecommendations: false)
         hasNext = true
         return true
     }

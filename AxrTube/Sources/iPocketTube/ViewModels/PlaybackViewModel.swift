@@ -359,8 +359,8 @@ public final class PlaybackViewModel {
     var parkedVideoId: String?
 
     // MARK: - Dependencies
-
     let currentQueue: CurrentQueueStore
+    @ObservationIgnored var library = PinnedStreamLibrary.shared
     let api: InnerTubeAPI
     let sponsorBlock: SponsorBlockService
     let deArrow: DeArrowService

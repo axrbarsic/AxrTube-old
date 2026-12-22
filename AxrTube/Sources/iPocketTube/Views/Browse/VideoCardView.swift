@@ -35,7 +35,6 @@ public struct VideoCardView: View {
 
     @Environment(AuthService.self) private var authService
     @Environment(SettingsStore.self) private var store
-    @Environment(DownloadStore.self) private var downloadStore
     @Environment(\.innerTubeAPI) private var api
     #if os(iOS)
     @Environment(PlayerStateStore.self) private var playerState
@@ -46,7 +45,7 @@ public struct VideoCardView: View {
     /// Index into `video.thumbnailFallbackURLs`. -1 = use primary `thumbnailURL`.
     @State private var thumbnailFallbackIndex: Int = -1
     #if !os(tvOS)
-    @Environment(VideoDownloadService.self) private var downloadService
+    @State private var library = PinnedStreamLibrary.shared
     #endif
     #if os(tvOS)
     @FocusState private var isFocused: Bool
@@ -202,21 +201,10 @@ public struct VideoCardView: View {
             Button {
                 iPocketTubeHaptics.shared.perform(.primaryAction)
                 perform(intent: .download)
-                downloadService.download(
-                    video: video,
-                    kind: .video,
-                    saveVideoToPhotos: false,
-                    storageLimitMB: store.settings.offlineStorageLimitMB
-                )
+                SavedStreamService.shared.downloadFromCard(video)
             } label: {
-                Label(
-                    downloadService.state.isActive
-                        ? String(localized: "Downloading…", bundle: .module)
-                        : String(localized: "Save Video", bundle: .module),
-                    systemImage: AppSymbol.download
-                )
+                Label(String(localized: "Save Video", bundle: .module), systemImage: AppSymbol.download)
             }
-            .disabled(downloadService.state.isActive)
             #endif
         } preview: {
             selectedLayout
@@ -813,7 +801,7 @@ public struct VideoCardView: View {
                 .allowsHitTesting(false)
             }
 
-            if let entry = offlineEntry, entry.status.isActive {
+            if let entry = offlineEntry, !entry.isComplete {
                 VStack(spacing: 0) {
                     HStack {
                         Label(offlineStatusTitle(for: entry), systemImage: "arrow.down.circle.fill")
@@ -897,25 +885,10 @@ public struct VideoCardView: View {
         playerState.presentation == .inline && playerState.currentVideo?.id == video.id
     }
 
-    private var offlineEntry: DownloadedVideo? {
-        downloadStore.entry(videoId: video.id, kind: .video)
-    }
+    private var offlineEntry: PinnedStream? { library.entry(video.id) }
 
-    private func offlineStatusTitle(for entry: DownloadedVideo) -> String {
-        switch entry.status {
-        case .queued:
-            "В очереди офлайн"
-        case .fetching, .reconnecting:
-            "Готовим офлайн-копию"
-        case .downloading:
-            "Сохраняем офлайн, \(Int((entry.progress * 100).rounded()))%"
-        case .saving, .finalizationPending:
-            "Завершаем сохранение"
-        case .waitingForWiFi:
-            "Ждём Wi-Fi"
-        default:
-            "Сохраняем офлайн"
-        }
+    private func offlineStatusTitle(for entry: PinnedStream) -> String {
+        "Сохраняем офлайн, \(Int((entry.progress * 100).rounded()))%"
     }
     #endif
 

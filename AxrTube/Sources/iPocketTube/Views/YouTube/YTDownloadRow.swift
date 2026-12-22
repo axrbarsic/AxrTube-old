@@ -2,14 +2,12 @@
 import SwiftUI
 import iPocketTubeCore
 
-/// One «Скачанные» row in YouTube's style, identical for every source.
+/// One «Сохранённое» row in YouTube's style.
 struct YTDownloadRow: View {
     struct Actions {
         var play: () -> Void
         var watchVideo: (() -> Void)?
         var transcript: () -> Void
-        var pauseOrResume: (() -> Void)?
-        var retry: (() -> Void)?
         var download: (() -> Void)? = nil
         var delete: () -> Void
     }
@@ -29,7 +27,6 @@ struct YTDownloadRow: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(YTPressStyle())
-            .disabled(!item.isPlayable)
             menu
         }
         .padding(.horizontal, 12)
@@ -66,7 +63,6 @@ struct YTDownloadRow: View {
                 }
             }
             .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-            .opacity(item.state == .failed ? 0.5 : 1)
     }
 
     private var info: some View {
@@ -87,7 +83,7 @@ struct YTDownloadRow: View {
             } else {
                 Text(DownloadLibraryList.status(item))
                     .font(.caption.weight(item.state == .ready ? .regular : .medium))
-                    .foregroundStyle(statusColor)
+                    .foregroundStyle(YTColor.secondaryText)
                     .lineLimit(1)
             }
         }
@@ -95,30 +91,16 @@ struct YTDownloadRow: View {
 
     private var menu: some View {
         Menu {
-            if item.isPlayable {
-                Button(action: actions.play) { Label("Слушать", systemImage: "headphones") }
-                if let watchVideo = actions.watchVideo {
-                    Button(action: watchVideo) { Label("Смотреть видео", systemImage: "play.rectangle") }
-                }
+            Button(action: actions.play) { Label("Слушать", systemImage: "headphones") }
+            if let watchVideo = actions.watchVideo {
+                Button(action: watchVideo) { Label("Смотреть видео", systemImage: "play.rectangle") }
             }
             Button(action: actions.transcript) { Label("Текст видео", systemImage: "text.quote") }
             if let url = URL(string: "https://www.youtube.com/watch?v=\(item.videoID)") {
                 ShareLink(item: url) { Label("Поделиться", systemImage: "arrowshape.turn.up.right") }
             }
-            if let pauseOrResume = actions.pauseOrResume {
-                Button(action: pauseOrResume) {
-                    if case .paused = item.state {
-                        Label("Продолжить", systemImage: "arrow.down.circle")
-                    } else {
-                        Label("Пауза", systemImage: "pause.circle")
-                    }
-                }
-            }
             if let download = actions.download {
                 Button(action: download) { Label("Скачать на телефон", systemImage: "arrow.down.circle") }
-            }
-            if let retry = actions.retry {
-                Button(action: retry) { Label("Повторить", systemImage: "arrow.clockwise") }
             }
             Button(role: .destructive, action: actions.delete) {
                 Label("Удалить из сохранённого", systemImage: "trash")
@@ -135,20 +117,8 @@ struct YTDownloadRow: View {
     }
 
     private var progress: Double? {
-        switch item.state {
-        case .downloading(let p), .pending(_, let p), .paused(let p):
-            return p.isFinite ? min(max(p, 0), 0.99) : 0
-        default: return nil
-        }
-    }
-
-    private var statusColor: Color {
-        switch item.state {
-        case .ready, .pending: YTColor.secondaryText
-        case .downloading, .paused: YTProgressLayers.cacheColor
-        case .failed: YTColor.brandRed
-        case .notDownloaded: YTColor.secondaryText
-        }
+        guard case .pending(let p) = item.state else { return nil }
+        return p.isFinite ? min(max(p, 0), 0.99) : 0
     }
 }
 #endif

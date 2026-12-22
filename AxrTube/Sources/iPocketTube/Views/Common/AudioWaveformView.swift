@@ -117,11 +117,10 @@ final class WaveformFrameDriver {
             lastSnapshotSequence = snapshot.sequence
             if !reportedFirstEnvelope {
                 reportedFirstEnvelope = true
-                let progress = DownloadStore.shared.entry(videoId: videoID, kind: .video)?.progress ?? 0
                 AudioDiagnostics.shared.record(
                     source: "audio-scope",
                     event: "pcm-tap.first-envelope",
-                    decision: "download-percent=\(Int((progress * 100).rounded()))",
+                    decision: "live",
                     itemID: videoID
                 )
             }

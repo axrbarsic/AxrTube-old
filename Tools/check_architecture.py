@@ -17,7 +17,7 @@ RULES = [
      "звуковую сессию приложения знает только DeviceAudioSystem"),
     (r"\bMPNowPlayingInfoCenter\b", {"NowPlayingController.swift", "TOSPlayerViewModel+NowPlaying.swift"},
      "экран блокировки обновляет только NowPlayingController"),
-    (r"\bURLSession\(|\bURLSession\.shared\b", {"TrafficSession.swift", "PlaylistDownloadBackend.swift"},
+    (r"\bURLSession\(|\bURLSession\.shared\b", {"TrafficSession.swift"},
      "в сеть выходит только TrafficSession: у запроса должно быть назначение"),
     (r"(?<!\w)AsyncImage\(", {"GatedAsyncImage.swift"}, "картинки загружает GatedAsyncImage: он знает о режиме"),
     (r"\bcombatMode\b", {"AppSettings.swift", "PlaybackPolicy.swift", "SettingsStore.swift", "VideoDownloadService.swift",

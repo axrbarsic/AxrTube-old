@@ -67,13 +67,13 @@ extension PlaybackViewModel {
         if let shown { prefetchUpNextIfReady(shown) }
         // A saved video downloading through the player reports its progress.
         if let id = currentVideo?.id, shown != nil, let configured = installedProxyMode,
-           configured.path == installed?.path, PinnedStreamLibrary.shared.entry(id) != nil {
+           configured.path == installed?.path, library.entry(id) != nil {
             let fraction = cachedFraction
             // A newly installed audio-only item can fill its cache before it
             // is ready. Never mark it as a fully cached video based on the UI.
             let audioOnly = configured.audioOnly
-            Task {
-                await PinnedStreamLibrary.shared.updateFromPlayback(
+            Task { [library] in
+                await library.updateFromPlayback(
                     id, progress: fraction, isComplete: complete, audioOnlySession: audioOnly
                 )
             }

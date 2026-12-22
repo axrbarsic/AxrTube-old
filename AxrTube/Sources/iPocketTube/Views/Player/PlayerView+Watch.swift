@@ -62,11 +62,6 @@ extension PlayerView {
             .offset(y: watchDragOffset)
             .opacity(1 - min(watchDragOffset / 900, 0.35))
             .overlay { overlayStack }
-            .onChange(of: audioDownloadService.lastMessage) { _, message in
-                guard let message else { return }
-                vm.toastMessage = message
-                audioDownloadService.lastMessage = nil
-            }
         }
         .background(Color.black.ignoresSafeArea(edges: .top))
         .task(id: WatchOwnerRequest(videoID: watchVideo.id, auth: authService.authSnapshot, isCombat: store.settings.combatMode)) {
@@ -114,7 +109,6 @@ extension PlayerView {
             isSubscribed: ownerModel.isSubscribed,
             isSignedIn: signedIn,
             saveState: ytSaveState(for: current),
-            isDownloadingAudio: audioDownloadService.isDownloading(videoID: current.id),
             actions: .init(
                 like: {
                     guard signedIn else { vm.toastMessage = "Войдите, чтобы оценить видео"; return }

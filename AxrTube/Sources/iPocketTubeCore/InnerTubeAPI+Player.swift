@@ -80,16 +80,6 @@ extension InnerTubeAPI {
         return try parsePlayerInfo(from: data, videoId: videoId)
     }
 
-    /// Fetches player info suitable for an iOS offline download.
-    ///
-    /// The generic Web client currently returns `Video unavailable` without the
-    /// browser session and integrity context required by YouTube. The native iOS
-    /// client is the same trusted source used by playback and normally provides
-    /// an HLS manifest that AVAssetDownloadURLSession can persist directly.
-    public func fetchPlayerInfoForDownload(videoId: String) async throws -> PlayerInfo {
-        try await fetchPlayerInfo(videoId: videoId)
-    }
-
     /// Fetches player info using the Android client.
     /// Used as the primary download fallback: Android CDN URLs are signed with
     /// `c=ANDROID` and are reliably downloadable with a standard Android UA.

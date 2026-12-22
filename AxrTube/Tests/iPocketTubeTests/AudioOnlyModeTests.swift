@@ -141,16 +141,6 @@ struct AudioOnlyModeTests {
         #expect(InnerTubeClients.VisionOS.osName == "visionOS")
     }
 
-    @Test("Offline audio resolver prefers VisionOS and keeps independent fallbacks")
-    func resolverPreferenceOrder() {
-        #expect(OfflineAudioResolverClient.preferredOrder == [
-            .visionOS,
-            .androidVR,
-            .android,
-        ])
-        #expect(Set(OfflineAudioResolverClient.preferredOrder.map(\.userAgent)).count == 3)
-    }
-
     @Test("Android fallback identity uses the maintained client version")
     func androidClientVersionIsCurrent() {
         #expect(InnerTubeClients.Android.version == "21.26.364")

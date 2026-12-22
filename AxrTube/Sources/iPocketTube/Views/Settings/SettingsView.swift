@@ -13,9 +13,7 @@ import UIKit
 public struct SettingsView: View {
     @Environment(AuthService.self) private var auth
     @Environment(SettingsStore.self) private var store
-    @Environment(DownloadStore.self) private var downloadStore
-    @Environment(VideoDownloadService.self) private var downloadService
-    @Environment(AudioDownloadService.self) private var audioDownloadService
+    @State private var library = PinnedStreamLibrary.shared
     @State private var showSignIn = false
     @State private var reportSent = false
     @State private var showClearOfflineConfirmation = false
@@ -61,8 +59,7 @@ public struct SettingsView: View {
         #endif
         .alert("Clear Offline Collection", isPresented: $showClearOfflineConfirmation) {
             Button("Удалить всё", role: .destructive) {
-                OfflineDownloadRemoval.perform(downloadStore.entries, store: downloadStore, video: downloadService,
-                                               audio: audioDownloadService, collection: true)
+                SavedStreamService.shared.removeAllLocal()
             }
             Button("Отмена", role: .cancel) {}
         } message: {
@@ -646,10 +643,10 @@ public struct SettingsView: View {
 
             LabeledContent(
                 "Collection Size",
-                value: ByteCountFormatter.string(fromByteCount: downloadStore.totalSizeBytes, countStyle: .file)
+                value: ByteCountFormatter.string(fromByteCount: library.totalBytes, countStyle: .file)
             )
 
-            if !downloadStore.entries.isEmpty {
+            if !library.entries.isEmpty {
                 Button("Очистить офлайн-коллекцию", role: .destructive) {
                     showClearOfflineConfirmation = true
                 }
@@ -657,7 +654,7 @@ public struct SettingsView: View {
         } header: {
             Text("Офлайн-коллекция")
         } footer: {
-            Text("Каждый выбранный ролик сохраняется как аудио. Дубликаты переиспользуются, а лимит защищает память устройства.")
+            Text("Лимит относится к кэшу просмотра. Сохранённые ролики в него не входят и сами не удаляются.")
         }
     }
 

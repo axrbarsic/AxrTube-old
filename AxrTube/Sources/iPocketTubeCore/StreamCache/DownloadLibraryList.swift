@@ -1,26 +1,17 @@
 import Foundation
 
-/// One row of «Скачанные», whatever stored it: a video saved from the
-/// stream cache or a legacy file download (video or audio-only).
+/// One row of «Сохранённое».
 public struct DownloadLibraryItem: Identifiable, Equatable, Sendable {
     public enum Source: Equatable, Sendable {
         case saved
-        case file(OfflineMediaKind)
         /// In YouTube «Смотреть позже», not on this phone yet.
         case watchLater
     }
 
     public enum State: Equatable, Sendable {
         case ready
-        case downloading(Double)
-        case pending(PendingReason, Double)
-        case paused(Double)
-        case failed
+        case pending(Double)
         case notDownloaded
-    }
-
-    public enum PendingReason: Equatable, Sendable {
-        case queued, reconnecting, waitingForWiFi, saving
     }
 
     public var id: String
@@ -33,32 +24,28 @@ public struct DownloadLibraryItem: Identifiable, Equatable, Sendable {
     public var state: State
     public var bytes: Int64
     public var date: Date?
-    /// A save from the stream cache that holds only the audio track.
+    /// Only the audio track is on the phone.
     public var savedAudioOnly = false
     public var watched = false
 
-    public var isAudio: Bool { source == .file(.audio) || savedAudioOnly }
+    public var isAudio: Bool { savedAudioOnly }
     public var isInProgress: Bool {
-        switch state {
-        case .downloading, .pending, .paused, .failed: true
-        default: false
-        }
+        if case .pending = state { true } else { false }
     }
-    public var isPlayable: Bool { state == .ready || source == .saved || source == .watchLater }
 }
 
 public enum DownloadLibraryList {
     /// Unified, newest first; unfinished downloads on top like YouTube.
-    public static func items(saved: [PinnedStream], files: [DownloadedVideo], watchLater: [Video] = []) -> [DownloadLibraryItem] {
+    public static func items(saved: [PinnedStream], watchLater: [Video] = []) -> [DownloadLibraryItem] {
         var result = saved.map { s in
             DownloadLibraryItem(
-                id: "saved::\(s.videoId)", videoID: s.videoId, title: s.title, channelTitle: s.channelTitle,
+                id: "saved::\(s.videoId)", videoID: s.videoId, title: s.title.isEmpty ? "Ролик без названия" : s.title, channelTitle: s.channelTitle,
                 thumbnailURL: s.thumbnailURL, duration: s.duration, source: .saved,
-                state: s.isComplete ? .ready : .pending(.queued, s.progress), bytes: s.bytes, date: s.pinnedAt,
+                state: s.isComplete ? .ready : .pending(s.progress), bytes: s.bytes, date: s.pinnedAt,
                 savedAudioOnly: s.isAudioOnly, watched: s.watchedAt != nil
             )
         }
-        let known = Set(saved.map(\.videoId)).union(files.map(\.videoId))
+        let known = Set(saved.map(\.videoId))
         for (rank, v) in watchLater.enumerated() where !known.contains(v.id) {
             result.append(DownloadLibraryItem(
                 id: "wl::\(v.id)", videoID: v.id, title: v.title, channelTitle: v.channelTitle,
@@ -66,24 +53,6 @@ public enum DownloadLibraryList {
                 state: .notDownloaded, bytes: 0,
                 // Keeps YouTube's order below everything on the phone.
                 date: Date(timeIntervalSince1970: Double(-rank))
-            ))
-        }
-        for f in files where f.status != .cancelled {
-            let state: DownloadLibraryItem.State
-            switch f.status {
-            case .completed: state = .ready
-            case .failed: state = .failed
-            case .paused: state = .paused(f.progress)
-            case .queued, .fetching: state = .pending(.queued, f.progress)
-            case .reconnecting: state = .pending(.reconnecting, f.progress)
-            case .waitingForWiFi: state = .pending(.waitingForWiFi, f.progress)
-            case .saving, .finalizationPending: state = .pending(.saving, f.progress)
-            case .downloading, .cancelled: state = .downloading(f.progress)
-            }
-            result.append(DownloadLibraryItem(
-                id: "file::\(f.id)", videoID: f.videoId, title: f.title, channelTitle: f.channelTitle,
-                thumbnailURL: f.thumbnailURL, duration: f.duration, source: .file(f.kind),
-                state: state, bytes: f.fileSizeBytes, date: f.downloadedAt
             ))
         }
         return result.sorted { a, b in
@@ -124,18 +93,9 @@ public enum DownloadLibraryList {
         case .ready:
             let base = item.bytes > 0 ? "\(kind) · \(size)" : kind
             return item.watched ? base + " · просмотрено" : base
-        case .downloading(let progress): return "Скачивается · \(percent(progress))%"
-        case .pending(let reason, let progress):
-            let title = switch reason {
-            case .queued: "В очереди"
-            case .reconnecting: "Ожидает соединения"
-            case .waitingForWiFi: "Ожидает Wi-Fi"
-            case .saving: "Сохраняется на телефоне"
-            }
+        case .pending(let progress):
             let amount = percent(progress)
-            return amount > 0 ? "\(title) · сохранено \(amount)%" : title
-        case .paused(let progress): return "Пауза · \(percent(progress))%"
-        case .failed: return "Не удалось скачать"
+            return amount > 0 ? "В очереди · сохранено \(amount)%" : "В очереди"
         case .notDownloaded: return "Смотреть позже · не скачано"
         }
     }

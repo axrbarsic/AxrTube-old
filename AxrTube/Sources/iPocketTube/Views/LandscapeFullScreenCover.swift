@@ -101,8 +101,6 @@ private struct LandscapePresenter: UIViewControllerRepresentable {
     @Environment(AuthService.self) private var authService
     @Environment(PlayerStateStore.self) private var playerState
     @Environment(PlayerRouter.self) private var playerRouter
-    @Environment(VideoDownloadService.self) private var downloadService
-    @Environment(AudioDownloadService.self) private var audioDownloadService
     @Environment(TOSPlayerStateStore.self) private var tosState
 
     func makeCoordinator() -> Coordinator { Coordinator() }
@@ -137,8 +135,6 @@ private struct LandscapePresenter: UIViewControllerRepresentable {
         let capturedPlayerState = playerState
         let capturedPlayerRouter = playerRouter
         let capturedTosState = tosState
-        let capturedDownloadService = downloadService
-        let capturedAudioDownloadService = audioDownloadService
         coordinator.contentBuilder = { [content] request in
             AnyView(
                 AppearanceRoot(store: capturedStore) { content(request) }
@@ -147,8 +143,6 @@ private struct LandscapePresenter: UIViewControllerRepresentable {
                     .environment(capturedPlayerState)
                     .environment(capturedPlayerRouter)
                     .environment(capturedTosState)
-                    .environment(capturedDownloadService)
-                    .environment(capturedAudioDownloadService)
             )
         }
         if request != nil || coordinator.hostedVC != nil {

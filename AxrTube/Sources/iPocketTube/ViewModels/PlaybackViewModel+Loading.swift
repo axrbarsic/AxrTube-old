@@ -389,34 +389,20 @@ extension PlaybackViewModel {
         modeResumePosition = nil
         savedPositionToRestore = resumePosition > 0 ? resumePosition : nil
 
-        // Local-file fast path — bypass all network fetches for downloaded videos.
-        // The legacy directory name is retained for install-over data compatibility.
-        // The path must be inside Documents/SmartTubeDownloads/ to prevent path-traversal
-        // from a crafted Video object.
-        if let localURL = video.localFileURL, localURL.isFileURL {
-            let downloadsDir = FileManager.default
-                .urls(for: .documentDirectory, in: .userDomainMask)[0]
-                .appendingPathComponent("SmartTubeDownloads", isDirectory: true)
-                .resolvingSymlinksInPath().standardizedFileURL
-            let resolvedFile = localURL.resolvingSymlinksInPath().standardizedFileURL
-            let isManagedHLSAsset = localURL.pathExtension == "movpkg"
-                && DownloadStore.shared.entry(videoId: video.id, kind: .video)?.fileURL.standardizedFileURL == localURL.standardizedFileURL
-            if (resolvedFile.path.hasPrefix(downloadsDir.path + "/") || isManagedHLSAsset),
-               FileManager.default.fileExists(atPath: resolvedFile.path) {
-                // A local M4A uses the exact same AVPlayer/audio-session/remote-command
-                // path as video, but keeps the thumbnail visible as player chrome.
-                applyAudioOnlyDecision()
-                let item = AVPlayerItem(url: resolvedFile)
-                playLocalItem(item, video: video, label: localURL.lastPathComponent)
-                return
-            }
-            // File missing or path invalid — fall through to network re-stream.
-            playerLog.notice("[loadAsync] localFileURL set but file not accessible, falling through: \(localURL.path)")
+        // Готовый файл из библиотеки открывается без сети. Путь берётся из самой
+        // библиотеки, а не из объекта ролика: чужой адрес сюда попасть не может.
+        let offline = !NetworkPathObserver.shared.isAvailable
+        if video.localFileURL != nil || offline,
+           let saved = library.playable(video.id), let file = saved.localFileURL {
+            currentVideo?.localFileURL = file
+            currentVideo?.localMediaKind = saved.localMediaKind
+            applyAudioOnlyDecision()
+            playLocalItem(AVPlayerItem(url: file), video: currentVideo ?? saved, label: file.lastPathComponent)
+            return
         }
         // Offline: play what the stream cache saved for this video.
-        let offline = !NetworkPathObserver.shared.isAvailable
         var usesPinned = false
-        if !settings.policy.allowsVideo, PinnedStreamLibrary.shared.entry(video.id)?.isComplete == true {
+        if !settings.policy.allowsVideo, library.entry(video.id)?.isComplete == true {
             usesPinned = try await session.wait { await HLSCachingProxy.shared.pinnedAudioIsOriginal(video: video.id) }
         }
         if offline || usesPinned,

@@ -1,12 +1,12 @@
 import Foundation
 import Observation
 
-/// A video the user saved with «Скачать», built from the stream cache.
+/// A video the user saved: segments of the stream cache or one ready file.
 public struct PinnedStream: Codable, Identifiable, Equatable, Sendable {
     public var id: String { videoId }
     public let videoId: String
-    public let title: String
-    public let channelTitle: String
+    public var title: String
+    public var channelTitle: String
     public let thumbnailURL: URL?
     public let duration: Double
     public let pinnedAt: Date
@@ -17,6 +17,9 @@ public struct PinnedStream: Codable, Identifiable, Equatable, Sendable {
     public var audioOnly: Bool?
     /// Played to (almost) the end.
     public var watchedAt: Date?
+
+    /// Ролик лежит одним файлом, а не сегментами кэша.
+    public var file: SavedFile?
 
     public var isAudioOnly: Bool { audioOnly ?? false }
 
@@ -36,13 +39,15 @@ public final class PinnedStreamLibrary {
         cache: .shared
     )
 
-    public private(set) var entries: [PinnedStream] = []
+    public internal(set) var entries: [PinnedStream] = []
+    let files: SavedFileStore
     private let fileURL: URL
-    private let cache: StreamSegmentCache
+    let cache: StreamSegmentCache
     private var mutations: [String: UUID] = [:]
 
-    public init(fileURL: URL, cache: StreamSegmentCache) {
+    public init(fileURL: URL, cache: StreamSegmentCache, files: SavedFileStore = SavedFileStore()) {
         self.fileURL = fileURL
+        self.files = files
         self.cache = cache
         if let data = try? Data(contentsOf: fileURL),
            let stored = try? JSONDecoder().decode([PinnedStream].self, from: data) {
@@ -129,6 +134,7 @@ public final class PinnedStreamLibrary {
         let operation = UUID()
         mutations[videoID] = operation
         entries = updated
+        if let file = existing?.file { files.remove(file) }
         await cache.unpin(videoID)
         if mutations[videoID] == operation { mutations[videoID] = nil }
         return true
@@ -137,7 +143,7 @@ public final class PinnedStreamLibrary {
     /// Rechecks entries written by earlier builds, which counted segments but
     /// did not check the full master, audio, init files or the end marker.
     public func validateCompleted() async {
-        for entry in entries where entry.isComplete {
+        for entry in entries where entry.isComplete && entry.file == nil {
             let manifest = await PinnedStreamManifest.read(entry.videoId, cache: cache)
             let (progress, complete) = await manifest?.state(entry.videoId, cache: cache) ?? (0, false)
             guard self.entry(entry.videoId)?.pinnedAt == entry.pinnedAt else { continue }
@@ -190,7 +196,7 @@ public final class PinnedStreamLibrary {
         try? writeManifest(entries)
     }
 
-    private func writeManifest(_ entries: [PinnedStream]) throws {
+    func writeManifest(_ entries: [PinnedStream]) throws {
         try FileManager.default.createDirectory(at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
         try JSONEncoder().encode(entries).write(to: fileURL, options: .atomic)
     }

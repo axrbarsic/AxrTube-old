@@ -43,13 +43,6 @@ public struct PlayerView: View {
     @State var slideOffset: CGFloat = 0
     @State var isTransitioning = false
     @State var channelDestination: ChannelDestination?
-    #if !os(tvOS)
-    @Environment(VideoDownloadService.self) var downloadService
-    #if os(iOS)
-    @Environment(AudioDownloadService.self) var audioDownloadService
-    #endif
-    @State var showDownloadFormatPicker = false
-    #endif
     #if os(iOS)
     @State var pipController: AVPictureInPictureController?
     @State var pipDelegate: PiPDelegate?

@@ -137,33 +137,4 @@ struct FeedShortsPresentationTests {
         )
         #expect(compact.compactSearchCards)
     }
-
-    @Test("Compact download rows preserve progress, error, and retry controls")
-    func compactDownloadStatusControls() {
-        #expect(DownloadCardPresentationPolicy.statusPresentation(
-            status: .downloading,
-            resumePolicy: .automatic,
-            failureReason: nil
-        ) == .progressAndCancel)
-        #expect(DownloadCardPresentationPolicy.statusPresentation(
-            status: .failed,
-            resumePolicy: .automatic,
-            failureReason: .transientNetwork
-        ) == .failure(showsRetry: true))
-        #expect(DownloadCardPresentationPolicy.statusPresentation(
-            status: .failed,
-            resumePolicy: .automatic,
-            failureReason: .regionRestricted
-        ) == .failure(showsRetry: false))
-        #expect(DownloadCardPresentationPolicy.statusPresentation(
-            status: .paused,
-            resumePolicy: .manual,
-            failureReason: nil
-        ) == .paused(showsContinue: true))
-        #expect(DownloadCardPresentationPolicy.statusPresentation(
-            status: .finalizationPending,
-            resumePolicy: .automatic,
-            failureReason: nil
-        ) == .finalizationRetry)
-    }
 }

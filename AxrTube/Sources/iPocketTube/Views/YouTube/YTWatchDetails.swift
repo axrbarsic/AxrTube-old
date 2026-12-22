@@ -35,7 +35,6 @@ struct YTWatchDetails: View {
     let isSubscribed: Bool
     let isSignedIn: Bool
     let saveState: SaveState
-    let isDownloadingAudio: Bool
     let actions: Actions
     @State private var confirmRemove = false
     @Environment(SettingsStore.self) private var settingsStore

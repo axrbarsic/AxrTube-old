@@ -16,7 +16,6 @@ struct ShortsCardView: View {
     @Environment(\.innerTubeAPI) private var api
     @State private var watchLaterAlert: DownloadAlertItem?
     #if !os(tvOS)
-    @Environment(VideoDownloadService.self) private var downloadService
     #endif
 
     /// Primary thumbnail URL: portrait oardefault.jpg when the API provided one
@@ -194,16 +193,10 @@ struct ShortsCardView: View {
             #if !os(tvOS)
             Button {
                 iPocketTubeHaptics.shared.perform(.primaryAction)
-                downloadService.download(
-                    video: video,
-                    kind: .video,
-                    saveVideoToPhotos: false,
-                    storageLimitMB: store.settings.offlineStorageLimitMB
-                )
+                SavedStreamService.shared.downloadFromCard(video)
             } label: {
                 Label("Save Video", systemImage: AppSymbol.download)
             }
-            .disabled(downloadService.state.isActive)
             #endif
         }
         .alert(item: $watchLaterAlert) { item in

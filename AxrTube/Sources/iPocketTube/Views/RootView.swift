@@ -14,25 +14,17 @@ public struct RootView: View {
     @Environment(SettingsStore.self) private var store
     @Environment(BrowseViewModel.self) private var browseVM
     @Environment(\.innerTubeAPI) private var api
-    /// Shared download service — observed here so the completion alert is shown
-    /// at a stable level unaffected by context menu dismiss animations on cards.
-    @Environment(VideoDownloadService.self) private var cardDownloadService
     #if os(iOS)
     @Environment(PlayerStateStore.self) private var playerState
-    @Environment(AudioDownloadService.self) private var audioDownloadService
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.colorScheme) private var sceneColorScheme
     #endif
+    @State private var saved = SavedStreamService.shared
     @State private var downloadToast: String?
 
     public init() {}
 
     public var body: some View {
-        // Explicitly read cardDownloadService.state in body so SwiftUI's
-        // @Observable tracking engine registers this view as a subscriber.
-        // Without this, onChange(of: cardDownloadService.state) may not fire
-        // when the state changes on an environment-injected @Observable object.
-        let _ = cardDownloadService.state
         Group {
             #if os(tvOS)
             MainTVTabView()
@@ -57,33 +49,24 @@ public struct RootView: View {
         .preferredColorScheme(store.settings.themeName.colorScheme)
         #endif
         #if !os(tvOS)
-        .onChange(of: cardDownloadService.state) { _, newState in
-            switch newState {
-            case .done:
-                downloadToast = "Видео сохранено и доступно без интернета"
-                iPocketTubeHaptics.shared.perform(.operationSucceeded)
-                cardDownloadService.reset()
-            case .failed(let reason):
-                downloadToast = "Не удалось сохранить видео. \(reason)"
-                iPocketTubeHaptics.shared.perform(.operationFailed)
-                cardDownloadService.reset()
-            default:
-                break
-            }
+        .onChange(of: saved.notice) { _, message in
+            guard let message else { return }
+            downloadToast = message
+            saved.notice = nil
         }
         .toast(message: $downloadToast, duration: 4, bottomPadding: 100)
         #endif
-        #if os(iOS)
+        #if !os(tvOS)
         .task {
-            SavedStreamService.shared.start(api: api, settings: { store.settings }, auth: { auth.authSnapshot })
-            WebCommentAuth.shared.start()
+            saved.start(api: api, settings: { store.settings }, auth: { auth.authSnapshot })
         }
+        #endif
+        #if os(iOS)
+        .task { WebCommentAuth.shared.start() }
         .onChange(of: auth.authSnapshot) { _, _ in
             SavedStreamService.shared.authenticationChanged()
         }
         .onChange(of: store.settings.combatMode, initial: true) { old, active in
-            cardDownloadService.setCombatMode(active)
-            audioDownloadService.setCombatMode(active)
             if old != active {
                 downloadToast = active ? "Боевой режим: только звук" : "Боевой режим выключен"
             }
@@ -93,15 +76,6 @@ public struct RootView: View {
         }
         .task(id: store.settings.offlineStorageLimitMB) {
             await HLSCachingProxy.shared.setCacheCeiling(megabytes: store.settings.offlineStorageLimitMB)
-        }
-        .onChange(of: playerState.vm.isLoading, initial: true) { _, preparing in
-            cardDownloadService.prioritizePlayback(playerState.vm.player, preparing: preparing)
-        }
-        .onChange(of: audioDownloadService.lastMessage) { _, message in
-            // The watch page shows its own toast while it is on screen.
-            guard let message, playerState.presentation != .fullScreen else { return }
-            downloadToast = message
-            audioDownloadService.lastMessage = nil
         }
         // Deep link is handled by MainTabView.onChange(of: browseVM.deepLinkedVideo)
         // which calls playerRouter.open(video:api:). No landscapePlayerCover needed here.
@@ -116,15 +90,10 @@ enum AppSection: String, CaseIterable, Identifiable {
     case home      = "Home"
     case search    = "Search"
     case library   = "Library"
-    case downloads = "Downloads"
     case settings  = "Settings"
 
     static var allCases: [AppSection] {
-        #if os(iOS)
-        [.search, .library, .downloads, .settings]
-        #else
         [.home, .search, .library, .settings]
-        #endif
     }
 
     var id: String { rawValue }
@@ -134,29 +103,15 @@ enum AppSection: String, CaseIterable, Identifiable {
         case .home:     return String(localized: "Home", bundle: .module)
         case .search:   return String(localized: "Search", bundle: .module)
         case .library:  return String(localized: "Media Library", bundle: .module)
-        case .downloads:return String(localized: "Downloads", bundle: .module)
         case .settings: return String(localized: "Settings", bundle: .module)
         }
     }
-
-    #if os(iOS)
-    var primaryRoute: iPocketTubePrimaryRoute? {
-        switch self {
-        case .search: .search
-        case .library: .media
-        case .downloads: .downloads
-        case .settings: .settings
-        case .home: nil
-        }
-    }
-    #endif
 
     var icon: String {
         switch self {
         case .home:     return AppSymbol.home
         case .search:   return AppSymbol.search
         case .library:  return AppSymbol.library
-        case .downloads:return AppSymbol.download
         case .settings: return AppSymbol.settings
         }
     }
@@ -167,7 +122,6 @@ enum AppSection: String, CaseIterable, Identifiable {
         case .home:     HomeView(api: api)
         case .search:   SearchView()
         case .library:  LibraryView()
-        case .downloads:DownloadsView()
         case .settings: SettingsView()
         }
     }

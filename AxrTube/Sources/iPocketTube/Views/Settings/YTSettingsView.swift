@@ -119,7 +119,7 @@ struct YTSettingsView: View {
             }
 
             Section("О приложении") {
-                LabeledContent("Версия", value: appVersion)
+                LabeledContent("Версия", value: AppVersion.current)
                 if let reportURL = AudioDiagnostics.shared.exportURL {
                     ShareLink("Экспорт журнала воспроизведения", item: reportURL)
                 }
@@ -186,12 +186,6 @@ struct YTSettingsView: View {
                 Task { await commentAuth.signOut() }
             }
         }
-    }
-
-    private var appVersion: String {
-        let v = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0"
-        let b = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "1"
-        return "\(v) (\(b))"
     }
 }
 

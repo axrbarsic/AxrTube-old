@@ -422,7 +422,7 @@ public struct SettingsView: View {
             HStack {
                 Label("Версия", systemImage: "app.badge")
                 Spacer()
-                Text(appVersion).foregroundStyle(iPocketTubeVisualTokens.secondaryText)
+                Text(AppVersion.current).foregroundStyle(iPocketTubeVisualTokens.secondaryText)
             }
             .frame(minHeight: 44)
 
@@ -778,7 +778,7 @@ public struct SettingsView: View {
 
     private var aboutSection: some View {
         Section {
-            LabeledContent("Версия", value: appVersion)
+            LabeledContent("Версия", value: AppVersion.current)
             #if os(tvOS)
             Button {
                 showGithubQR = true
@@ -812,11 +812,6 @@ public struct SettingsView: View {
 
     // MARK: - Helpers
 
-    private var appVersion: String {
-        let v = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0"
-        let b = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "1"
-        return "\(v) (\(b))"
-    }
 
     private func hapticBinding<Value: Equatable>(_ binding: Binding<Value>) -> Binding<Value> {
         Binding(

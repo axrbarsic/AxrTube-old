@@ -26,7 +26,7 @@
 832 AxrTube/Sources/iPocketTube/Views/Player/TOSPlayerViewModel.swift
 480 AxrTube/Sources/iPocketTube/Views/RootView.swift
 697 AxrTube/Sources/iPocketTube/Views/Search/SearchView.swift
-966 AxrTube/Sources/iPocketTube/Views/Settings/SettingsView.swift
+961 AxrTube/Sources/iPocketTube/Views/Settings/SettingsView.swift
 645 AxrTube/Sources/iPocketTube/Views/iPocketTubeDarkTheme.swift
 610 AxrTube/Sources/iPocketTubeCore/AppSettings.swift
 419 AxrTube/Sources/iPocketTubeCore/AudioInterruptionStateMachine.swift

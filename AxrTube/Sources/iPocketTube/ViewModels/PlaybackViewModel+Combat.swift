@@ -163,7 +163,7 @@ extension PlaybackViewModel {
     /// Текст запрашивается только при открытой стенограмме.
     func loadCombatTranscriptIfNeeded() async {
         guard settings.policy.defersExtras, let video = currentVideo, captionsManager.captionCues.isEmpty,
-              captionsManager.selectedCaption == nil else { return }
+              captionsManager.transcriptSource == nil else { return }
         let session = session
         if availableCaptions.isEmpty,
            let info = try? await session.wait({ try await self.api.fetchStartupPlayerInfo(videoId: video.id) }) {

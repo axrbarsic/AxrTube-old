@@ -32,10 +32,7 @@ extension PlaybackViewModel {
         set { captionsManager.selectedCaption = newValue }
     }
 
-    public internal(set) var currentCaptionCue: CaptionCue? {
-        get { captionsManager.currentCaptionCue }
-        set { captionsManager.currentCaptionCue = newValue }
-    }
+    public var currentCaptionCue: CaptionCue? { captionsManager.currentCaptionCue }
 
     public internal(set) var availableAudioTracks: [AudioTrack] {
         get { audioManager.availableAudioTracks }
@@ -118,16 +115,5 @@ extension PlaybackViewModel {
     @ObservationIgnored var audioOptionsByID: [String: AVMediaSelectionOption] {
         get { audioManager.audioOptionsByID }
         set { audioManager.audioOptionsByID = newValue }
-    }
-
-    // Caption cues (forwarded to CaptionsManager)
-    var captionCues: [CaptionCue] {
-        get { captionsManager.captionCues }
-        set { captionsManager.captionCues = newValue }
-    }
-
-    @ObservationIgnored var captionFetchTask: Task<Void, Never>? {
-        get { captionsManager.captionFetchTask }
-        set { captionsManager.captionFetchTask = newValue }
     }
 }

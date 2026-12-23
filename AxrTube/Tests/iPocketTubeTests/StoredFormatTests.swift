@@ -22,12 +22,12 @@ struct StoredFormatTests {
      "subtitlesLanguage":"uk","backgroundPlaybackEnabled":false,"airPlayMixesWithOtherAudio":true,
      "landscapeAlwaysPlay":true,"pipEnabled":false,"miniPlayerEnabled":false,"seekBackSeconds":15,
      "seekForwardSeconds":45,"controlsHideTimeout":7,"videoGravityMode":"fill","loopEnabled":true,
-     "shuffleEnabled":true,"queueShuffleEnabled":true,"defaultSection":"history","compactThumbnails":true,
+     "shuffleEnabled":true,"queueShuffleEnabled":true,"compactThumbnails":true,
      "compactSearchCards":true,"compactMediaLibraryCards":true,"oscilloscopeEnabled":true,"hideShorts":true,
-     "hideLiveShorts":true,"hideVideoPremieres":true,"perDeviceRecommendationsEnabled":false,
+     "hideLiveShorts":true,"hideVideoPremieres":true,
      "themeName":"SignalMap","appearance":"matrix","prefetchUpNextEnabled":true,"dataSaver":"off",
      "combatMode":true,"watchLaterAutoDownload":false,"deleteSavedAfterWatching":true,
-     "enabledSections":["shorts","history"],"historyState":"disabled","sponsorBlockEnabled":false,
+     "historyState":"disabled","sponsorBlockEnabled":false,
      "sponsorBlockActions":["music_offtopic","skip"],"sponsorBlockMinSegmentDuration":2.5,
      "sponsorBlockExcludedChannels":{"UC1":"Один"},"blockedChannels":{"UC2":"Два"},
      "preferredAudioLanguage":"ru","preferredCaptionLanguage":"en","audioOnlyMode":true,
@@ -38,7 +38,7 @@ struct StoredFormatTests {
     @Test func settingsKeepEveryKey() throws { try keepsFormat(AppSettings.self, Self.settings) }
 
     /// Испорченное или незнакомое поле не должно сбрасывать остальные.
-    @Test(arguments: ["preferredQuality", "playbackSpeed", "sponsorBlockActions", "enabledSections", "dataSaver"])
+    @Test(arguments: ["preferredQuality", "playbackSpeed", "sponsorBlockActions", "dataSaver"])
     func oneBrokenSettingDoesNotResetOthers(key: String) throws {
         var raw = try #require(JSONSerialization.jsonObject(with: Data(Self.settings.utf8)) as? [String: Any])
         raw[key] = ["мусор": 1]

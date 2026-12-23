@@ -2,20 +2,16 @@
 import SwiftUI
 import iPocketTubeCore
 
-/// PWA-style subscriptions entry point, using the existing native catalog and
-/// pin store. A guest sees locally followed/bookmarked channels, not a login wall.
+/// Все подписки списком, закреплённые сверху. Гость видит каналы этого устройства.
 struct YTChannelsView: View {
     @Environment(AuthService.self) private var auth
-    @State private var vm: BrowseViewModel
+    @State private var model: FollowedChannelsModel
     @State private var pins = PinnedChannelStore.shared
     @State private var channel: ChannelDestination?
-    @State private var loadedInitial = false
 
-    init(api: InnerTubeAPI) {
-        _vm = State(initialValue: BrowseViewModel(api: api, initialSection: BrowseSection(type: .channels)))
-    }
+    init(_ model: FollowedChannelsModel) { _model = State(initialValue: model) }
 
-    private var channels: [Channel] { pins.orderedChannels(vm.subscribedChannels) }
+    private var channels: [Channel] { pins.orderedChannels(model.channels) }
 
     var body: some View {
         ScrollView {
@@ -28,16 +24,16 @@ struct YTChannelsView: View {
                     .foregroundStyle(YTColor.secondaryText)
                     .padding(.bottom, 16)
 
-                if !loadedInitial || vm.isLoading { ProgressView().frame(maxWidth: .infinity).padding() }
-                if vm.error != nil {
+                if model.isLoading { ProgressView().frame(maxWidth: .infinity).padding() }
+                if model.error != nil {
                     Text("Не удалось обновить список каналов. Сохранённые закрепления доступны ниже.")
                         .foregroundStyle(YTColor.secondaryText)
-                    Button("Повторить") { reload() }
+                    Button("Повторить") { Task { await model.refresh() } }
                         .frame(minHeight: 44)
                         .padding(.bottom, 12)
                 }
 
-                if channels.isEmpty && loadedInitial && !vm.isLoading && vm.error == nil {
+                if channels.isEmpty && model.isLoaded && !model.isLoading {
                     Text("Здесь пока нет каналов")
                         .font(.headline)
                         .frame(maxWidth: .infinity, minHeight: 120)
@@ -50,26 +46,13 @@ struct YTChannelsView: View {
         }
         .foregroundStyle(YTColor.primaryText)
         .background(YTColor.background)
-        .refreshable { reload() }
-        .task(id: auth.authSnapshot) {
-            let snapshot = auth.authSnapshot
-            let first = !loadedInitial
-            await vm.applyAuthSnapshot(snapshot)
-            guard !Task.isCancelled else { return }
-            loadedInitial = true
-            // applyAuthSnapshot starts the signed-in fetch itself. Only a cold
-            // guest needs an explicit initial load, avoiding duplicate requests.
-            if first && snapshot.accessToken == nil {
-                vm.loadContent(for: BrowseSection(type: .channels), source: "pwa-channels.initialGuest")
-            }
-        }
+        .refreshable { await model.refresh() }
+        .task(id: auth.authSnapshot) { await model.open(as: auth.authSnapshot) }
         .navigationDestination(item: $channel) { destination in
             ChannelView(channelId: destination.channelId, catalogContext: .mediaLibrary)
         }
         .accessibilityIdentifier("subscriptions.channels")
     }
-
-    private func reload() { vm.reload(section: BrowseSection(type: .channels)) }
 
     @ViewBuilder private func channelSection(_ title: String, items: [Channel]) -> some View {
         if !items.isEmpty {

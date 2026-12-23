@@ -40,14 +40,14 @@ import Testing
         {"channelRenderer":{"channelId":"\#(Self.id)","longBylineText":{"runs":[{"navigationEndpoint":{"browseEndpoint":{"canonicalBaseUrl":"/@Kanal"}}}]}}}
         """#
         let server = Server(["resolve_url": answer, "browse": Self.page, "search": search])
-        let channel = try await InnerTubeAPI(authToken: nil, session: server.replay.session).fetchChannel(channelId: "@kanal").channel
+        let channel = try await InnerTubeAPI(authToken: nil, session: server.replay.session).channel("@kanal").channel
         #expect(channel.id == Self.id && channel.title == "Канал")
         #expect(server.requests("search").isEmpty == answer.contains("browseEndpoint"))
     }
 
     @Test func knownChannelIsNotLookedUp() async throws {
         let server = Server(["browse": Self.page])
-        _ = try await InnerTubeAPI(authToken: nil, session: server.replay.session).fetchChannel(channelId: Self.id)
+        _ = try await InnerTubeAPI(authToken: nil, session: server.replay.session).channel(Self.id)
         #expect(server.requests("resolve_url").isEmpty)
     }
 

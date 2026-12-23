@@ -48,10 +48,7 @@ public struct AppSettings: Sendable {
     public var hideShorts = false
     public var hideLiveShorts = false
     public var hideVideoPremieres = false
-    public var perDeviceRecommendationsEnabled = true
     public var historyState = HistoryState.enabled
-    public var enabledSections = BrowseSection.defaultSections.map(\.type)
-    public var defaultSection = BrowseSection.SectionType.home.rawValue
     /// Канал → его название: оно нужно списку в настройках.
     public var blockedChannels: [String: String] = [:]
 

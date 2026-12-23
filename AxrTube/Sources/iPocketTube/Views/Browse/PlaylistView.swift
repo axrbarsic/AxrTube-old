@@ -16,7 +16,7 @@ public struct PlaylistView: View {
     @Environment(SettingsStore.self) private var store
     @Environment(\.innerTubeAPI) private var api
     @Environment(\.dismiss) private var dismiss
-    @State private var vm: PlaylistViewModel
+    @State private var vm: PlaylistModel
     @State private var channelDestination: ChannelDestination?
     @Environment(PlayerRouter.self) private var playerRouter
 
@@ -29,7 +29,7 @@ public struct PlaylistView: View {
         self.playlistId = playlistId
         self.playlistTitle = playlistTitle
         self.catalogContext = catalogContext
-        _vm = State(initialValue: PlaylistViewModel(api: api))
+        _vm = State(initialValue: PlaylistModel(id: playlistId, catalog: api))
     }
 
     public var body: some View {
@@ -60,7 +60,7 @@ public struct PlaylistView: View {
             }
         }
         .task(id: playlistId) {
-            vm.load(playlistId: playlistId)
+            vm.open()
         }
         .navigationDestination(item: $channelDestination) { dest in
             ChannelView(channelId: dest.channelId, catalogContext: catalogContext)
@@ -79,7 +79,7 @@ public struct PlaylistView: View {
                     ForEach(displayed, id: \.playlistIndex) { video in
                         YTVideoCard(video: video, style: .row, currentPlaylistId: playlistId,
                                     onSelect: { selectVideo(video, from: displayed) })
-                            .onAppear { vm.loadMoreIfNeeded(lastVideo: video) }
+                            .onAppear { if video.playlistIndex == displayed.last?.playlistIndex { vm.loadMore() } }
                         Divider().padding(.horizontal)
                     }
                     if vm.isLoading {
@@ -91,7 +91,7 @@ public struct PlaylistView: View {
                     ForEach(displayed, id: \.playlistIndex) { video in
                         YTVideoCard(video: video, style: .row, currentPlaylistId: playlistId,
                                     onSelect: { selectVideo(video, from: displayed) })
-                            .onAppear { vm.loadMoreIfNeeded(lastVideo: video) }
+                            .onAppear { if video.playlistIndex == displayed.last?.playlistIndex { vm.loadMore() } }
                     }
                 }
                 if vm.isLoading {
@@ -102,7 +102,7 @@ public struct PlaylistView: View {
                 VStack(spacing: 8) {
                     Text("Не удалось загрузить плейлист")
                     Button("Повторить") {
-                        if vm.canLoadMore { vm.loadMore() } else { vm.load(playlistId: playlistId, refresh: true) }
+                        vm.retry()
                     }
                 }
                 .padding()
@@ -113,7 +113,7 @@ public struct PlaylistView: View {
             }
         }
         .accessibilityIdentifier("playlistView.feed")
-        .refreshable { await vm.refresh(playlistId: playlistId) }
+        .refreshable { await vm.refresh() }
     }
 
     private var displayVideos: [Video] {
@@ -137,7 +137,7 @@ public struct PlaylistView: View {
                     detached.playlistIndex = nil
                     item = detached
                 }
-            } else if let index = PlaylistSelectionPolicy.visibleIndex(of: video, in: displayed) {
+            } else if let index = displayed.firstIndex(where: { $0.playlistIndex == video.playlistIndex }) {
                 item = await CurrentQueueStore.shared.replaceAll(with: displayed, selecting: index) ?? video
             } else {
                 item = video

@@ -119,7 +119,7 @@ public final class ShareIntentCoordinator {
                 case .subscribeRSS:
                     guard let feedURL = URL(string: intent.value) else { continue }
                     let title = RSSFeedInfo.channelId(from: feedURL).map { "Channel \($0)" } ?? "RSS Feed"
-                    await RSSFeedStore.shared.addFeed(RSSFeedInfo(title: title, feedURL: feedURL))
+                    await RSSFeedStore.shared.add(RSSFeedInfo(title: title, feedURL: feedURL))
                     try inbox.acknowledge(intent)
                 case .watchLater:
                     continue

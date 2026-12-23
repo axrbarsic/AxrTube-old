@@ -6,7 +6,7 @@ import iPocketTubeCore
 // MARK: - MainTabView  (iOS / iPadOS)
 
 struct MainTabView: View {
-    @State private var searchVM = SearchViewModel()
+    @State private var searchVM = SearchModel(catalog: InnerTubeAPI())
     @Environment(SettingsStore.self) private var store
     @State private var selectedTab: YTTab = .home
     /// Bumped to open search on the selected tab (e.g. from an empty-state CTA).
@@ -15,7 +15,6 @@ struct MainTabView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(PlayerStateStore.self) private var playerState
     @Environment(PlayerRouter.self) private var playerRouter
-    @Environment(BrowseViewModel.self) private var browseVM
 
     var body: some View {
         // Observe each request so UIKit is notified when playback state changes.
@@ -60,15 +59,8 @@ struct MainTabView: View {
         .landscapePlayerCover(request: fullScreenRequest, dismissStore: playerState) { request in
             PlayerView(video: request.video, api: api, presentationRequestID: request.id)
         }
-        .onChange(of: browseVM.deepLinkedVideo) { _, video in
-            guard let video else { return }
-            playerRouter.open(video: video, api: api)
-            browseVM.deepLinkedVideo = nil
-        }
         // UI-testing only: invisible button that re-opens the deeplink video in the
         // same session after stop() so testSecondOpenAfterStopPlays can verify the fix.
-        // Uses the same browseVM.deepLinkedVideo path as the production deeplink, so
-        // the full playerRouter.open() code path is exercised.
         .overlay(alignment: .bottomLeading) {
             let isUITesting = ProcessInfo.processInfo.arguments.contains("--uitesting")
             let deeplinkArg = ProcessInfo.processInfo.arguments
@@ -80,7 +72,7 @@ struct MainTabView: View {
             if isUITesting, let id = deeplinkID,
                playerState.presentation == .hidden {
                 Button {
-                    browseVM.deepLinkedVideo = Video(id: id, title: "", channelTitle: "")
+                    playerRouter.open(video: Video(id: id, title: "", channelTitle: ""), api: api)
                 } label: {
                     Color.clear.frame(width: 44, height: 44)
                 }

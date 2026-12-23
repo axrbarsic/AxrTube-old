@@ -10,7 +10,6 @@ struct AppEntry: App {
 
     @State private var api: InnerTubeAPI
     @State private var authService: AuthService
-    @State private var browseViewModel: BrowseViewModel
     @State private var settingsStore: SettingsStore
     @State private var playerStateStore: PlayerStateStore
     @State private var playerRouter: PlayerRouter
@@ -28,7 +27,6 @@ struct AppEntry: App {
         _api             = State(initialValue: api)
         let authService = AuthService()
         _authService = State(initialValue: authService)
-        _browseViewModel = State(initialValue: BrowseViewModel(api: api))
         _settingsStore   = State(initialValue: settingsStore)
         let playerStateStore = PlayerStateStore(api: api, settingsStore: settingsStore)
         _playerStateStore    = State(initialValue: playerStateStore)
@@ -68,19 +66,6 @@ struct AppEntry: App {
     }
     #endif
 
-    /// When launched with `--uitesting-enable-shorts`, ensure the Shorts section
-    /// is present in `enabledSections` so Shorts chip tests can run without
-    /// requiring the user to manually toggle it in Settings.
-    private func enableShortsIfNeeded() {
-        guard ProcessInfo.processInfo.arguments.contains("--uitesting-enable-shorts") else { return }
-        if !settingsStore.settings.enabledSections.contains(.shorts) {
-            let ordered = BrowseSection.allSections
-                .filter { settingsStore.settings.enabledSections.contains($0.type) || $0.type == .shorts }
-                .map(\.type)
-            settingsStore.settings.enabledSections = ordered
-        }
-    }
-
     /// When launched with `--uitesting-sign-out`, clears the in-memory auth session
     /// so UI tests can verify signed-out UI on a simulator with a real account stored
     /// in the keychain. Keychain credentials are preserved and will be used again on
@@ -110,7 +95,6 @@ struct AppEntry: App {
     private var mainRootView: some View {
         RootView()
                     .environment(authService)
-                    .environment(browseViewModel)
                     .environment(settingsStore)
                     .environment(\.innerTubeAPI, api)
                     .environment(playerStateStore)
@@ -119,23 +103,10 @@ struct AppEntry: App {
                         let snapshot = authService.authSnapshot
                         playerStateStore.vm.applyAuthSnapshot(snapshot)
                         await api.applyAuthSnapshot(snapshot)
-                        await browseViewModel.applyAuthSnapshot(snapshot)
                         shareIntentCoordinator.authDidChange()
                     }
                     .onChange(of: authService.gaiaId) { _, _ in
                         shareIntentCoordinator.authDidChange()
-                    }
-                    .onChange(of: settingsStore.settings.enabledSections) { _, newSections in
-                        browseViewModel.configureSections(newSections)
-                    }
-                    .onChange(of: settingsStore.settings.historyState, initial: true) { _, newState in
-                        browseViewModel.updateHistoryEnabled(newState == .enabled)
-                    }
-                    .onChange(of: settingsStore.settings.perDeviceRecommendationsEnabled) { _, enabled in
-                        Task {
-                            if !enabled { await api.resetVisitorData() }
-                            browseViewModel.loadContent(refresh: true, source: "perDeviceRecommendationsChanged")
-                        }
                     }
                     .onChange(of: settingsStore.settings.dynamicIslandMode, initial: true) { _, _ in
                         playerRouter.playbackLiveActivity.settingDidChange()
@@ -149,11 +120,9 @@ struct AppEntry: App {
                             consumeChannelDeepLinkFromLaunchArgs()
                             consumeQueueInjectFromLaunchArgs()
                             authService.handleForeground()
-                            browseViewModel.refreshIfStale()
                         }
                     }
                     .onAppear {
-                        enableShortsIfNeeded()
                         Task { await signOutIfNeeded() }
                     }
                     .alert(item: $shareIntentCoordinator.notice) { item in
@@ -188,7 +157,7 @@ struct AppEntry: App {
         // has non-empty text and is visible to XCTest in the AX tree from the moment
         // the player opens, before the API call returns the real title.
         let isUITesting = ProcessInfo.processInfo.arguments.contains("--uitesting")
-        browseViewModel.deepLinkedVideo = Video(id: videoID, title: isUITesting ? videoID : "", channelTitle: "")
+        playerRouter.open(video: Video(id: videoID, title: isUITesting ? videoID : "", channelTitle: ""), api: api)
 
     }
 
@@ -197,7 +166,7 @@ struct AppEntry: App {
     /// Simulates `OpenYouTubeVideoIntent.perform()` firing `ipockettube://video/<id>`
     /// by re-opening the URL through `UIApplication.shared.open(_:)`. This goes through
     /// the registered `onOpenURL` handler, which fires after the view hierarchy is
-    /// fully set up — avoiding the timing issue of setting `deepLinkedVideo` directly
+    /// fully set up — avoiding the timing issue of setting `playerRouter` directly
     /// during the initial scene-phase `.active` callback.
     @MainActor
     private func consumeDeepLinkFromLaunchArgs() {
@@ -223,12 +192,12 @@ struct AppEntry: App {
             if isUITesting {
                 // On cold-start simulator launches, UIApplication.shared.open() can
                 // race against the view hierarchy not yet being fully mounted, causing
-                // the URL to be silently dropped.  Set deepLinkedVideo directly instead,
+                // the URL to be silently dropped.  Set playerRouter directly instead,
                 // with a brief 0.5 s settling delay so landscapePlayerCover is registered.
                 // Use the video ID as the placeholder title so player.titleLabel has
                 // non-empty text immediately (empty Text is pruned from the AX tree).
                 try? await Task.sleep(nanoseconds: 500_000_000)   // 0.5 s
-                browseViewModel.deepLinkedVideo = Video(id: videoID, title: videoID, channelTitle: "")
+                playerRouter.open(video: Video(id: videoID, title: videoID, channelTitle: ""), api: api)
             } else {
                 await UIApplication.shared.open(deepLink)
             }
@@ -261,7 +230,7 @@ struct AppEntry: App {
             // playlistIndex — required for the prefetch trigger in load(video:).
             if let firstQueued = await CurrentQueueStore.shared.videoAt(index: 0) {
                 await MainActor.run {
-                    browseViewModel.deepLinkedVideo = firstQueued
+                    playerRouter.open(video: firstQueued, api: api)
                 }
             }
         }
@@ -279,7 +248,7 @@ struct AppEntry: App {
         let videoID = String(arg.dropFirst("--uitesting-pending-video=".count))
         guard !videoID.isEmpty else { return }
         pendingVideoArgConsumed = true
-        browseViewModel.deepLinkedVideo = Video(id: videoID, title: "", channelTitle: "")
+        playerRouter.open(video: Video(id: videoID, title: "", channelTitle: ""), api: api)
     }
 
     /// Handles `--uitesting-deeplink-channel=<channelId>` launch argument.

@@ -25,7 +25,7 @@ extension InnerTubeAPI {
 
     /// День выхода ролика. Клиенты заполняют это поле не всегда, поэтому источников три,
     /// последний — страница просмотра. Ошибка — только если не ответил ни один.
-    public func fetchExactPublicationDate(videoId: String) async throws -> Date? {
+    public func publicationDate(of videoId: String) async throws -> Date? {
         var failure: Error?, answered = false
         for client in [ClientProfile.iOS, .web] {
             do {

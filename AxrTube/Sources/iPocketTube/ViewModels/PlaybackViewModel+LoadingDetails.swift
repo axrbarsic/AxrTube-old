@@ -45,7 +45,7 @@ extension PlaybackViewModel {
                         return found ?? []
                     }
                     if minDur > 0 { segments = segments.filter { ($0.end - $0.start) >= minDur } }
-                    sponsorSegments = segments
+                    sponsors.segments = segments
                     playerLog.notice("[sponsorBlock] phase2 applied \(segments.count) segments for \(videoId)")
                 }
             }
@@ -101,7 +101,7 @@ extension PlaybackViewModel {
         } else {
             let fallbackQuery = video.title.isEmpty ? nil : video.title
             if let query = fallbackQuery {
-                let searched = try await session.wait { try? await self.api.search(query: query) }
+                let searched = try await session.wait { try? await self.api.search(query) }
                 relatedVideos = searched?.videos.filter { $0.id != video.id }.prefix(20).map { $0 } ?? []
                 hasNext = !relatedVideos.isEmpty
             }

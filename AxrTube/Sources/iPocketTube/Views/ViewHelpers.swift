@@ -2,9 +2,6 @@
 import SwiftUI
 import iPocketTubeCore
 
-extension BrowseSection.SectionType {
-}
-
 // MARK: - ChannelDestination
 //
 // Identifiable wrapper used to drive navigationDestination(item:) for channel navigation

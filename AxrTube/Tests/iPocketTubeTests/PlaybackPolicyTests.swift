@@ -53,10 +53,10 @@ struct PlaybackPolicyTests {
     @Test func dateAndAvatarLookupsStayOffline() async throws {
         let replay = replay()
         let api = InnerTubeAPI(authToken: nil, session: replay.session(policy: .combat))
-        _ = try? await api.fetchExactPublicationDate(videoId: "plain")
-        _ = try? await api.fetchChannelThumbnailURL(channelId: "UC1")
+        _ = try? await api.publicationDate(of: "plain")
+        _ = try? await api.channelAvatar("UC1")
         #expect(replay.requested.isEmpty)
-        _ = try? await api.search(query: "музыка")
+        _ = try? await api.search("музыка", after: nil, filter: SearchFilter())
         #expect(replay.requested.count == 1)
     }
 

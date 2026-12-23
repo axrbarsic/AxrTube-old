@@ -18,8 +18,8 @@ private extension SubscriptionFeedFilter {
 /// then the newest uploads of subscribed channels. Guests see the channels
 /// they follow on this device.
 struct YTSubscriptionsView: View {
-    @State private var feed: BrowseViewModel
-    @State private var channelsVM: BrowseViewModel
+    @State private var feed: FeedModel
+    @State private var followed: FollowedChannelsModel
     @State private var filter: SubscriptionFeedFilter = .all
     @State private var showAllChannels = false
     @State private var channel: ChannelDestination?
@@ -33,8 +33,8 @@ struct YTSubscriptionsView: View {
     private static let topID = "subs.top"
 
     init(api: InnerTubeAPI) {
-        _feed = State(initialValue: BrowseViewModel(api: api, initialSection: BrowseSection(type: .subscriptions)))
-        _channelsVM = State(initialValue: BrowseViewModel(api: api, initialSection: BrowseSection(type: .channels)))
+        _feed = State(initialValue: FeedModel(.subscriptions, catalog: api))
+        _followed = State(initialValue: FollowedChannelsModel(catalog: api))
     }
 
     var body: some View {
@@ -58,7 +58,7 @@ struct YTSubscriptionsView: View {
         }
         .background(YTColor.background)
         .navigationDestination(isPresented: $showAllChannels) {
-            YTChannelsView(api: api).navigationTitle("Все подписки")
+            YTChannelsView(followed).navigationTitle("Все подписки")
                 .toolbar(.visible, for: .navigationBar)
         }
         .navigationDestination(item: $channel) { dest in
@@ -69,13 +69,9 @@ struct YTSubscriptionsView: View {
                 .ignoresSafeArea()
         }
         .task(id: auth.authSnapshot) {
-            let snapshot = auth.authSnapshot
-            await feed.applyAuthSnapshot(snapshot)
-            await channelsVM.applyAuthSnapshot(snapshot)
-            if feed.videoGroups.isEmpty { feed.loadContent(for: BrowseSection(type: .subscriptions), source: "yt-subs") }
-            if channelsVM.subscribedChannels.isEmpty {
-                channelsVM.loadContent(for: BrowseSection(type: .channels), source: "yt-subs.channels")
-            }
+            async let videos: Void = feed.open(as: auth.authSnapshot)
+            async let channels: Void = followed.open(as: auth.authSnapshot)
+            _ = await (videos, channels)
         }
         .onChange(of: store.settings.showShorts) { _, show in
             guard !show else { return }
@@ -88,7 +84,7 @@ struct YTSubscriptionsView: View {
     // MARK: Channels strip
 
     @ViewBuilder private var channelStrip: some View {
-        let channels = PinnedChannelStore.shared.orderedChannels(channelsVM.subscribedChannels)
+        let channels = PinnedChannelStore.shared.orderedChannels(followed.channels)
         if !channels.isEmpty {
             HStack(spacing: 0) {
                 ScrollView(.horizontal, showsIndicators: false) {
@@ -158,7 +154,7 @@ struct YTSubscriptionsView: View {
         } else if items.isEmpty {
             if feed.isLoadingMore {
                 ProgressView().frame(maxWidth: .infinity).padding()
-            } else if feed.hasNextPage {
+            } else if feed.hasMore {
                 YTFeedMessage(title: feed.error == nil ? "В загруженной части ленты нет подходящих видео" : "Не удалось загрузить следующую страницу",
                               actionTitle: "Показать ещё") { feed.loadMore() }
             } else {
@@ -174,7 +170,7 @@ struct YTSubscriptionsView: View {
                 ForEach(items) { video in
                     YTVideoCard(video: video, onSelect: { playerRouter.open(video: video, api: api) })
                         .onAppear {
-                            if video.id == items.last?.id, feed.error == nil { feed.loadMoreIfNeeded(lastVideo: video) }
+                            if video.id == items.last?.id, feed.error == nil { feed.loadMore() }
                         }
                 }
             }
@@ -191,19 +187,19 @@ struct YTSubscriptionsView: View {
     private var emptyTitle: String {
         if let error = feed.error { return error.localizedDescription }
         if filter != .all { return "Для этого фильтра нет видео" }
-        if !auth.isSignedIn, !channelsVM.isLoading, channelsVM.subscribedChannels.isEmpty {
+        if !auth.isSignedIn, !followed.isLoading, followed.channels.isEmpty {
             return "Подпишитесь на каналы, чтобы видеть их новые видео"
         }
         return "Нет новых видео"
     }
 
     private var filtered: [Video] {
-        filter.apply(to: feed.videoGroups.flatMap(\.videos), showShorts: store.settings.showShorts)
+        filter.apply(to: feed.videos, showShorts: store.settings.showShorts)
     }
 
     private func reload() async {
-        async let videos: Void = feed.refreshContent(for: BrowseSection(type: .subscriptions), source: "yt-subs.refresh")
-        async let channels: Void = channelsVM.refreshContent(for: BrowseSection(type: .channels), source: "yt-subs.channels.refresh")
+        async let videos: Void = feed.refresh()
+        async let channels: Void = followed.refresh()
         _ = await (videos, channels)
     }
 }

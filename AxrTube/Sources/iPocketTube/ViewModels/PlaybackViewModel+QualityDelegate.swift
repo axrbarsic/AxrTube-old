@@ -7,7 +7,7 @@ import iPocketTubeCore
 
 private let playerLog = CrashlyticsLogger(category: "Player")
 
-extension PlaybackViewModel: SponsorBlockDelegate {
+extension PlaybackViewModel: SponsorSkipHost {
     public func snapCurrentTime(to seconds: Double) { currentTime = seconds }
 }
 

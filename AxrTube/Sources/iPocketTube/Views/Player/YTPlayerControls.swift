@@ -233,7 +233,7 @@ struct YTScrubber: View {
             ZStack(alignment: .leading) {
                 Rectangle().fill(.white.opacity(0.4)).frame(height: vm.isScrubbing ? 8 : 5)
                 YTProgressLayers(vm: vm, width: width, height: vm.isScrubbing ? 8 : 5)
-                ForEach(vm.sponsorSegments) { segment in
+                ForEach(vm.sponsors.segments) { segment in
                     Rectangle()
                         .fill(segment.category.color)
                         .frame(width: max(width * CGFloat((segment.end - segment.start) / duration), 2), height: vm.isScrubbing ? 8 : 5)

@@ -2,14 +2,9 @@
 import SwiftUI
 import iPocketTubeCore
 
-/// One InnerTube browse feed (subscriptions, history, playlists, Shorts)
-/// rendered with YouTube cards. Each instance owns its view model so tabs
-/// keep independent scroll positions and loading state.
+/// История или плейлисты карточками YouTube.
 struct YTFeedView: View {
-    let type: BrowseSection.SectionType
-    let requiresSignIn: Bool
-
-    @State private var vm: BrowseViewModel
+    @State private var feed: FeedModel
     @State private var selectedPlaylist: Video?
     @State private var showSignIn = false
     @Environment(AuthService.self) private var auth
@@ -17,10 +12,8 @@ struct YTFeedView: View {
     @Environment(PlayerRouter.self) private var playerRouter
     @Environment(\.innerTubeAPI) private var api
 
-    init(type: BrowseSection.SectionType, requiresSignIn: Bool, api: InnerTubeAPI) {
-        self.type = type
-        self.requiresSignIn = requiresSignIn
-        _vm = State(initialValue: BrowseViewModel(api: api, initialSection: BrowseSection(type: type)))
+    init(_ kind: FeedModel.Kind, api: InnerTubeAPI) {
+        _feed = State(initialValue: FeedModel(kind, catalog: api))
     }
 
     private struct Request: Equatable {
@@ -28,45 +21,44 @@ struct YTFeedView: View {
         let historyAllowed: Bool
     }
 
-    private var historyAllowed: Bool { type != .history || store.settings.historyState == .enabled }
+    private var historyAllowed: Bool { feed.kind != .history || store.settings.historyState == .enabled }
     private var request: Request { Request(auth: auth.authSnapshot, historyAllowed: historyAllowed) }
-    private var section: BrowseSection { BrowseSection(type: type) }
 
     var body: some View {
         let displayed = videos
         Group {
             if !historyAllowed {
                 ContentUnavailableView("История отключена", systemImage: "clock")
-            } else if requiresSignIn && !auth.isSignedIn {
+            } else if !auth.isSignedIn {
                 YTSignInPrompt(showSignIn: $showSignIn)
             } else {
                 ScrollView {
-                    if vm.isLoading && displayed.isEmpty {
+                    if feed.isLoading && displayed.isEmpty {
                         ProgressView().frame(maxWidth: .infinity).padding()
                     }
                     if !displayed.isEmpty {
                         VideoGridSection(
                             videos: displayed,
                             onSelect: select,
-                            loadMore: { if let last = displayed.last { vm.loadMoreIfNeeded(lastVideo: last) } },
+                            loadMore: feed.loadMore,
                             catalogContext: .mediaLibrary
                         )
                     }
-                    if vm.error != nil {
+                    if feed.error != nil {
                         YTFeedMessage(title: "Не удалось загрузить список", actionTitle: "Повторить") {
-                            Task { await vm.refreshContent(for: section, source: "yt-feed.retry") }
+                            Task { await feed.refresh() }
                         }
-                    } else if displayed.isEmpty && !vm.isLoading {
-                        if vm.canLoadMore {
-                            YTFeedMessage(title: "На этой странице ничего нет", actionTitle: "Загрузить ещё", action: vm.loadMore)
+                    } else if displayed.isEmpty && !feed.isLoading {
+                        if feed.canLoadMore {
+                            YTFeedMessage(title: "На этой странице ничего нет", actionTitle: "Загрузить ещё", action: feed.loadMore)
                         } else {
                             YTFeedMessage(title: "Здесь пока ничего нет", actionTitle: "Обновить") {
-                                Task { await vm.refreshContent(for: section, source: "yt-feed.empty") }
+                                Task { await feed.refresh() }
                             }
                         }
                     }
                 }
-                .refreshable { await vm.refreshContent(for: section, source: "yt-feed.refresh") }
+                .refreshable { await feed.refresh() }
             }
         }
         .background(YTColor.background)
@@ -75,21 +67,13 @@ struct YTFeedView: View {
         }
         .sheet(isPresented: $showSignIn) { SignInView() }
         .task(id: request) {
-            let context = request
-            let canRead = context.historyAllowed && (!requiresSignIn || context.auth.isSignedIn)
-            if type == .history && !canRead { vm.updateHistoryEnabled(false) }
-            await vm.applyAuthSnapshot(context.auth)
-            guard !Task.isCancelled, context == request, canRead else { return }
-            if type == .history { vm.updateHistoryEnabled(true) }
-            if vm.videoGroups.isEmpty && !vm.isLoading && vm.error == nil {
-                vm.loadContent(for: section, source: "yt-feed")
-            }
+            feed.isAllowed = historyAllowed
+            await feed.open(as: auth.authSnapshot)
         }
     }
 
     private var videos: [Video] {
-        let all = vm.videoGroups.flatMap(\.videos)
-        return type == .shorts ? all : FeedCatalogPolicy.visibleVideos(all, showShorts: store.settings.showShorts)
+        FeedCatalogPolicy.visibleVideos(feed.videos, showShorts: store.settings.showShorts)
     }
 
     private func select(_ video: Video) {

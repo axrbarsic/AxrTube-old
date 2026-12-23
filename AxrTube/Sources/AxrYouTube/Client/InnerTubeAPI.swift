@@ -49,9 +49,6 @@ public actor InnerTubeAPI {
         network = interfaces
     }
 
-    /// Выключены рекомендации для устройства: YouTube не должен узнавать его.
-    public func resetVisitorData() { visitorData = nil }
-
     // MARK: Вход
 
     /// После первого `applyAuthSnapshot` отдельные значения не принимаются: они могли

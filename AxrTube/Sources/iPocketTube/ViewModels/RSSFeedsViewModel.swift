@@ -49,7 +49,7 @@ public final class RSSFeedsViewModel {
     }
 
     private func fetchAll(generation: UInt) async {
-        let activeFeeds = await feedStore.allFeeds().filter { $0.isActive }
+        let activeFeeds = await feedStore.feeds.filter { $0.isActive }
         guard !activeFeeds.isEmpty else {
             videos = []
             return
@@ -83,7 +83,7 @@ public final class RSSFeedsViewModel {
 
     public func removeFeed(id: UUID) {
         Task {
-            await feedStore.removeFeed(id: id)
+            await feedStore.remove(id)
             await fetchAll(generation: loadGeneration)
         }
     }

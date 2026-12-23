@@ -8,7 +8,7 @@ import iPocketTubeCore
 // Mirrors the Android `SearchTagsActivity`.
 
 public struct SearchView: View {
-    @Environment(SearchViewModel.self) var vm
+    @Environment(SearchModel.self) var vm
     @Environment(\.innerTubeAPI) private var api
     @Environment(SettingsStore.self) var store
     @State private var channelDestination: ChannelDestination?
@@ -38,7 +38,7 @@ public struct SearchView: View {
             Group {
                 if isSearchFocused {
                     suggestionsListView
-                } else if vm.hasActiveSearch {
+                } else if vm.activeQuery != nil {
                     resultsView
                 } else {
                     // YouTube shows recent searches and suggestions, not a feed.
@@ -53,13 +53,12 @@ public struct SearchView: View {
         }
         .sheet(isPresented: $showFilterSheet) {
             SearchFilterSheet(current: vm.filter) { newFilter in
-                vm.applyFilter(newFilter)
+                vm.apply(newFilter)
             }
         }
         .sheet(isPresented: $showVoiceSearch) {
             YTVoiceSearchSheet { text in
-                vm.query = text
-                vm.search()
+                vm.search(for: text)
             }
         }
         .navigationDestination(item: $selectedPlaylist) { stub in
@@ -74,22 +73,22 @@ public struct SearchView: View {
             channelSearch.reset()
             if let query = channelQuery { await channelSearch.load(query, api: api) }
         }
-        .task(id: vm.query) { await vm.updateSuggestions(for: vm.query) }
+        .task(id: vm.query) { await vm.suggest() }
         .onChange(of: isSearchFocused) { _, focused in
-            if focused { Task { await vm.updateSuggestions(for: vm.query) } }
+            if focused { Task { await vm.suggest() } }
         }
         .onChange(of: vm.query) { _, newQuery in
             if newQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-               vm.hasActiveSearch {
-                vm.resetToDiscovery()
+               vm.activeQuery != nil {
+                vm.leave()
             }
         }
         .onAppear {
             if vm.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-               vm.hasActiveSearch {
-                vm.resetToDiscovery()
+               vm.activeQuery != nil {
+                vm.leave()
             }
-            if onClose != nil, !vm.hasActiveSearch { isSearchFocused = true }
+            if onClose != nil, vm.activeQuery == nil { isSearchFocused = true }
         }
     }
 
@@ -123,7 +122,7 @@ public struct SearchView: View {
             if !vm.query.isEmpty {
                 Button {
                     iPocketTubeHaptics.shared.perform(.searchClear)
-                    vm.resetToDiscovery()
+                    vm.leave()
                 } label: {
                     Image(systemName: AppSymbol.xmarkCircle)
                         .foregroundStyle(.secondary)
@@ -177,25 +176,25 @@ public struct SearchView: View {
                     if vm.filter.sortOrder != .relevance {
                         FilterChip(label: LocalizedStringKey(vm.filter.sortOrder.label)) {
                             iPocketTubeHaptics.shared.perform(.filterChange)
-                            var f = vm.filter; f.sortOrder = .relevance; vm.applyFilter(f)
+                            var f = vm.filter; f.sortOrder = .relevance; vm.apply(f)
                         }
                     }
                     if vm.filter.uploadDate != .anytime {
                         FilterChip(label: LocalizedStringKey(vm.filter.uploadDate.label)) {
                             iPocketTubeHaptics.shared.perform(.filterChange)
-                            var f = vm.filter; f.uploadDate = .anytime; vm.applyFilter(f)
+                            var f = vm.filter; f.uploadDate = .anytime; vm.apply(f)
                         }
                     }
                     if vm.filter.type != .any {
                         FilterChip(label: LocalizedStringKey(vm.filter.type.label)) {
                             iPocketTubeHaptics.shared.perform(.filterChange)
-                            var f = vm.filter; f.type = .any; vm.applyFilter(f)
+                            var f = vm.filter; f.type = .any; vm.apply(f)
                         }
                     }
                     if vm.filter.duration != .any {
                         FilterChip(label: LocalizedStringKey(vm.filter.duration.label)) {
                             iPocketTubeHaptics.shared.perform(.filterChange)
-                            var f = vm.filter; f.duration = .any; vm.applyFilter(f)
+                            var f = vm.filter; f.duration = .any; vm.apply(f)
                         }
                     }
                 }
@@ -262,7 +261,7 @@ public struct SearchView: View {
     }
 
     private func refreshResults() async {
-        await vm.refreshSearch()
+        await vm.refresh()
         if let query = channelQuery { await channelSearch.load(query, api: api) }
     }
 

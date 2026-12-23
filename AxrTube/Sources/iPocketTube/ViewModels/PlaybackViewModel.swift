@@ -23,7 +23,7 @@ public final class PlaybackViewModel {
     // Each manager owns a subset of playback state and exposes a narrow interface.
     // PlaybackViewModel is the coordinator that injects dependencies and forwards calls.
 
-    let sponsorBlockManager: SponsorBlockSkipManager
+    let sponsors = SponsorSkipper()
     let captionsManager: CaptionsManager
     let audioManager: AudioTrackManager
     let qualityManager: PlaybackQualityManager
@@ -279,7 +279,6 @@ public final class PlaybackViewModel {
         self.settings = settings
 
         // Create managers before any other setup (they hold no back-references yet).
-        let sbm = SponsorBlockSkipManager()
         #if os(iOS)
         let russianTranscriptTranslation = RussianTranscriptTranslationService()
         let transcriptBookService = TranscriptBookService()
@@ -302,7 +301,6 @@ public final class PlaybackViewModel {
         #endif
         let aqm = PlaybackQualityManager(host: engine)
         let atm = AudioTrackManager(player: engine.player)
-        self.sponsorBlockManager = sbm
         self.captionsManager = cam
         #if os(iOS)
         self.russianTranscriptTranslation = russianTranscriptTranslation
@@ -333,8 +331,8 @@ public final class PlaybackViewModel {
 
         // Wire delegates (self is now fully initialised).
         engine.onChange = { [weak self] old, new in self?.playbackStateChanged(from: old, to: new) }
-        sbm.delegate = self
-        sbm.player = player
+        sponsors.host = self
+        sponsors.player = player
         aqm.delegate = self
         atm.delegate = self
 

@@ -7,13 +7,12 @@ extension SearchView {
         let suggestionsHeader = vm.query.isEmpty ? "Recommended" : "Suggestions"
         return List {
             // History section — only shown when there are matching entries
-            if !vm.filteredHistory.isEmpty {
+            if !vm.recent.isEmpty {
                 Section(header: Text("Недавние").font(.caption).foregroundStyle(.secondary)) {
-                    ForEach(vm.filteredHistory) { entry in
+                    ForEach(vm.recent) { entry in
                         Button {
                             iPocketTubeHaptics.shared.perform(.searchHistorySelection)
-                            vm.query = entry.query
-                            vm.search()
+                            vm.search(for: entry.query)
                             isSearchFocused = false
                         } label: {
                             HStack(spacing: 12) {
@@ -25,7 +24,7 @@ extension SearchView {
                                 Spacer()
                                 Button {
                                     iPocketTubeHaptics.shared.perform(.searchHistoryDelete)
-                                    vm.removeHistoryEntry(entry.query)
+                                    vm.forget(entry)
                                 } label: {
                                     Image(systemName: AppSymbol.xmark)
                                         .foregroundStyle(.secondary)
@@ -41,7 +40,7 @@ extension SearchView {
                     }
                     Button(role: .destructive) {
                         iPocketTubeHaptics.shared.perform(.searchHistoryDelete)
-                        vm.clearHistory()
+                        vm.forgetAll()
                     } label: {
                         Text("Очистить историю")
                             .font(.subheadline)
@@ -58,8 +57,7 @@ extension SearchView {
                     ForEach(vm.suggestions, id: \.self) { suggestion in
                     Button {
                         iPocketTubeHaptics.shared.perform(.searchSuggestionSelection)
-                        vm.query = suggestion
-                        vm.search()
+                        vm.search(for: suggestion)
                         isSearchFocused = false
                     } label: {
                         HStack(spacing: 12) {

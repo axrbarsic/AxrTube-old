@@ -66,7 +66,7 @@ struct ManageRSSFeedsView: View {
                 set: { newValue in
                     iPocketTubeHaptics.shared.perform(.settingsToggle)
                     Task {
-                        await RSSFeedStore.shared.setActive(feed.id, newValue)
+                        await RSSFeedStore.shared.setActive(feed.id, to: newValue)
                         await reloadFeeds()
                     }
                 }
@@ -81,7 +81,7 @@ struct ManageRSSFeedsView: View {
         let toDelete = offsets.map { feeds[$0] }
         Task {
             for feed in toDelete {
-                await RSSFeedStore.shared.removeFeed(id: feed.id)
+                await RSSFeedStore.shared.remove(feed.id)
             }
             await reloadFeeds()
         }
@@ -89,7 +89,7 @@ struct ManageRSSFeedsView: View {
 
     @MainActor
     private func reloadFeeds() async {
-        feeds = await RSSFeedStore.shared.allFeeds()
+        feeds = await RSSFeedStore.shared.feeds
         isLoading = false
     }
 }

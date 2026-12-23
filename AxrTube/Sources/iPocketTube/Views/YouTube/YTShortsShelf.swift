@@ -62,37 +62,27 @@ struct YTShortsShelf: View {
 
 /// The Shorts tab: the Shorts feed in the vertical pager, with continuation.
 struct YTShortsTabView: View {
-    @State private var vm: BrowseViewModel
+    @State private var feed: FeedModel
     @Environment(AuthService.self) private var auth
 
     init(api: InnerTubeAPI) {
-        _vm = State(initialValue: BrowseViewModel(api: api, initialSection: BrowseSection(type: .shorts)))
-    }
-
-    private var videos: [Video] {
-        var seen = Set<String>()
-        return vm.videoGroups.flatMap(\.videos).filter { seen.insert($0.id).inserted }
+        _feed = State(initialValue: FeedModel(.shorts, catalog: api))
     }
 
     var body: some View {
         Group {
-            if videos.isEmpty && vm.isLoading {
+            if feed.videos.isEmpty && feed.isLoading {
                 ProgressView().tint(.white).frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if videos.isEmpty {
+            } else if feed.videos.isEmpty {
                 YTFeedMessage(title: "Не удалось загрузить Shorts", actionTitle: "Повторить") {
-                    vm.loadContent(for: BrowseSection(type: .shorts), refresh: true, source: "yt-shorts.retry")
+                    Task { await feed.refresh() }
                 }
             } else {
-                YTShortsPager(videos: videos, onNearEnd: {
-                    if let last = videos.last { vm.loadMoreIfNeeded(lastVideo: last) }
-                })
+                YTShortsPager(videos: feed.videos, onNearEnd: { feed.loadMore() })
             }
         }
         .background(Color.black)
-        .task(id: auth.authSnapshot) {
-            await vm.applyAuthSnapshot(auth.authSnapshot)
-            if videos.isEmpty { vm.loadContent(for: BrowseSection(type: .shorts), source: "yt-shorts") }
-        }
+        .task(id: auth.authSnapshot) { await feed.open(as: auth.authSnapshot) }
     }
 }
 #endif

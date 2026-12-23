@@ -310,7 +310,7 @@ extension PlaybackViewModel {
             // Stale segments are applied immediately and revalidated in Phase 2.
             // When not cached, the fetch is deferred to Phase 2 (runs concurrently with
             // AVPlayer buffering) so it does not block the spinner.
-            sponsorSegments = []
+            sponsors.reset()
             let channelIsExcluded = video.channelId.map {
                 settings.sponsorBlockExcludedChannels.keys.contains($0)
             } ?? false
@@ -325,7 +325,7 @@ extension PlaybackViewModel {
                     let filtered = minDur > 0
                         ? cachedSegments.filter { ($0.end - $0.start) >= minDur }
                         : cachedSegments
-                    sponsorSegments = filtered
+                    sponsors.segments = filtered
                     let sbCacheLabel = isStaleSponsor ? "STALE" : "HIT"
                     playerLog.notice("[sponsorBlock] cache \(sbCacheLabel): \(cachedSegments.count) raw -> \(filtered.count) applied")
                     // Mark as "not fully cached" only when stale so Phase 2 revalidates.

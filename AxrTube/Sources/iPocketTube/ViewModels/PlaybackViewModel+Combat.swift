@@ -104,15 +104,15 @@ extension PlaybackViewModel {
     }
 
     private func loadCombatSponsorSegments(_ video: Video, session: PlaybackSession) {
-        guard settings.sponsorBlockEnabled, sponsorSegments.isEmpty || phase2Task == nil,
+        guard settings.sponsorBlockEnabled, sponsors.segments.isEmpty || phase2Task == nil,
               video.channelId.map({ settings.sponsorBlockExcludedChannels.keys.contains($0) }) != true else { return }
-        sponsorSegments = []
+        sponsors.reset()
         phase2Task = session.run { [weak self] in
             guard let self else { return }
             let segments = try await session.wait {
                 await self.sponsorBlock.fetchSegments(videoId: video.id, categories: self.settings.activeSponsorCategories) ?? []
             }
-            sponsorSegments = segments.filter { $0.end - $0.start >= settings.sponsorBlockMinSegmentDuration }
+            sponsors.segments = segments.filter { $0.end - $0.start >= settings.sponsorBlockMinSegmentDuration }
         }
     }
 
@@ -178,7 +178,7 @@ extension PlaybackViewModel {
         guard settings.policy.defersExtras, relatedVideos.isEmpty, let video = currentVideo else { return }
         let session = session
         var found = (try? await api.fetchNextInfo(videoId: video.id))?.relatedVideos ?? []
-        if found.isEmpty, !video.title.isEmpty { found = (try? await api.search(query: video.title))?.videos ?? [] }
+        if found.isEmpty, !video.title.isEmpty { found = (try? await api.search(video.title))?.videos ?? [] }
         guard session.isActive, !Task.isCancelled else { return }
         relatedVideos = found.filter { $0.id != video.id }
         hasNext = !relatedVideos.isEmpty

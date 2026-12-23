@@ -4,15 +4,15 @@ import Foundation
 extension InnerTubeAPI {
     private static let watchLater = "WL"
 
-    public func fetchUserPlaylists() async throws -> [PlaylistInfo] {
-        let playlists = PlaylistReader.playlists(try await browse("FElibrary", after: nil))
+    public func playlists() async throws -> [PlaylistInfo] {
+        let found = PlaylistReader.playlists(try await browse("FElibrary", after: nil))
         // «Смотреть позже» есть у каждого, но в ответе встречается не всегда.
-        let hasWatchLater = playlists.contains { $0.id == Self.watchLater }
-        return (hasWatchLater ? [] : [PlaylistInfo(id: Self.watchLater, title: "Watch Later")]) + playlists
+        let hasWatchLater = found.contains { $0.id == Self.watchLater }
+        return (hasWatchLater ? [] : [PlaylistInfo(id: Self.watchLater, title: "Watch Later")]) + found
     }
 
-    public func fetchPlaylistVideos(playlistId: String, continuationToken: String? = nil) async throws -> VideoGroup {
-        FeedReader.page(try await browse("VL" + playlistId, after: continuationToken, as: personalClient), title: nil)
+    public func playlistVideos(_ id: String, after next: String? = nil) async throws -> VideoGroup {
+        FeedReader.page(try await browse("VL" + id, after: next, as: personalClient), title: nil)
     }
 
     // MARK: Смотреть позже

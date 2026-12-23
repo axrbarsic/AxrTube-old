@@ -22,16 +22,6 @@ extension PlaybackViewModel {
         qualityManager.pendingQualityLabel
     }
 
-    public internal(set) var sponsorSegments: [SponsorSegment] {
-        get { sponsorBlockManager.sponsorSegments }
-        set { sponsorBlockManager.sponsorSegments = newValue }
-    }
-
-    public internal(set) var currentToastSegment: SponsorSegment? {
-        get { sponsorBlockManager.currentToastSegment }
-        set { sponsorBlockManager.currentToastSegment = newValue }
-    }
-
     public internal(set) var availableCaptions: [CaptionTrack] {
         get { captionsManager.availableCaptions }
         set { captionsManager.availableCaptions = newValue }
@@ -96,8 +86,6 @@ extension PlaybackViewModel {
         set { qualityManager.hasAppliedH264Cap = newValue }
     }
 
-    /// True while a SponsorBlock auto-skip seek is in-flight — forwarded to sponsorBlockManager.
-    var isSkippingSegment: Bool { sponsorBlockManager.isSkippingSegment }
 
     var qualityTask: Task<Void, Never>? {
         get { qualityManager.qualityTask }

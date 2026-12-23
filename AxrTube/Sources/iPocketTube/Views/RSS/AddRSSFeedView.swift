@@ -30,7 +30,7 @@ struct AddRSSFeedView: View {
                 Section {
                     Button {
                         iPocketTubeHaptics.shared.perform(.primaryAction)
-                        addFeed()
+                        add()
                     } label: {
                         if isAdding {
                             HStack {
@@ -70,7 +70,7 @@ struct AddRSSFeedView: View {
         }
     }
 
-    private func addFeed() {
+    private func add() {
         let trimmedURL = feedURL.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedTitle = feedTitle.trimmingCharacters(in: .whitespacesAndNewlines)
 
@@ -85,7 +85,7 @@ struct AddRSSFeedView: View {
 
         Task {
             let feed = RSSFeedInfo(title: trimmedTitle, feedURL: url)
-            let added = await RSSFeedStore.shared.addFeed(feed)
+            let added = await RSSFeedStore.shared.add(feed)
             isAdding = false
             if added {
                 dismiss()

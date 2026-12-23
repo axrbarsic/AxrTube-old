@@ -9,21 +9,21 @@ extension InnerTubeAPI {
         case about = "EgVhYm91dA=="
     }
 
-    public func fetchChannel(channelId: String) async throws -> (channel: Channel, videos: VideoGroup) {
-        let id = try await channelID(for: channelId)
+    public func channel(_ name: String) async throws -> (channel: Channel, videos: VideoGroup) {
+        let id = try await channelID(for: name)
         let page = try await browse(id, after: nil, as: .web)
         let channel = ChannelReader.header(page, id: id)
         return (channel, FeedReader.page(page, title: channel.title))
     }
 
-    public func fetchChannelThumbnailURL(channelId: String) async throws -> URL? {
-        let id = try await channelID(for: channelId)
+    public func channelAvatar(_ name: String) async throws -> URL? {
+        let id = try await channelID(for: name)
         let page = try await browse(id, after: nil, as: .web, params: Tab.about.rawValue, for: .artwork)
         return ChannelReader.header(page, id: id).thumbnailURL
     }
 
-    public func fetchChannelVideos(channelId: String, continuationToken: String? = nil) async throws -> VideoGroup {
-        FeedReader.page(try await browse(channelId, after: continuationToken, as: .web, params: Tab.videos.rawValue), title: nil)
+    public func channelVideos(_ id: String, after next: String? = nil) async throws -> VideoGroup {
+        FeedReader.page(try await browse(id, after: next, as: .web, params: Tab.videos.rawValue), title: nil)
     }
 
     /// Имя «@…» → идентификатор: сначала спрашиваем сам YouTube, затем ищем.

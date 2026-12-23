@@ -142,7 +142,7 @@ extension PlayerControlsOverlay {
         GeometryReader { geo in
             let hPad: CGFloat = 20
             let trackW = geo.size.width - hPad * 2
-            ForEach(vm.sponsorSegments) { seg in
+            ForEach(vm.sponsors.segments) { seg in
                 let x = hPad + trackW * CGFloat(seg.start / max(vm.duration, 1))
                 let w = trackW * CGFloat((seg.end - seg.start) / max(vm.duration, 1))
                 Rectangle()

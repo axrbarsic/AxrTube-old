@@ -11,10 +11,10 @@ extension PlayerView {
             Spacer()
             HStack {
                 Spacer()
-                if let seg = vm.currentToastSegment {
+                if let seg = vm.sponsors.offer {
                     Button("Skip \(seg.category.displayName)") {
                         iPocketTubeHaptics.shared.perform(.playbackTransport)
-                        vm.skipToastSegment()
+                        vm.sponsors.acceptOffer()
                     }
                     .buttonStyle(.borderedProminent)
                     .tint(seg.category.color)
@@ -23,7 +23,7 @@ extension PlayerView {
                 }
             }
         }
-        .animation(.easeInOut, value: vm.currentToastSegment?.id)
+        .animation(.easeInOut, value: vm.sponsors.offer?.id)
     }
 
     // Returns true when the error is an IP/VPN block (APIError.ipBlocked).

@@ -18,6 +18,9 @@ public enum YouTubeHomeChip: String, CaseIterable, Identifiable, Sendable {
         case .sports: "Спорт"
         }
     }
+
+    /// Лента раздела; у «Все» её нет, это сама Главная.
+    var feed: YouTubeFeed? { YouTubeFeed(rawValue: rawValue) }
 }
 
 /// Home displays videos in the order of the service response.
@@ -36,24 +39,23 @@ public final class YouTubeHomeFeedModel {
     /// Only an explicit reload should send the viewport back to the top.
     public private(set) var replacementID = 0
 
-    private var nextPageToken: String?
-    private var consumedPageTokens: Set<String> = []
+    private var cursor = PageCursor()
     private var generation = 0
     private var loadTask: Task<Void, Never>?
     private var pendingRefreshCompletion: AsyncStream<Void>.Continuation?
     private var moreTask: Task<Void, Never>?
     private var hasAuth = false
     private var authGeneration: UInt64?
-    private let api: any InnerTubeAPIProtocol
+    private let api: any YouTubeCatalog
 
     /// Bound the work when continuation pages contain only duplicates.
     private nonisolated static let maxPagesPerContinuation = 3
 
-    public init(api: any InnerTubeAPIProtocol) {
+    public init(api: any YouTubeCatalog) {
         self.api = api
     }
 
-    public var hasMore: Bool { nextPageToken != nil }
+    public var hasMore: Bool { cursor.next != nil }
 
     /// Regular videos in service order.
     public var regularVideos: [Video] { videos.filter { !$0.isShort } }
@@ -110,9 +112,8 @@ public final class YouTubeHomeFeedModel {
             self.isLoading = false
             switch result {
             case .success(let page):
-                self.videos = Self.unique(page.videos)
-                self.nextPageToken = page.nextPageToken
-                self.consumedPageTokens = page.consumedTokens
+                self.videos = page.videos.new()
+                self.cursor = PageCursor(startingAt: page.next)
                 self.loadedAt = Date()
                 if scrollsToTop { self.replacementID &+= 1 }
             case .failure:
@@ -140,24 +141,20 @@ public final class YouTubeHomeFeedModel {
     }
 
     public func loadMore() {
-        guard let token = nextPageToken, !isLoadingMore, !isLoading, chip == .all else { return }
+        guard hasMore, !isLoadingMore, !isLoading else { return }
         isLoadingMore = true
         didFailLoadingMore = false
         let gen = generation
-        let api = api
-        let known = Set(videos.map(\.id))
-        let consumedTokens = consumedPageTokens
+        let (api, chip, known, start) = (api, chip, videos, cursor)
         moreTask = Task { [weak self] in
             do {
                 let page = try await Self.fetchContinuation(
-                    token: token, known: known, consumedTokens: consumedTokens, api: api
+                    of: chip, after: start, known: known, api: api
                 )
                 guard let self, !Task.isCancelled, gen == self.generation else { return }
                 self.isLoadingMore = false
-                var seen = Set(self.videos.map(\.id))
-                self.videos += page.videos.filter { seen.insert($0.id).inserted }
-                self.nextPageToken = page.nextPageToken
-                self.consumedPageTokens = page.consumedTokens
+                self.videos += page.videos.new(comparedTo: self.videos)
+                self.cursor = page.cursor
             } catch {
                 guard let self, !Task.isCancelled, gen == self.generation else { return }
                 self.isLoadingMore = false
@@ -177,8 +174,7 @@ public final class YouTubeHomeFeedModel {
         pendingRefreshCompletion = nil
         moreTask?.cancel()
         videos = []
-        nextPageToken = nil
-        consumedPageTokens = []
+        cursor = PageCursor()
         loadedAt = nil
         errorMessage = nil
         isLoading = false
@@ -188,73 +184,41 @@ public final class YouTubeHomeFeedModel {
 
     // MARK: Fetching
 
-    private struct Page: Sendable {
-        var videos: [Video]
-        var nextPageToken: String?
-        var consumedTokens: Set<String> = []
+    private typealias Page = (videos: [Video], next: String?)
+
+    private nonisolated static func page(
+        of chip: YouTubeHomeChip, after next: String?, api: any YouTubeCatalog
+    ) async throws -> Page {
+        let page: Page
+        if let feed = chip.feed {
+            let answer = try await api.page(of: feed, after: next)
+            page = (answer.videos, answer.nextPageToken)
+        } else {
+            let shelves = try await api.homeShelves(after: next)
+            page = (shelves.flatMap(\.videos), shelves.compactMap(\.nextPageToken).last)
+        }
+        try Task.checkCancellation()
+        return page
     }
 
     private nonisolated static func fetchFirstPage(
-        chip: YouTubeHomeChip,
-        api: any InnerTubeAPIProtocol
+        chip: YouTubeHomeChip, api: any YouTubeCatalog
     ) async -> Result<Page, Error> {
-        do {
-            let raw: Page
-            switch chip {
-            case .all: raw = flatten(try await api.fetchHomeRows(continuationToken: nil))
-            case .music: raw = page(try await api.fetchMusic())
-            case .gaming: raw = page(try await api.fetchGaming())
-            case .news: raw = page(try await api.fetchNews())
-            case .live: raw = page(try await api.fetchLive())
-            case .sports: raw = page(try await api.fetchSports())
-            }
-            try Task.checkCancellation()
-            return .success(raw)
-        } catch {
-            return .failure(error)
-        }
+        do { return .success(try await page(of: chip, after: nil, api: api)) } catch { return .failure(error) }
     }
 
-    /// Advances past duplicate pages, bounded per request. Never
-    /// reuses a consumed cursor, including one from an earlier pagination call.
+    /// Страницы из одних повторов пропускаются, но не больше `maxPagesPerContinuation` за раз.
     private nonisolated static func fetchContinuation(
-        token: String,
-        known: Set<String>,
-        consumedTokens: Set<String>,
-        api: any InnerTubeAPIProtocol
-    ) async throws -> Page {
-        var next: String? = token
-        var seenVideos = known
-        var seenTokens = consumedTokens
+        of chip: YouTubeHomeChip, after start: PageCursor, known: [Video], api: any YouTubeCatalog
+    ) async throws -> (videos: [Video], cursor: PageCursor) {
+        var cursor = start
         for _ in 0..<maxPagesPerContinuation {
-            try Task.checkCancellation()
-            guard let current = next else { break }
-            let rows = try await api.fetchHomeRows(continuationToken: current)
-            try Task.checkCancellation()
-            seenTokens.insert(current)
-            let page = flatten(rows)
-            next = page.nextPageToken.flatMap { seenTokens.contains($0) ? nil : $0 }
-            let fresh = page.videos.filter { seenVideos.insert($0.id).inserted }
-            if !fresh.isEmpty {
-                return Page(videos: fresh, nextPageToken: next, consumedTokens: seenTokens)
-            }
+            guard let next = cursor.next else { break }
+            let page = try await page(of: chip, after: next, api: api)
+            cursor.move(to: page.next)
+            let fresh = page.videos.new(comparedTo: known)
+            if !fresh.isEmpty { return (fresh, cursor) }
         }
-        return Page(videos: [], nextPageToken: next, consumedTokens: seenTokens)
-    }
-
-    private nonisolated static func page(_ group: VideoGroup) -> Page {
-        Page(videos: group.videos, nextPageToken: nil)
-    }
-
-    private nonisolated static func flatten(_ rows: [VideoGroup]) -> Page {
-        Page(
-            videos: unique(rows.flatMap(\.videos)),
-            nextPageToken: rows.last(where: { $0.nextPageToken != nil })?.nextPageToken
-        )
-    }
-
-    private nonisolated static func unique(_ videos: [Video]) -> [Video] {
-        var seen = Set<String>()
-        return videos.filter { !$0.id.isEmpty && seen.insert($0.id).inserted }
+        return ([], cursor)
     }
 }

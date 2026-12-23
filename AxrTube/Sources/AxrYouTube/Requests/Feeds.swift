@@ -33,73 +33,54 @@ extension InnerTubeAPI {
         return true
     }
 
-    public func fetchHome(continuationToken: String? = nil) async throws -> VideoGroup {
-        FeedReader.page(try await home(after: continuationToken), title: BrowseSection.SectionType.home.defaultTitle)
+    public func homeShelves(after next: String? = nil) async throws -> [VideoGroup] {
+        FeedReader.shelves(try await home(after: next))
     }
 
-    public func fetchHomeRows(continuationToken: String? = nil) async throws -> [VideoGroup] {
-        FeedReader.shelves(try await home(after: continuationToken))
-    }
-
-    // MARK: Личное
-
-    /// Порядок роликов оставляем как у YouTube: иначе новые страницы вклинивались бы
-    /// между уже показанными роликами.
-    public func fetchSubscriptions(continuationToken: String? = nil) async throws -> VideoGroup {
-        FeedReader.page(try await browse("FEsubscriptions", after: continuationToken), title: "Subscriptions")
-    }
-
-    public func fetchHistory(continuationToken: String? = nil) async throws -> VideoGroup {
-        FeedReader.page(try await browse("FEhistory", after: continuationToken), title: "History")
-    }
-
-    public func fetchSubscribedChannels() async throws -> [Channel] {
+    public func followedChannels() async throws -> [Channel] {
         let guide = try await send(Call(endpoint: "guide", client: .tv, signature: .account(authToken)))
         let channels = ChannelReader.guide(guide)
         return channels.isEmpty ? ChannelReader.authors(try await browse("FEsubscriptions", after: nil)) : channels
     }
 
-    // MARK: Разделы
+    // MARK: Ленты
+
+    /// Порядок роликов оставляем как у YouTube: иначе новые страницы вклинивались бы
+    /// между уже показанными роликами.
+    public func page(of feed: YouTubeFeed, after next: String? = nil) async throws -> VideoGroup {
+        switch feed {
+        case .subscriptions: FeedReader.page(try await browse("FEsubscriptions", after: next), title: "Subscriptions")
+        case .history: FeedReader.page(try await browse("FEhistory", after: next), title: "History")
+        case .shorts: try await shorts(after: next)
+        case .music: try await topic("FEmusic_home", or: "music", title: "Music", after: next)
+        case .gaming: try await topic("FEgaming", or: "gaming", title: "Gaming", after: next)
+        case .live: try await topic("FElive_home", or: "live stream", title: "Live", after: next)
+        case .sports: try await topic("FEsportsau", or: "sports", title: "Sports", after: next)
+        // Своей страницы у новостей нет.
+        case .news: try await search("news today", after: next)
+        }
+    }
+
+    /// Продолжение понимает только тот, кто его выдал, поэтому найденное поиском помечаем.
+    private static let foundBySearch = "search:"
 
     /// Страница раздела, а если YouTube её не отдал — поиск по названию раздела.
-    private func section(_ id: String, title: String, orSearch query: String) async throws -> VideoGroup {
-        if let response = try? await browse(id, after: nil, host: .site) {
+    private func topic(_ id: String, or query: String, title: String, after next: String?) async throws -> VideoGroup {
+        if let next, !next.hasPrefix(Self.foundBySearch) {
+            return FeedReader.page(try await browse(id, after: next, host: .site), title: title)
+        }
+        if next == nil, let response = try? await browse(id, after: nil, host: .site) {
             let page = FeedReader.page(response, title: title)
             if !page.videos.isEmpty { return page }
         }
-        return try await search(query: query)
+        var found = try await search(query, after: next.map { String($0.dropFirst(Self.foundBySearch.count)) })
+        found.nextPageToken = found.nextPageToken.map { Self.foundBySearch + $0 }
+        return found
     }
-
-    public func fetchMusic() async throws -> VideoGroup {
-        try await section("FEmusic_home", title: "Music", orSearch: "music")
-    }
-
-    public func fetchGaming() async throws -> VideoGroup {
-        try await section("FEgaming", title: "Gaming", orSearch: "gaming")
-    }
-
-    public func fetchLive() async throws -> VideoGroup {
-        try await section("FElive_home", title: "Live", orSearch: "live stream")
-    }
-
-    public func fetchSports() async throws -> VideoGroup {
-        try await section("FEsportsau", title: "Sports", orSearch: "sports")
-    }
-
-    /// Своей страницы у новостей нет.
-    public func fetchNews() async throws -> VideoGroup { try await search(query: "news today") }
-
-    // MARK: Shorts
 
     /// Ленту Shorts YouTube закрыл для всех клиентов, остался поиск по метке.
-    public func fetchShorts() async throws -> VideoGroup { try await shorts(after: nil) }
-
-    public func fetchShortsMore(continuationToken: String) async throws -> VideoGroup {
-        try await shorts(after: continuationToken)
-    }
-
     private func shorts(after next: String?) async throws -> VideoGroup {
-        var page = try await search(query: "#shorts", continuationToken: next, filter: SearchFilter(duration: .short))
+        var page = try await search("#shorts", after: next, filter: SearchFilter(duration: .short))
         page.title = "Shorts"
         // Поиск редко помечает Shorts, но фильтр уже отобрал короткие ролики.
         page.videos = page.videos.filter { $0.isShort || ($0.duration ?? .infinity) <= 180 }.map {
@@ -116,10 +97,10 @@ extension InnerTubeAPI {
     private static let searchLanguage = ["hl": "ru", "gl": "RU"]
 
     public func search(
-        query: String, continuationToken: String? = nil, filter: SearchFilter = .default
+        _ query: String, after next: String? = nil, filter: SearchFilter = .default
     ) async throws -> VideoGroup {
-        var body: [String: Any] = continuationToken.map { ["continuation": $0] } ?? ["query": query]
-        if continuationToken == nil { body["params"] = filter.encodedParams() }
+        var body: [String: Any] = next.map { ["continuation": $0] } ?? ["query": query]
+        if next == nil { body["params"] = filter.encodedParams() }
         let context = ClientProfile.web.context(language: Self.searchLanguage)
         return FeedReader.page(try await send(Call(endpoint: "search", context: context, body: body)), title: "Search: \(query)")
     }
@@ -129,9 +110,9 @@ extension InnerTubeAPI {
         return Array(ChannelReader.found(results).prefix(limit))
     }
 
-    public func fetchSearchSuggestions(query: String) async throws -> [String] {
+    public func suggestions(for text: String) async throws -> [String] {
         // Без `oe` ответ приходит в старой кодировке, и русские подсказки не читаются.
-        let parameters = ["client": "youtube", "ds": "yt", "oe": "utf-8", "q": query].merging(Self.searchLanguage) { $1 }
+        let parameters = ["client": "youtube", "ds": "yt", "oe": "utf-8", "q": text].merging(Self.searchLanguage) { $1 }
         var link = URLComponents(string: "https://suggestqueries-clients6.youtube.com/complete/search")
         link?.queryItems = parameters.sorted { $0.key < $1.key }.map(URLQueryItem.init)
         guard let url = link?.url, let answer = try await page(url, for: .catalog) else { return [] }

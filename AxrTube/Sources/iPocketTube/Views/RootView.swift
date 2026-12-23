@@ -9,7 +9,6 @@ import iPocketTubeCore
 public struct RootView: View {
     @Environment(AuthService.self) private var auth
     @Environment(SettingsStore.self) private var store
-    @Environment(BrowseViewModel.self) private var browseVM
     @Environment(\.innerTubeAPI) private var api
     @Environment(PlayerStateStore.self) private var playerState
     @Environment(\.scenePhase) private var scenePhase
@@ -55,8 +54,6 @@ public struct RootView: View {
         .task(id: store.settings.offlineStorageLimitMB) {
             await HLSCachingProxy.shared.setCacheCeiling(megabytes: store.settings.offlineStorageLimitMB)
         }
-        // Deep link is handled by MainTabView.onChange(of: browseVM.deepLinkedVideo)
-        // which calls playerRouter.open(video:api:). No landscapePlayerCover needed here.
     }
 
 }

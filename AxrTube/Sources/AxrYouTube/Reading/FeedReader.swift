@@ -42,7 +42,7 @@ enum FeedReader {
             }
         }
         guard !shelves.isEmpty else {
-            return [page(response, title: BrowseSection.SectionType.home.defaultTitle)]
+            return [page(response, title: "Home")]
         }
         shelves[shelves.count - 1].nextPageToken = next
         return shelves

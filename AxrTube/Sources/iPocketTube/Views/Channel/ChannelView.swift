@@ -17,7 +17,7 @@ private enum ChannelFilter: String, CaseIterable {
 public struct ChannelView: View {
     public let channelId: String
     public let catalogContext: VideoCardCatalogContext
-    @State private var vm = ChannelViewModel()
+    @State private var vm = ChannelPageModel()
     @State private var channelDestination: ChannelDestination?
     @State private var filter: ChannelFilter = .all
     @State private var isFollowedLocally = false
@@ -43,7 +43,7 @@ public struct ChannelView: View {
             }
         }
         .navigationTitle(vm.channel?.title ?? String(localized: "Channel", bundle: .module))
-        .onAppear { vm.load(channelId: channelId) }
+        .onAppear { vm.open(channelId) }
         .task(id: vm.channel?.id) {
             guard let id = vm.channel?.id else { return }
             isFollowedLocally = await LocalSubscriptionStore.shared.isFollowing(id)
@@ -113,7 +113,7 @@ public struct ChannelView: View {
                 }
             }
         }
-        .refreshable { vm.load(channelId: channelId) }
+        .refreshable { await vm.refresh() }
         .onChange(of: store.settings.showShorts) { _, showShorts in
             if !showShorts { filter = .all }
         }
@@ -138,7 +138,7 @@ public struct ChannelView: View {
                 .font(.headline)
             Button("Повторить") {
                 iPocketTubeHaptics.shared.perform(.downloadRetry)
-                vm.load(channelId: channelId)
+                vm.open(channelId)
             }
                 .buttonStyle(.borderedProminent)
         }

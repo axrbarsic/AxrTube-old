@@ -112,7 +112,7 @@ extension PlaybackViewModel {
                 // scheduleControlsHide(), which cancels and restarts the 4 s hide-timer
                 // every 0.5 s, preventing controls from ever auto-hiding post-scrub.
                 guard self.player.currentItem != nil, !self.isScrubbing, self.pendingSeekTarget == nil else { return }
-                guard !self.sponsorBlockManager.isSkippingSegment else { return }
+                guard !self.sponsors.isJumping else { return }
                 // Suspend time updates during a quality-change transition: the new
                 // AVPlayerItem is not yet ready and player.currentTime() may return 0
                 // or a stale value. currentTime is restored by qualityItemDidBecomeReady.
@@ -120,7 +120,7 @@ extension PlaybackViewModel {
                 let rawPositionAccepted = self.applyObservedPlaybackTime(seconds)
                 // A transient receiver clock reset is not a reason to skip a
                 // segment at the start of the video or move its captions.
-                if rawPositionAccepted { self.checkSponsorSkip(at: self.currentTime) }
+                if rawPositionAccepted { self.sponsors.check(at: self.currentTime) }
                 self.updateCaptionCue(for: self.currentTime)
                 if self.statsForNerdsVisible { self.updateStatsSnapshot() }
             }

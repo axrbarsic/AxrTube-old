@@ -32,7 +32,7 @@ public struct LocalSubscriptionFeedService: Sendable {
     /// Compatibility entry point for consumers interested only in available videos.
     public func fetchFeed(
         store: LocalSubscriptionStore = .shared, cache: LocalSubscriptionFeedCache = .shared,
-        api: any InnerTubeAPIProtocol, forceRefresh: Bool = false
+        api: any YouTubeCatalog, forceRefresh: Bool = false
     ) async -> [Video] {
         (try? await load(store: store, cache: cache, api: api, forceRefresh: forceRefresh).videos) ?? []
     }
@@ -45,7 +45,7 @@ public struct LocalSubscriptionFeedService: Sendable {
     }
 
     func load(store: LocalSubscriptionStore = .shared, cache: LocalSubscriptionFeedCache = .shared,
-              api: any InnerTubeAPIProtocol, forceRefresh: Bool) async throws -> LocalSubscriptionSnapshot {
+              api: any YouTubeCatalog, forceRefresh: Bool) async throws -> LocalSubscriptionSnapshot {
         let channels = await store.allChannels()
         try Task.checkCancellation()
         await cache.retainChannels(Set(channels.map(\.id)))
@@ -109,7 +109,7 @@ public struct LocalSubscriptionFeedService: Sendable {
     }
 
     private func fetchChannel(_ channel: String, rssOnly: Bool, forceRefresh: Bool,
-                              api: any InnerTubeAPIProtocol) async throws -> ChannelFeed {
+                              api: any YouTubeCatalog) async throws -> ChannelFeed {
         do {
             async let shorts = fetchRSS(ChannelFeed.address(channel, .shorts), channel, forceRefresh)
             let uploads: ChannelFeed
@@ -141,7 +141,7 @@ public struct LocalSubscriptionFeedService: Sendable {
             let rssIssue = (error as? LocalSubscriptionFeedIssue) ?? .unavailable
             guard !rssOnly else { throw rssIssue }
             do {
-                let group = try await api.fetchChannelVideos(channelId: channel, continuationToken: nil)
+                let group = try await api.channelVideos(channel, after: nil)
                 try Task.checkCancellation()
                 // The fallback's generic renderer cannot differentiate a real empty
                 // channel from an unrecognized page. Only a valid Atom feed proves empty.

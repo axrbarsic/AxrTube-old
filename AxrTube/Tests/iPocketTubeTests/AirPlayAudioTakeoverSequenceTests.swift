@@ -34,7 +34,6 @@ struct AirPlayAudioTakeoverSequenceTests {
         let video = Video(id: "route-return-fixture", title: "Fixture", channelTitle: "Fixture")
         let item = AVPlayerItem(url: bytes)
         vm.currentVideo = video
-        vm.intendedVideoId = video.id
         vm.route.interruption.selectedItem()
         vm.player.replaceCurrentItem(with: item)
         try await waitUntil { item.status == .readyToPlay }

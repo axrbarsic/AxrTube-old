@@ -9,7 +9,7 @@ import iPocketTubeCore
 // MARK: - MiniPlayerView
 
 /// Compact bar overlaid at the bottom of MainTabView when the player is minimized.
-/// Shows a live video thumbnail (the shared PersistentPlayerHostView), title,
+/// Shows a live video thumbnail (the shared PlayerPictureView), title,
 /// channel, play/pause button, and a close button.
 /// Tapping the bar expands back to full-screen.
 struct MiniPlayerView: View {
@@ -44,7 +44,7 @@ struct MiniPlayerView: View {
                                             .padding(3)
                                     }
                             } else {
-                                FullScreenPlayerLayerView(hostView: playerState.playerHostView, videoGravity: .resizeAspect,
+                                FullScreenPlayerLayerView(hostView: playerState.picture, videoGravity: .resizeAspect,
                                                           ownsLayer: playerState.presentation == .miniPlayer)
                             }
                         }

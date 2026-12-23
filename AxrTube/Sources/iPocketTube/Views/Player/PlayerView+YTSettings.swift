@@ -28,7 +28,7 @@ extension PlayerView {
                     settingsRow("captions.bubble", "Субтитры", value: vm.selectedCaption?.name ?? "Выкл.") { open { showCaptionPicker = true } }
                 }
                 settingsRow("speedometer", "Скорость воспроизведения", value: speedValue) { open { showSpeedPicker = true } }
-                settingsRow("moon.zzz", "Таймер сна", value: vm.sleepTimerMinutes.map { "\($0) мин" } ?? "Выкл.") {
+                settingsRow("moon.zzz", "Таймер сна", value: vm.sleepTimer.minutes.map { "\($0) мин" } ?? "Выкл.") {
                     open { showSleepTimerPicker = true }
                 }
                 if shouldShowAudioTrackInMoreMenu {
@@ -65,7 +65,7 @@ extension PlayerView {
     }
 
     private var qualityValue: String {
-        vm.selectedFormat?.qualityLabel ?? (vm.pendingQualityLabel.isEmpty ? "Авто" : vm.pendingQualityLabel)
+        vm.qualityLabel ?? "Авто"
     }
 
     private var speedValue: String {

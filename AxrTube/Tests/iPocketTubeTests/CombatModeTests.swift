@@ -80,7 +80,7 @@ import Testing
         vm.engine.prepare()
         vm.currentTime = 124
         vm.pausePlayback(reason: "fixture")
-        defer { vm.loadTask?.cancel(); vm.invalidatePlaybackWork() }
+        defer { vm.invalidatePlaybackWork() }
         for active in [true, false, true, false] {
             settings.combatMode = active
             vm.updateSettings(settings)

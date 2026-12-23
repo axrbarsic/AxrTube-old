@@ -1,7 +1,7 @@
 import AVFoundation
 import iPocketTubeCore
 
-private let playerLog = CrashlyticsLogger(category: "Player")
+private let playerLog = AppLog(category: "Player")
 
 // MARK: - Weak-network stream cache
 
@@ -279,7 +279,7 @@ extension PlaybackViewModel {
         cancelPlaybackProgressWatch()
         cancelPendingStreamRecovery()
         cancelStreamTransition()
-        qualityManager.cancel()
+        quality.cancel()
         let session = session
         let id = UUID()
         modeRebuildID = id
@@ -324,7 +324,7 @@ extension PlaybackViewModel {
                 self.savedPositionToRestore = position > 0 ? position : nil
                 self.startSourceSearch(video: video, error: nil, sourceFailed: false)
             } else if self.reloadableSource != nil {
-                await self.reloadHLSItem(seekTo: position, quality: self.settings.preferredQuality)
+                await self.quality.reload(at: position, quality: self.settings.preferredQuality)
             } else if !self.usesAirPlayRoute {
                 _ = try await self.playSavedStreamIfAvailable(video, session: session, seekTo: position)
             } else if let source = self.streamCacheDirectSource {

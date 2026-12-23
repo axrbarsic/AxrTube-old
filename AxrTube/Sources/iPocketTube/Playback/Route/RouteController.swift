@@ -1,7 +1,7 @@
 import AVFoundation
 import iPocketTubeCore
 
-private let routeLog = CrashlyticsLogger(category: "Route")
+private let routeLog = AppLog(category: "Route")
 
 /// Кому сейчас принадлежит звук: нам, звонку, другому приложению или никому.
 /// Единственное место, где решается, можно ли продолжать после прерывания и смены

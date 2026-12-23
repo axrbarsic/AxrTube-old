@@ -23,7 +23,7 @@ extension PlaybackViewModel {
         }
         nowPlaying.publish(NowPlayingSnapshot(
             videoID: video.id, title: video.title, channel: video.channelTitle,
-            isAudio: audioOnlyItemActive || video.localMediaKind == .audio, isLive: video.isLive,
+            isAudio: video.localMediaKind == .audio, isLive: video.isLive,
             elapsed: currentTime, rate: nowPlayingRate, duration: duration,
             artworkURL: settings.policy.allows(.artwork) ? video.thumbnailURL : nil,
             hasNext: hasNext, hasPrevious: hasPrevious

@@ -10,11 +10,11 @@ import UIKit
 
 // MARK: - FullScreenPlayerLayerView (iOS)
 
-/// UIViewRepresentable that embeds the shared PersistentPlayerHostView into the
+/// UIViewRepresentable that embeds the shared PlayerPictureView into the
 /// full-screen player context. UIView.addSubview transplants the hostView from
 /// the mini-player container automatically, keeping the AVPlayerLayer live.
 struct FullScreenPlayerLayerView: UIViewRepresentable {
-    let hostView: PersistentPlayerHostView
+    let hostView: PlayerPictureView
     var videoGravity: AVLayerVideoGravity
     let ownsLayer: Bool
 
@@ -44,7 +44,7 @@ struct FullScreenPlayerLayerView: UIViewRepresentable {
             hostView.frame = container.bounds
             container.addSubview(hostView)
         }
-        hostView.videoGravity = videoGravity
+        hostView.playerLayer.videoGravity = videoGravity
     }
 }
 

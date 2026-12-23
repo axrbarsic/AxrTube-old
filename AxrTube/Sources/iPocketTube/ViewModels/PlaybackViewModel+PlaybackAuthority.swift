@@ -4,7 +4,7 @@ import UIKit
 #endif
 import iPocketTubeCore
 
-private let playerLog = CrashlyticsLogger(category: "PlaybackTransport")
+private let playerLog = AppLog(category: "PlaybackTransport")
 
 enum PlaybackTransportError: LocalizedError, Equatable {
     case localPreparationTimedOut, localCannotOpen, localStalled
@@ -228,23 +228,16 @@ extension PlaybackViewModel {
         }
         invalidatePlaybackWork()
         cancelPendingStreamRecovery()
-        qualityManager.cancel()
-        loadTask?.cancel()
-        loadTask = nil
+        quality.cancel()
         itemObserverTask?.cancel()
         itemObserverTask = nil
-        phase2Task?.cancel()
-        phase2Task = nil
         endStreamCacheSession()
         engine.pause()
         item.cancelPendingSeeks()
         engine.install(nil)
         moveWatchedOwner(to: nil)
         engine.fail(problem)
-        #if canImport(UIKit)
-        UIApplication.shared.isIdleTimerDisabled = false
         updateNowPlayingPlayback()
-        #endif
     }
 
     /// Last-line protection for system/KVO and legacy rate writers. It does not

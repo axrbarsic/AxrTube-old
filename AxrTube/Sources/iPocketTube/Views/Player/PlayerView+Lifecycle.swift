@@ -6,7 +6,7 @@ import iPocketTubeCore
 import os
 import UIKit
 
-private let swipeLog = CrashlyticsLogger(category: "Player")
+private let swipeLog = AppLog(category: "Player")
 
 // MARK: - PlayerView Lifecycle
 extension PlayerView {
@@ -29,18 +29,6 @@ extension PlayerView {
                 // into the accessibility tree so XCUITest can always read it.
                 .accessibilityHidden(false)
                 .allowsHitTesting(false)
-            // Probe stream result — only present during single-method probe runs.
-            // Exposes the stream type + max resolution so StreamMethodProbeUITests
-            // can read it without needing to parse device logs.
-            if let result = vm.probeStreamResult {
-                Text(result)
-                    .font(.caption)
-                    .opacity(0)
-                    .accessibilityIdentifier("player.probeStreamResult")
-                    .accessibilityLabel(result)
-                    .accessibilityHidden(false)
-                    .allowsHitTesting(false)
-            }
         }
         .padding(.top, 60)
     }
@@ -56,10 +44,10 @@ extension PlayerView {
             ZStack {
                 Color.black.ignoresSafeArea()
 
-                // FullScreenPlayerLayerView: wraps PersistentPlayerHostView so the AVPlayerLayer
+                // FullScreenPlayerLayerView: wraps PlayerPictureView so the AVPlayerLayer
                 // survives PlayerView dismiss/re-present cycles (mini-player feature).
                 FullScreenPlayerLayerView(
-                    hostView: playerState.playerHostView,
+                    hostView: playerState.picture,
                     videoGravity: store.settings.videoGravityMode.avGravity,
                     ownsLayer: playerState.presentation == .fullScreen
                 )
@@ -163,7 +151,7 @@ extension PlayerView {
                 sponsorSkipToast
 
                 // Caption cue overlay — shown when a track is selected and a cue is active
-                if vm.selectedCaption != nil, let cue = vm.currentCaptionCue {
+                if vm.selectedCaption != nil, let cue = vm.captionsManager.currentCaptionCue {
                     VStack(spacing: 0) {
                         Spacer()
                         CaptionCueView(text: cue.text)
@@ -191,7 +179,6 @@ extension PlayerView {
                                 channelTitle: "",
                                 thumbnailURL: card.thumbnailURL
                             )
-                            CrashlyticsLogger.setIntendedVideo(id: videoId, title: card.title)
                             vm.load(video: video)
                         }
                     )
@@ -201,7 +188,7 @@ extension PlayerView {
 
                 // Stats for Nerds overlay (toggled by two-finger tap)
                 if vm.statsForNerdsVisible {
-                    StatsForNerdsOverlay(snapshot: vm.statsSnapshot)
+                    PlaybackStatsView(rows: vm.stats)
                         .transition(.opacity)
                         .animation(.easeInOut(duration: 0.2), value: vm.statsForNerdsVisible)
                 }
@@ -282,16 +269,6 @@ extension PlayerView {
                     showMoreMenu = true
                 }
             }
-            // UI testing only: force-show controls and cancel the auto-hide timer so
-            // the controls overlay stays on screen for the duration of the test.
-            // Works correctly because vm.load() was already called from PlayerStateStore.play()
-            // before this view appears, so controlsVisible was reset to false by load()
-            // and we can unconditionally restore it here.
-            if ProcessInfo.processInfo.arguments.contains("--uitesting-show-controls") {
-                swipeLog.notice("[PlayerView] --uitesting-show-controls launch arg detected — showing controls")
-                vm.showControls()
-                vm.cancelControlsHide()
-            }
         }
         .onDisappear {
             swipeLog.notice("[PlayerView] onDisappear id=\(video.id) isInBackground=\(isInBackground)")
@@ -314,7 +291,7 @@ extension PlayerView {
             // Player view is being fully dismissed — release PiP controller so the
             // next play session creates a fresh one bound to the current playerLayer.
             releasePictureInPicture()
-            vm.suspend()
+            if vm.isPlaying || vm.isLoading { vm.pausePlayback(reason: "watch page closed") }
         }
         .onChange(of: scenePhase) { _, phase in
             switch phase {

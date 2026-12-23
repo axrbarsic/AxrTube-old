@@ -17,8 +17,6 @@ public struct SourceResolver: Sendable {
         public var remotePlayback = false
         /// Первый запуск: HLS отдаётся сразу, дорожки проверит сам прокси.
         public var trustsFirstHLS = false
-        /// Проверка одного клиента из UI-тестов.
-        public var only: StreamClient?
 
         public init(video: String) { self.video = video }
     }
@@ -45,8 +43,7 @@ public struct SourceResolver: Sendable {
     }()
 
     static func ladder(_ request: Request) -> [[StreamClient]] {
-        if let only = request.only { return [[only]] }
-        return [
+        [
             [.startup],
             request.isSignedIn ? [.tvAccount, .iOSAccount, .androidVR] : [.androidVR],
             [.mobileWeb, .webSafari, .android, .tvEmbedded],
@@ -61,7 +58,7 @@ public struct SourceResolver: Sendable {
 
         var steps = Self.ladder(request).map { (clients: $0, known: PlayerInfo?.none) }
         // Готовый ответ мог устареть, поэтому после него тот же клиент спрашивается заново.
-        if let known = request.known, request.only == nil { steps.insert(([.startup], known), at: 0) }
+        if let known = request.known { steps.insert(([.startup], known), at: 0) }
 
         for (clients, known) in steps {
             let isFirstChoice = clients == [.startup]

@@ -6,7 +6,7 @@ import os
 import MediaPlayer
 import iPocketTubeCore
 
-private let playerLog = CrashlyticsLogger(category: "Player")
+private let playerLog = AppLog(category: "Player")
 
 extension PlaybackViewModel {
     func setupAudioScopeObserver() {

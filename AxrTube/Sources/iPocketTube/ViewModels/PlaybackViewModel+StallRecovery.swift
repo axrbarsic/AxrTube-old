@@ -1,7 +1,7 @@
 import AVFoundation
 import iPocketTubeCore
 
-private let playerLog = CrashlyticsLogger(category: "Player")
+private let playerLog = AppLog(category: "Player")
 
 // MARK: - Weak-network stall recovery
 

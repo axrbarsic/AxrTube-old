@@ -41,17 +41,6 @@ struct AppEntry: App {
             auth: authService,
             openVideo: { video in playerRouter.open(video: video, api: api) }
         ))
-
-        // --uitesting-force-stream-method=<method>: restricts the source search to a
-        // single named stream-fetching client.  Written here (main thread, before any
-        // concurrent work) so the nonisolated(unsafe) static is safe to read later.
-        if let arg = ProcessInfo.processInfo.arguments
-                .first(where: { $0.hasPrefix("--uitesting-force-stream-method=") }) {
-            let method = String(arg.dropFirst("--uitesting-force-stream-method=".count))
-            if !method.isEmpty {
-                StreamMethodProbeSupport.forcedStreamMethod = method
-            }
-        }
     }
 
     #if DEBUG

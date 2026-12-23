@@ -53,7 +53,7 @@ extension PlaybackViewModel {
     func loadCombatAudio(_ video: Video, session: PlaybackSession) async throws {
         availableFormats = []
         selectedFormat = nil
-        loadCombatSponsorSegments(video, session: session)
+        session.run { [weak self] in try await self?.loadSponsorSegments(video, session: session) }
         if playCompletedDownload(video) { return }
         let preferred = settings.preferredAudioLanguage
         let offline = !NetworkPathObserver.shared.isAvailable
@@ -101,19 +101,6 @@ extension PlaybackViewModel {
         playLocalItem(AVPlayerItem(url: file), video: video, label: "combat download", resetRecommendations: false)
         hasNext = true
         return true
-    }
-
-    private func loadCombatSponsorSegments(_ video: Video, session: PlaybackSession) {
-        guard settings.sponsorBlockEnabled, sponsors.segments.isEmpty || phase2Task == nil,
-              video.channelId.map({ settings.sponsorBlockExcludedChannels.keys.contains($0) }) != true else { return }
-        sponsors.reset()
-        phase2Task = session.run { [weak self] in
-            guard let self else { return }
-            let segments = try await session.wait {
-                await self.sponsorBlock.fetchSegments(videoId: video.id, categories: self.settings.activeSponsorCategories) ?? []
-            }
-            sponsors.segments = segments.filter { $0.end - $0.start >= settings.sponsorBlockMinSegmentDuration }
-        }
     }
 
     private func startCombat(_ track: CombatAudioTrack, isHLS: Bool, video: Video, session: PlaybackSession,
@@ -170,7 +157,7 @@ extension PlaybackViewModel {
             availableCaptions = info.captionTracks
         }
         guard session.isActive else { return }
-        autoApplyCaptionPreference(tracks: availableCaptions)
+        showCaptions(availableCaptions)
     }
 
     /// Рекомендации (~100–250 КБ) запрашиваются, только когда они понадобились.

@@ -1,7 +1,7 @@
 import AVFoundation
 import iPocketTubeCore
 
-private let playerLog = CrashlyticsLogger(category: "Player")
+private let playerLog = AppLog(category: "Player")
 
 // MARK: - Замена отказавшего источника
 
@@ -12,7 +12,6 @@ extension PlaybackViewModel {
         request.isSignedIn = hasAuthToken
         request.remotePlayback = usesAirPlayRoute
         request.excluded = sourceAttempts.excluded(strict: usesAirPlayRoute)
-        request.only = StreamMethodProbeSupport.forcedClient
         return request
     }
 
@@ -60,7 +59,7 @@ extension PlaybackViewModel {
                 let source = try await session.wait { try await self.sourceResolver.resolve(request) }
                 let isFirstAnswer = playerInfo == nil
                 adoptSource(source, session: session)
-                if isFirstAnswer { autoApplyCaptionPreference(tracks: source.info.captionTracks) }
+                if isFirstAnswer { showCaptions(source.info.captionTracks) }
                 if try await installSource(source, video: video, session: session) { return }
                 noteSourceFailure()
             }

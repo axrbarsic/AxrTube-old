@@ -33,7 +33,7 @@ struct PlaybackAuthorityTests {
         vm.route.interruption.selectedItem()
         _ = vm.route.interruption.sourceBegan(.systemInterruption, wasPlaying: true)
         #expect(!vm.requestPlaybackStart(expectedItem: item))
-        vm.qualityItemDidBecomeReady(item, seekTo: 0)
+        vm.qualityDidSwitch(item, at: 0)
         #expect(vm.player.rate == 0)
         #expect(!vm.isPlaying)
         vm.route.interruption.userPaused()
@@ -50,7 +50,7 @@ struct PlaybackAuthorityTests {
         vm.player.replaceCurrentItem(with: current)
         vm.route.interruption.selectedItem()
         vm.isQualityChangePending = true
-        vm.qualityItemDidBecomeReady(stale, seekTo: 42)
+        vm.qualityDidSwitch(stale, at: 42)
         #expect(vm.isQualityChangePending)
         #expect(vm.currentTime == 0)
         #expect(!vm.requestPlaybackStart(expectedItem: stale))

@@ -75,7 +75,6 @@ struct RouteFixture {
         item = AVPlayerItem(url: url)
         let video = Video(id: "route-fixture", title: "Fixture", channelTitle: "Fixture")
         vm.currentVideo = video
-        vm.intendedVideoId = video.id
         vm.route.interruption.selectedItem()
         vm.engine.install(item)
         try await wait { [item] in item.status == .readyToPlay }

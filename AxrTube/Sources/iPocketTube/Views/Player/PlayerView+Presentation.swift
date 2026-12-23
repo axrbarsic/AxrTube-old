@@ -91,22 +91,16 @@ extension PlayerView {
             onSettings: { showMoreMenu = true },
             onCaptions: { showCaptionPicker = true },
             landscapeActions: .init(
-                likeStatus: vm.likeStatus,
+                likeStatus: vm.rating.status,
                 likeCount: ownerModel.info.likeCountText,
-                like: {
-                    guard authService.isSignedIn else { vm.toastMessage = "Войдите, чтобы оценить видео"; return }
-                    vm.like()
-                },
-                dislike: {
-                    guard authService.isSignedIn else { vm.toastMessage = "Войдите, чтобы оценить видео"; return }
-                    vm.dislike()
-                },
-                comments: { vm.cancelControlsHide(); vm.controlsVisible = false; showCommentsSheet = true },
+                like: { vm.rate(.like) },
+                dislike: { vm.rate(.dislike) },
+                comments: { vm.hideControls(); showCommentsSheet = true },
                 share: {
                     let id = watchVideo.id
                     if let url = URL(string: "https://www.youtube.com/watch?v=\(id)") { presentShareSheet(url: url) }
                 },
-                upNext: { vm.cancelControlsHide(); vm.controlsVisible = false; showUpNext = true }
+                upNext: { vm.hideControls(); showUpNext = true }
             )
         )
     }

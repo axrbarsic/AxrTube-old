@@ -4,7 +4,7 @@ import UIKit
 #endif
 import iPocketTubeCore
 
-private let playerLog = CrashlyticsLogger(category: "Player")
+private let playerLog = AppLog(category: "Player")
 
 /// Восстановление звука после обрыва: сколько ждать и когда сдаться.
 enum CombatRetryPolicy {
@@ -97,8 +97,7 @@ extension PlaybackViewModel {
             self.savedPositionToRestore = target > 0 ? target : nil
             // Освобождаем место до загрузки: её неудача ставит следующую попытку.
             state.task = nil
-            self.loadTask?.cancel()
-            self.loadTask = session.run { [weak self] in try await self?.loadCombatAudio(video, session: session) }
+            session.run { [weak self] in try await self?.loadCombatAudio(video, session: session) }
         }
     }
 

@@ -19,7 +19,6 @@ struct PlaybackItemTimelineTests {
         vm.settings.historyState = .disabled
         vm.player.isMuted = true
         defer {
-            vm.loadTask?.cancel()
             vm.player.pause()
             vm.player.replaceCurrentItem(with: nil)
             saved.remove()
@@ -32,9 +31,9 @@ struct PlaybackItemTimelineTests {
         #expect(!vm.isQualityChangePending)
         try await waitUntil { vm.duration > 0 && vm.currentTime > 0.1 }
         let current = try #require(vm.player.currentItem)
-        await #expect(throws: CancellationError.self) { try await vm.loadAsync(video: first, session: stale) }
+        await #expect(throws: CancellationError.self) { try await vm.open(first, session: stale) }
         #expect(vm.player.currentItem === current)
-        #expect(vm.currentVideoId == second.id)
+        #expect(vm.currentVideo?.id == second.id)
 
         vm.beginScrubbing()
         vm.updateScrub(to: 20)
@@ -73,19 +72,15 @@ struct PlaybackItemTimelineTests {
         defer { vm.stop(discardItem: true) }
         for id in ["A", "B", "C"] {
             vm.load(video: Video(id: id, title: id, channelTitle: "Fixture"))
-            vm.loadTask?.cancel()
         }
         let stale = vm.session
         vm.playPrevious()
-        vm.loadTask?.cancel()
-        #expect(vm.currentVideoId == "B")
+        #expect(vm.currentVideo?.id == "B")
         vm.playPrevious()
-        vm.loadTask?.cancel()
-        #expect(vm.currentVideoId == "A")
+        #expect(vm.currentVideo?.id == "A")
         #expect(!vm.hasPrevious)
 
         vm.load(video: Video(id: "C", title: "C", channelTitle: "Fixture"))
-        vm.loadTask?.cancel()
         #expect(!stale.isActive)
         #expect(vm.session.isActive && vm.session !== stale)
     }

@@ -104,21 +104,19 @@ extension PlayerView {
         return YTWatchDetails(
             video: current,
             related: vm.relatedVideos,
-            likeStatus: vm.likeStatus,
+            likeStatus: vm.rating.status,
             owner: ownerModel.info,
             isSubscribed: ownerModel.isSubscribed,
             isSignedIn: signedIn,
             saveState: ytSaveState(for: current),
             actions: .init(
                 like: {
-                    guard signedIn else { vm.toastMessage = "Войдите, чтобы оценить видео"; return }
                     iPocketTubeHaptics.shared.perform(.primaryAction)
-                    vm.like()
+                    vm.rate(.like)
                 },
                 dislike: {
-                    guard signedIn else { vm.toastMessage = "Войдите, чтобы оценить видео"; return }
                     iPocketTubeHaptics.shared.perform(.primaryAction)
-                    vm.dislike()
+                    vm.rate(.dislike)
                 },
                 share: {
                     if let url = URL(string: "https://www.youtube.com/watch?v=\(current.id)") {

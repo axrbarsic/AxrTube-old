@@ -3,7 +3,7 @@ import AVFoundation
 import UIKit
 import iPocketTubeCore
 
-private let sessionLog = CrashlyticsLogger(category: "AudioSession")
+private let sessionLog = AppLog(category: "AudioSession")
 
 /// `AVAudioSession` приложения: настройка, включение и перевод уведомлений
 /// в `AudioSystemEvent`. Решений здесь нет, они в `RouteController`.

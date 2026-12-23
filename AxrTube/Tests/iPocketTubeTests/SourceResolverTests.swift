@@ -149,11 +149,6 @@ struct SourceResolverTests {
         await #expect(throws: (any Error).self) { try await resolver.resolve(request { $0.known = known }) }
     }
 
-    @Test func forcedClientIsTheOnlyOneAsked() async throws {
-        let stream = try await resolver(replay(CDN()), others: [.iOS: "iOS"]).resolve(request { $0.only = .iOS })
-        #expect(stream.key == .init(client: .iOS, kind: .files) && calls.all == [.iOS])
-    }
-
     @Test func attemptsCloseSourceAfterSecondFailure() {
         let key = ResolvedStream.Key(client: .startup, kind: .hls)
         var attempts = StreamAttempts()

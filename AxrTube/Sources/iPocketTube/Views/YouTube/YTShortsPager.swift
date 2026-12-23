@@ -96,7 +96,7 @@ private struct YTShortPage: View {
             ThumbnailFillView(primaryURL: video.thumbnailURL, fallbackURLs: video.thumbnailFallbackURLs)
                 .clipped()
             if isActive && playerState.presentation == .inline && playerState.currentVideo?.id == video.id {
-                FullScreenPlayerLayerView(hostView: playerState.playerHostView, videoGravity: .resizeAspect,
+                FullScreenPlayerLayerView(hostView: playerState.picture, videoGravity: .resizeAspect,
                                           ownsLayer: true)
                     .opacity(vm.isLoading ? 0 : 1)
                     .accessibilityHidden(true)
@@ -148,8 +148,8 @@ private struct YTShortPage: View {
     private var actions: some View {
         VStack(spacing: 22) {
             if auth.isSignedIn {
-                action(isActive && vm.likeStatus == .like ? "hand.thumbsup.fill" : "hand.thumbsup", "Нравится") { vm.like() }
-                action(isActive && vm.likeStatus == .dislike ? "hand.thumbsdown.fill" : "hand.thumbsdown", "Не нравится") { vm.dislike() }
+                action(isActive && vm.rating.status == .like ? "hand.thumbsup.fill" : "hand.thumbsup", "Нравится") { vm.rate(.like) }
+                action(isActive && vm.rating.status == .dislike ? "hand.thumbsdown.fill" : "hand.thumbsdown", "Не нравится") { vm.rate(.dislike) }
             }
             action("text.bubble", "Комментарии", enabled: true, perform: showComments)
             if let url = URL(string: "https://www.youtube.com/shorts/\(video.id)") {

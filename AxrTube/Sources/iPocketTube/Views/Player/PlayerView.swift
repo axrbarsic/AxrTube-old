@@ -46,7 +46,7 @@ public struct PlayerView: View {
     @State var showUpNext = false
     /// Interactive drag of the portrait watch page toward the mini player.
     @State var watchDragOffset: CGFloat = 0
-    var playerLayer: AVPlayerLayer { playerState.playerHostView.playerLayer }
+    var playerLayer: AVPlayerLayer { playerState.picture.playerLayer }
     @Environment(\.horizontalSizeClass) var horizontalSizeClass
     @Environment(\.verticalSizeClass) var verticalSizeClass
     /// True while the app is backgrounded. Prevents `onDisappear` from calling

@@ -4,7 +4,7 @@ import UIKit
 #endif
 import iPocketTubeCore
 
-private let playerLog = CrashlyticsLogger(category: "Player")
+private let playerLog = AppLog(category: "Player")
 
 // MARK: - Local playback (downloaded files and saved streams)
 
@@ -47,17 +47,12 @@ extension PlaybackViewModel {
             self.requestPlaybackStart(expectedItem: item, reason: "local asset ready")
             self.updateNowPlayingPlayback()
         }
-        // Downloaded videos have no related videos — clear any stale state from a
-        // previous YouTube session so autoplay does not fire a YouTube video when
-        // the download ends. (Bug #224: wrong video played after local file ends.)
+        // Рекомендации прежнего ролика не должны включиться после файла.
         if resetRecommendations {
             relatedVideos = []
             hasNext = false
         }
-        #if canImport(UIKit)
-        UIApplication.shared.isIdleTimerDisabled = true
         updateNowPlayingInfo()
-        #endif
         playerLog.notice("[loadAsync] local playback: \(label)")
     }
 

@@ -4,7 +4,7 @@ import AVKit
 import iPocketTubeCore
 import UIKit
 
-private let pickerLog = CrashlyticsLogger(category: "PlayerMenu")
+private let pickerLog = AppLog(category: "PlayerMenu")
 
 // MARK: - PlayerView picker overlays + share sheet
 //
@@ -206,7 +206,7 @@ extension PlayerView {
                             Text("Выкл.")
                                 .foregroundStyle(.primary)
                             Spacer()
-                            if vm.sleepTimerMinutes == nil {
+                            if vm.sleepTimer.minutes == nil {
                                 Image(systemName: AppSymbol.checkmark)
                                     .foregroundStyle(Color.accentColor)
                             }
@@ -217,7 +217,7 @@ extension PlayerView {
                     }
                     .buttonStyle(.plain)
                     Divider()
-                    ForEach(PlaybackViewModel.sleepTimerOptions, id: \.self) { mins in
+                    ForEach(SleepTimer.choices, id: \.self) { mins in
                         Button {
                             iPocketTubeHaptics.shared.perform(.settingsPicker)
                             vm.setSleepTimer(minutes: mins)
@@ -227,7 +227,7 @@ extension PlayerView {
                                 Text("\(mins) min")
                                     .foregroundStyle(.primary)
                                 Spacer()
-                                if vm.sleepTimerMinutes == mins {
+                                if vm.sleepTimer.minutes == mins {
                                     Image(systemName: AppSymbol.checkmark)
                                         .foregroundStyle(Color.accentColor)
                                 }
@@ -256,10 +256,10 @@ extension PlayerView {
 
     func presentShareSheet(url: URL) {
         let wasPlaying = vm.isPlaying
-        vm.suspend()
+        if wasPlaying { vm.route.userPause(reason: "share sheet") }
         let vc = UIActivityViewController(activityItems: [url], applicationActivities: nil)
         vc.completionWithItemsHandler = { _, _, _, _ in
-            if wasPlaying { vm.resume() }
+            if wasPlaying { vm.route.userPlay(reason: "share sheet closed") }
         }
         guard
             let scene = UIApplication.shared.connectedScenes

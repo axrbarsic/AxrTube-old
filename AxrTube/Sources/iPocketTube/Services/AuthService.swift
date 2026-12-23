@@ -3,7 +3,7 @@ import Observation
 import os
 import iPocketTubeCore
 
-let authLog = CrashlyticsLogger(category: "Auth")
+let authLog = AppLog(category: "Auth")
 
 // MARK: - AuthService
 //

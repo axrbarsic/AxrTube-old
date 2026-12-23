@@ -1,4 +1,3 @@
-#if os(iOS)
 import AVFoundation
 import MediaToolbox
 import os
@@ -335,4 +334,3 @@ enum RealtimeAudioScopeCapture {
         return RealtimeAudioScopeAttachment(mix: mix, context: context)
     }
 }
-#endif

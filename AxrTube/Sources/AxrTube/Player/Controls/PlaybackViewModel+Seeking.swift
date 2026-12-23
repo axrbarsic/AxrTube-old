@@ -12,6 +12,9 @@ extension PlaybackViewModel {
 
     public func seek(to time: TimeInterval) { seek(to: time, restoring: false) }
 
+    /// Время для экрана: сразу показывает, куда перематывают, не дожидаясь плеера.
+    public var shownTime: TimeInterval { isScrubbing ? scrubTime : pendingSeekTarget ?? currentTime }
+
     // MARK: Ползунок
 
     public func beginScrubbing() {

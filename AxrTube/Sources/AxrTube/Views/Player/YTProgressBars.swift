@@ -2,28 +2,20 @@
 import SwiftUI
 import AxrTubeCore
 
-/// Thin red line along the bottom of the portrait player while controls are
-/// hidden, over the cached (blue) or buffered (grey) part.
+/// Полоса мини-плеера: просмотренное поверх скачанного.
 struct YTThinProgress: View {
-    /// Line thickness under the video and in the mini player.
-    static let height: CGFloat = 4
+    static let height: CGFloat = 8
 
     let vm: PlaybackViewModel
-    @Environment(SettingsStore.self) private var settingsStore
 
     var body: some View {
         GeometryReader { geo in
             ZStack(alignment: .leading) {
-                Rectangle().fill(.white.opacity(0.35)).frame(height: Self.height)
+                Rectangle().fill(.white.opacity(0.35))
                 YTProgressLayers(vm: vm, width: geo.size.width, height: Self.height)
                 Rectangle().fill(YTColor.brandRed)
-                    .frame(width: geo.size.width * CGFloat(min(max(vm.currentTime / max(vm.duration, 1), 0), 1)), height: Self.height)
+                    .frame(width: geo.size.width * CGFloat(min(max(vm.shownTime / max(vm.duration, 1), 0), 1)))
             }
-            .frame(maxHeight: .infinity, alignment: .bottom)
-            // Short bright flash when the whole video is on disk.
-            .ytEDRFlash(on: vm.isFullyCached,
-                        enabled: vm.isFullyCached && settingsStore.settings.experimentalEDRPressGlowEnabled,
-                        tint: .blue)
         }
         .allowsHitTesting(false)
     }

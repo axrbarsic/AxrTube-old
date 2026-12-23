@@ -7,9 +7,7 @@ extension PlaybackViewModel {
     func startObservingPlayer() {
         observeClock()
         playerObservations = [observeDuration(), observeSilence(), observeReceiver()]
-        #if os(iOS)
         setupAudioScopeObserver()
-        #endif
     }
 
     private func observeClock() {

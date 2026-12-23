@@ -6,7 +6,7 @@ import AxrTubeCore
 /// Сеть не трогает: показывает накопленное счётчиком и звук из кэша.
 struct CombatDeck: View {
     /// Высота к ширине. Картинки нет, поэтому экран выше обычных 9:16.
-    static let portraitRatio: CGFloat = 0.94
+    static let portraitRatio: CGFloat = 1.02
 
     let vm: PlaybackViewModel
     let onLeave: () -> Void
@@ -29,7 +29,8 @@ struct CombatDeck: View {
             }
             .padding(.horizontal, 14)
             .padding(.top, 8)
-            .padding(.bottom, 10)
+            // Ниже начинается зона касания полосы перемотки.
+            .padding(.bottom, isWide ? 10 : YTScrubber.above - 4)
         }
         .foregroundStyle(YTColor.primaryText)
         // Поверх тех же мест встают обычные кнопки плеера.
@@ -66,7 +67,7 @@ struct CombatDeck: View {
 
     private var transport: some View {
         HStack(spacing: 0) {
-            clock(formatDuration(vm.currentTime), .leading)
+            clock(formatDuration(vm.shownTime), .leading)
             SkipButton(vm: vm, forward: false, size: 30, revealsControls: false)
             Button {
                 AxrHaptics.shared.perform(.playbackTransport)
@@ -86,7 +87,7 @@ struct CombatDeck: View {
             .accessibilityLabel(vm.videoEnded ? "Повторить" : (vm.isPlaying ? "Пауза" : "Воспроизвести"))
             .accessibilityIdentifier("combat.playPause")
             SkipButton(vm: vm, forward: true, size: 30, revealsControls: false)
-            clock(vm.duration > 0 ? "−" + formatDuration(max(0, vm.duration - vm.currentTime)) : "", .trailing)
+            clock(vm.duration > 0 ? "−" + formatDuration(max(0, vm.duration - vm.shownTime)) : "", .trailing)
         }
     }
 

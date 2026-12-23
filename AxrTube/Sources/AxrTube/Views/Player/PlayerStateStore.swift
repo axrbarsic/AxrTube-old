@@ -121,7 +121,7 @@ public final class PlayerStateStore {
 
     // MARK: - Приложение и настройки
 
-    /// Страница ролика следит за приложением сама; у мини-плеера и ленты такой страницы нет.
+    /// Следит здесь, а не на странице: её показывает UIKit, и `scenePhase` до неё не доходит.
     private func observeApp() {
         observe(UIApplication.willResignActiveNotification) { $0.handleSceneInactive() }
         observe(UIApplication.didEnterBackgroundNotification) { $0.handleBackground() }
@@ -131,7 +131,7 @@ public final class PlayerStateStore {
     private func observe(_ event: Notification.Name, action: @escaping @MainActor (PlaybackViewModel) -> Void) {
         appObservers.append(NotificationCenter.default.addObserver(forName: event, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
-                guard let self, [.inline, .miniPlayer].contains(self.presentation) else { return }
+                guard let self, self.presentation != .hidden else { return }
                 action(self.vm)
             }
         })

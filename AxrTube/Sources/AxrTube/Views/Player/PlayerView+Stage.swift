@@ -68,7 +68,7 @@ extension PlayerView {
 
     private func controls(in area: GeometryProxy, isFullScreen: Bool) -> some View {
         // Внизу полоса перемотки: движение по ней не сворачивает плеер.
-        let scrubberHeight = isFullScreen ? 114 : YTScrubber.hitHeight + 40
+        let scrubberHeight = isFullScreen ? 114 : YTScrubber.above + 40
         return YTPlayerControls(
             isLandscape: isFullScreen,
             safeAreaInsets: area.safeAreaInsets,

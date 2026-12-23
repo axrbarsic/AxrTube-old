@@ -99,13 +99,6 @@ struct PlayerView: View {
     private func sceneChanged(to phase: ScenePhase) {
         isInBackground = phase == .background || (isInBackground && phase == .inactive)
         if phase != .active { vm.cancelScrub() }
-        guard isOnScreen else { return }
-        switch phase {
-        case .active: vm.handleForeground()
-        case .inactive: vm.handleSceneInactive()
-        case .background: vm.handleBackground()
-        @unknown default: break
-        }
     }
 
     private func updatePictureInPicture() {

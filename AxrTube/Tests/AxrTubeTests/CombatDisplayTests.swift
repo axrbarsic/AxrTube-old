@@ -54,14 +54,17 @@ struct CombatDisplayTests {
         #expect(YouTubeMetaFormatter.metaLine(for: video, published: nil) == "Канал")
     }
 
-    @Test("Счётчик раскладывает байты по секундам и обнуляет ролик, но не запуск")
+    @Test("Счётчик раскладывает байты по времени и обнуляет ролик, но не запуск")
     func meter() {
         let meter = TrafficMeter()
         let start = Date(timeIntervalSinceReferenceDate: 1_000)
         meter.record(bytes: 4_000, from: start, to: start.addingTimeInterval(2))
         let value = meter.snapshot
-        #expect(abs((value.bins[1_000] ?? 0) - 2_000) < 1)
-        #expect(abs(value.speed(at: start.addingTimeInterval(2.5)) - 2_000) < 1)
+        #expect(abs((value.parts[10_000] ?? 0) - 200) < 1)
+        #expect(abs(value.speed(at: start.addingTimeInterval(1.95)) - 2_000) < 1)
+        // Через полсекунды после конца скорость уже упала вдвое, через секунду её нет.
+        #expect(abs(value.speed(at: start.addingTimeInterval(2.45)) - 1_000) < 1)
+        #expect(value.speed(at: start.addingTimeInterval(3.05)) == 0)
         #expect(!value.isQuiet(at: start.addingTimeInterval(30)))
         #expect(value.isQuiet(at: start.addingTimeInterval(120)))
         meter.startVideo()

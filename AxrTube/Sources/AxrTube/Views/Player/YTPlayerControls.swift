@@ -145,7 +145,7 @@ struct YTPlayerControls: View {
     private var bottomBar: some View {
         VStack(spacing: 0) {
             HStack(alignment: .center) {
-                (Text(formatDuration(vm.isScrubbing ? vm.scrubTime : vm.currentTime))
+                (Text(formatDuration(vm.shownTime))
                     + Text(" / ").foregroundColor(.white.opacity(0.7))
                     + Text(formatDuration(vm.duration)).foregroundColor(.white.opacity(0.7)))
                     .font(.system(size: 12, weight: .medium).monospacedDigit())
@@ -168,9 +168,12 @@ struct YTPlayerControls: View {
                 .accessibilityIdentifier("player.landscapeLockButton")
             }
             .padding(.leading, 10)
-            YTScrubber(vm: vm)
-                .frame(height: YTScrubber.hitHeight)
-                .padding(.horizontal, isLandscape ? 6 : 0)
+            if isLandscape {
+                YTScrubber(vm: vm, placement: .inline).padding(.horizontal, 6)
+            } else {
+                // Вертикально полоса лежит на краю видео и видна всегда, даже без кнопок.
+                Color.clear.frame(height: YTScrubber.above).allowsHitTesting(false)
+            }
             if isLandscape, let actions = landscapeActions {
                 landscapeRow(actions)
             }
@@ -217,80 +220,6 @@ struct YTPlayerControls: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(label)
-    }
-}
-
-/// Red YouTube scrubber with SponsorBlock segments and chapter gaps.
-struct YTScrubber: View {
-    static let hitHeight: CGFloat = 26
-
-    let vm: PlaybackViewModel
-    @Environment(SettingsStore.self) private var settingsStore
-    @GestureState private var isDragging = false
-
-    var body: some View {
-        GeometryReader { geo in
-            let width = geo.size.width
-            let duration = max(vm.duration, 1)
-            let time = vm.isScrubbing ? vm.scrubTime : vm.currentTime
-            let fraction = CGFloat(min(max(time / duration, 0), 1))
-            ZStack(alignment: .leading) {
-                Rectangle().fill(.white.opacity(0.4)).frame(height: vm.isScrubbing ? 8 : 5)
-                YTProgressLayers(vm: vm, width: width, height: vm.isScrubbing ? 8 : 5)
-                ForEach(vm.sponsors.segments) { segment in
-                    Rectangle()
-                        .fill(segment.category.color)
-                        .frame(width: max(width * CGFloat((segment.end - segment.start) / duration), 2), height: vm.isScrubbing ? 8 : 5)
-                        .offset(x: width * CGFloat(segment.start / duration))
-                }
-                Rectangle().fill(YTColor.brandRed).frame(width: width * fraction, height: vm.isScrubbing ? 8 : 5)
-                ForEach(vm.chapters.dropFirst()) { chapter in
-                    Rectangle().fill(.black).frame(width: 2, height: vm.isScrubbing ? 8 : 5)
-                        .offset(x: width * CGFloat(chapter.startTime / duration) - 1)
-                }
-                Circle().fill(YTColor.brandRed)
-                    .frame(width: vm.isScrubbing ? 20 : 14, height: vm.isScrubbing ? 20 : 14)
-                    .ytEDRHold(vm.isScrubbing && settingsStore.settings.experimentalEDRPressGlowEnabled,
-                               tint: .red, cornerRadius: 10)
-                    .offset(x: width * fraction - (vm.isScrubbing ? 10 : 7))
-            }
-            .frame(maxHeight: .infinity)
-            .contentShape(Rectangle())
-            .highPriorityGesture(
-                DragGesture(minimumDistance: 0)
-                    .updating($isDragging) { _, active, _ in active = true }
-                    .onChanged { value in
-                        guard width > 0, vm.duration > 0 else { return }
-                        if !vm.isScrubbing { vm.beginScrubbing() }
-                        vm.updateScrub(to: Double(min(max(value.location.x / width, 0), 1)) * vm.duration)
-                    }
-                    .onEnded { _ in
-                        guard vm.isScrubbing else { return }
-                        AxrHaptics.shared.perform(.seekCommit)
-                        vm.commitScrub()
-                    }
-            )
-        }
-        .onChange(of: isDragging) { wasDragging, dragging in
-            guard wasDragging, !dragging else { return }
-            // SwiftUI resets GestureState after both normal completion and a
-            // system cancellation. A completed drag has already committed.
-            Task { @MainActor in
-                if !isDragging { vm.cancelScrub() }
-            }
-        }
-        .onDisappear { vm.cancelScrub() }
-        .accessibilityElement(children: .ignore)
-        .accessibilityIdentifier("player.progressBar")
-        .accessibilityLabel("Перемотка")
-        .accessibilityValue("\(formatDuration(vm.isScrubbing ? vm.scrubTime : vm.currentTime)) из \(formatDuration(vm.duration))")
-        .accessibilityAdjustableAction { direction in
-            switch direction {
-            case .increment: vm.seekRelative(seconds: Double(settingsStore.settings.seekForwardSeconds))
-            case .decrement: vm.seekRelative(seconds: -Double(settingsStore.settings.seekBackSeconds))
-            @unknown default: break
-            }
-        }
     }
 }
 #endif

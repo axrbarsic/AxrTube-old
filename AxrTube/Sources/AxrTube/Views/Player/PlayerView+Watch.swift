@@ -19,11 +19,6 @@ extension PlayerView {
                     .frame(height: isFullScreen ? geo.size.height : (geo.size.width * (showsCombatDeck ? CombatDeck.portraitRatio : 9 / 16)).rounded())
                     .clipped()
                     .overlay(alignment: .bottom) {
-                        if !isFullScreen && !vm.controlsVisible {
-                            YTThinProgress(vm: vm).frame(height: YTThinProgress.height)
-                        }
-                    }
-                    .overlay(alignment: .bottom) {
                         if !isFullScreen && !showsCombatDeck && vm.isAudioOnlyMode && vm.requestedAudioOnlyMode && !vm.controlsVisible && currentVideo.localMediaKind != .audio {
                             Button {
                                 if store.settings.combatMode { store.settings.combatMode = false }
@@ -37,10 +32,18 @@ extension PlayerView {
                                     .background(.black.opacity(0.7), in: Capsule())
                             }
                             .buttonStyle(.plain)
-                            .padding(.bottom, 12)
+                            .padding(.bottom, YTScrubber.above)
                             .accessibilityIdentifier("player.enableVideo")
                         }
                     }
+                    .overlay(alignment: .bottom) {
+                        if !isFullScreen {
+                            YTScrubber(vm: vm, placement: .edge, track: showsCombatDeck ? YTColor.divider : .white.opacity(0.4))
+                                .offset(y: YTScrubber.below)
+                        }
+                    }
+                    // Зона касания полосы заходит на подробности под видео.
+                    .zIndex(1)
                 if !isFullScreen {
                     ZStack {
                         watchDetails

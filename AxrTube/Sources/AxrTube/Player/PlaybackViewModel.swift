@@ -31,8 +31,6 @@ public final class PlaybackViewModel {
     #endif
     #if os(iOS)
     public let russianTranscriptTranslation: RussianTranscriptTranslationService
-    /// Реестр держит источник амплитуды слабой ссылкой.
-    @ObservationIgnored var streamAudioScope: StreamAudioScope?
     #endif
 
     public var player: AVPlayer { engine.player }
@@ -126,7 +124,7 @@ public final class PlaybackViewModel {
     // MARK: Перемотка
 
     /// Куда перематываем; часы плеера узнают об этом позже.
-    @ObservationIgnored var pendingSeekTarget: TimeInterval?
+    var pendingSeekTarget: TimeInterval?
     @ObservationIgnored var seekSequence: UInt = 0
     @ObservationIgnored var latestExplicitSeek: (sequence: UInt, target: TimeInterval)?
     @ObservationIgnored nonisolated(unsafe) var playbackSeekDeadlineTask: Task<Void, Never>?
@@ -151,10 +149,10 @@ public final class PlaybackViewModel {
     @ObservationIgnored nonisolated(unsafe) var playbackProgressTask: Task<Void, Never>?
     @ObservationIgnored weak var playbackProgressItem: AVPlayerItem?
     @ObservationIgnored var playbackProgressIntent: UInt?
-    #if canImport(UIKit)
+    /// Реестр держит источник амплитуды слабой ссылкой.
+    @ObservationIgnored var streamAudioScope: StreamAudioScope?
     @ObservationIgnored var audioScopeInstallationTask: Task<Void, Never>?
     @ObservationIgnored var audioScopeItemObservation: NSKeyValueObservation?
-    #endif
     /// Засчитывается только то, что сыграл этот элемент в этой сессии.
     @ObservationIgnored var watchedVideoID: String?
     @ObservationIgnored weak var watchedPlayerItem: AVPlayerItem?
@@ -231,10 +229,8 @@ public final class PlaybackViewModel {
         for observation in playerObservations { observation.invalidate() }
         for task in [itemLifecycleTask, durationObserverTask, playbackProgressTask, localTransportRepairTask,
                      playbackSeekDeadlineTask, airPlayResumePositionTask] { task?.cancel() }
-        #if canImport(UIKit)
         audioScopeInstallationTask?.cancel()
         audioScopeItemObservation?.invalidate()
-        #endif
     }
 }
 

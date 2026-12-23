@@ -42,9 +42,21 @@ private struct PlayerCoverPage: View {
     let video: Video
     let visit: UUID
     @Environment(SettingsStore.self) private var settings
+    @State private var phase = ScenePhase.active
 
     var body: some View {
-        PlayerView(video: video, requestID: visit).preferredColorScheme(settings.settings.appearance.colorScheme)
+        PlayerView(video: video, requestID: visit)
+            .preferredColorScheme(settings.settings.appearance.colorScheme)
+            // Вне сцены SwiftUI всегда считает приложение свёрнутым.
+            .environment(\.scenePhase, phase)
+            .onReceive(event(UIApplication.didBecomeActiveNotification)) { _ in phase = .active }
+            .onReceive(event(UIApplication.willResignActiveNotification)) { _ in phase = .inactive }
+            .onReceive(event(UIApplication.didEnterBackgroundNotification)) { _ in phase = .background }
+            .onReceive(event(UIApplication.willEnterForegroundNotification)) { _ in phase = .inactive }
+    }
+
+    private func event(_ name: Notification.Name) -> NotificationCenter.Publisher {
+        NotificationCenter.default.publisher(for: name)
     }
 }
 

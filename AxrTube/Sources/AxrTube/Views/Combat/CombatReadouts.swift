@@ -2,88 +2,93 @@
 import SwiftUI
 import AxrTubeCore
 
-/// Крупные цифры расхода и лента скорости за минуту.
+/// Две цифры и одна фраза: как быстро качается, сколько потрачено и на сколько хватит без сети.
 struct CombatReadouts: View {
     let vm: PlaybackViewModel
+    @State private var isQuiet = false
 
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 0.5)) { moment in
+        // Счётчик опрашивается прямо во время скачивания, поэтому цифры меняются сразу.
+        TimelineView(.animation(minimumInterval: isQuiet ? 0.2 : 1 / 15)) { moment in
             let traffic = TrafficMeter.shared.snapshot
             let speed = traffic.speed(at: moment.date)
-            let supply = CombatSupply(ranges: vm.cachedTimeRanges, time: vm.currentTime, duration: vm.duration,
-                                      isComplete: vm.isFullyCached)
             VStack(spacing: 8) {
-                HStack(alignment: .top, spacing: 12) {
-                    main(TrafficFormatter.speed(speed), speed > 0 ? "Качается сейчас" : "Скорость сейчас")
-                    main(TrafficFormatter.kilobytes(traffic.video), "Потрачено на ролик")
+                HStack(spacing: 8) {
+                    card("Скорость", TrafficFormatter.speed(speed)) {
+                        SpeedCurve(values: traffic.curve(at: moment.date, seconds: 30, points: 90))
+                    }
+                    card("Потрачено на ролик", TrafficFormatter.kilobytes(traffic.video)) {
+                        HStack(spacing: 6) {
+                            Circle().fill(speed > 0 ? YTColor.accent : YTColor.divider).frame(width: 9, height: 9)
+                            Text(speed > 0 ? "Качается" : "Сейчас не качает")
+                                .font(.system(size: 13, weight: .medium))
+                                .foregroundStyle(YTColor.secondaryText)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.8)
+                        }
+                        .frame(maxHeight: .infinity, alignment: .center)
+                    }
                 }
-                TrafficRibbon(bins: traffic.bins, isQuiet: traffic.isQuiet(at: moment.date))
-                    .frame(height: 26)
-                HStack(alignment: .top, spacing: 12) {
-                    detail(vm.currentItemIsProxied || vm.isFullyCached ? formatDuration(supply.ahead) : "—", "Запас без сети")
-                    detail("\(Int(supply.fraction * 100)) %", "Скачано ролика")
-                    detail(TrafficFormatter.bytes(Double(traffic.launch)), "С запуска")
-                }
+                Text(supply)
+                    .font(.system(size: 15, weight: .semibold))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
+            .onChange(of: traffic.isQuiet(at: moment.date), initial: true) { _, quiet in isQuiet = quiet }
         }
         .monospacedDigit()
         .allowsHitTesting(false)
     }
 
-    private func main(_ value: String, _ title: String) -> some View {
+    private var supply: String {
+        if vm.isFullyCached { return "Ролик скачан целиком, сеть не нужна" }
+        guard vm.currentItemIsProxied else { return vm.isLoading ? "Подключаюсь…" : "Поток идёт напрямую, без запаса" }
+        let supply = CombatSupply(ranges: vm.cachedTimeRanges, time: vm.shownTime, duration: vm.duration, isComplete: false)
+        return supply.ahead < 1 ? "Запаса пока нет" : "Без сети доиграет ещё \(formatDuration(supply.ahead))"
+    }
+
+    private func card(_ title: String, _ value: String, @ViewBuilder detail: () -> some View) -> some View {
         let cut = value.lastIndex(of: " ") ?? value.endIndex
-        return VStack(alignment: .leading, spacing: 0) {
+        return VStack(alignment: .leading, spacing: 2) {
+            Text(title).font(.system(size: 13, weight: .medium)).foregroundStyle(YTColor.secondaryText)
             (Text(value[..<cut]).font(.system(size: 36, weight: .bold, design: .rounded))
                 + Text(value[cut...]).font(.system(size: 18, weight: .semibold, design: .rounded)))
                 .foregroundStyle(YTColor.accent)
                 .minimumScaleFactor(0.6)
-            caption(title)
+            detail().frame(height: 22)
         }
         .lineLimit(1)
         .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(YTColor.chip, in: .rect(cornerRadius: 14))
         .accessibilityElement(children: .combine)
-    }
-
-    private func detail(_ value: String, _ title: String) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text(value).font(.system(size: 18, weight: .semibold, design: .rounded)).minimumScaleFactor(0.7)
-            caption(title)
-        }
-        .lineLimit(1)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .accessibilityElement(children: .combine)
-    }
-
-    private func caption(_ text: String) -> some View {
-        Text(text).font(.system(size: 12, weight: .medium)).foregroundStyle(YTColor.secondaryText).minimumScaleFactor(0.8)
     }
 }
 
-/// Столбик на секунду, минута целиком. Лента едет, только пока на ней что-то есть.
-private struct TrafficRibbon: View {
-    let bins: [Int: Double]
-    let isQuiet: Bool
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+/// Скорость за последние полминуты.
+private struct SpeedCurve: View {
+    let values: [Double]
 
     var body: some View {
-        let ink = YTColor.accent, faint = YTColor.divider
-        TimelineView(.animation(minimumInterval: 1 / 15, paused: isQuiet || reduceMotion)) { moment in
-            // Секунда рисуется, когда она уже закончилась.
-            let clock = (isQuiet || reduceMotion ? Date.now : moment.date).timeIntervalSinceReferenceDate - 1
-            let time = reduceMotion ? clock.rounded(.down) : clock
-            let oldest = Int(time) - TrafficMeter.window
-            let top = TrafficFormatter.scaleTop(bins.filter { $0.key >= oldest }.values.max() ?? 0)
-            Canvas { context, size in
-                let step = size.width / CGFloat(TrafficMeter.window)
-                for second in oldest...Int(time) + 1 {
-                    let height = max(2, size.height * (bins[second] ?? 0) / top)
-                    let bar = CGRect(x: size.width - CGFloat(time - Double(second)) * step, y: size.height - height,
-                                     width: max(step - 2, 1), height: height)
-                    context.fill(Path(roundedRect: bar, cornerRadius: min(2, height / 2)), with: .color(height > 2 ? ink : faint))
-                }
+        let ink = YTColor.accent
+        let top = TrafficFormatter.scaleTop(values.max() ?? 0)
+        Canvas { context, size in
+            guard values.count > 1 else { return }
+            var line = Path()
+            for (index, value) in values.enumerated() {
+                let point = CGPoint(x: size.width * CGFloat(index) / CGFloat(values.count - 1),
+                                    y: 1 + (size.height - 2) * (1 - value / top))
+                if index == 0 { line.move(to: point) } else { line.addLine(to: point) }
             }
+            var area = line
+            area.addLine(to: CGPoint(x: size.width, y: size.height))
+            area.addLine(to: CGPoint(x: 0, y: size.height))
+            area.closeSubpath()
+            context.fill(area, with: .color(ink.opacity(0.22)))
+            context.stroke(line, with: .color(ink), style: StrokeStyle(lineWidth: 1.5, lineJoin: .round))
         }
-        .clipped()
         .accessibilityHidden(true)
     }
 }

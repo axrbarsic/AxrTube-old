@@ -1,4 +1,3 @@
-#if os(iOS)
 import AVFoundation
 import AxrTubeCore
 import os
@@ -110,4 +109,3 @@ final class StreamAudioScope: AudioScopeSource, @unchecked Sendable {
         return signal.wave[start..<end].map { min(1, max(-1, $0 / scale)) }
     }
 }
-#endif

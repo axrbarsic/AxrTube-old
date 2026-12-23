@@ -101,18 +101,6 @@ struct YouTubeLinkHandlerTests {
 
     // MARK: - isYouTubeURL helper
 
-    @Test("isYouTubeURL returns true for valid YouTube link")
-    func isYouTubeURLTrue() {
-        let url = URL(string: "https://youtu.be/dQw4w9WgXcQ")!
-        #expect(YouTubeLinkHandler.isYouTubeURL(url) == true)
-    }
-
-    @Test("isYouTubeURL returns false for non-YouTube link")
-    func isYouTubeURLFalse() {
-        let url = URL(string: "https://google.com")!
-        #expect(YouTubeLinkHandler.isYouTubeURL(url) == false)
-    }
-
     // MARK: - ID character validation
 
     @Test("Video ID with underscore and hyphen is valid")

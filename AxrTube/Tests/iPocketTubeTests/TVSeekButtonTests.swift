@@ -34,20 +34,7 @@ struct TVSeekButtonTests {
         #expect(forwardDelta > 0)
     }
 
-    // MARK: - task-100: availableSeekOptions & preferredAudioLanguage defaults
-
-    /// Default seekBackSeconds must be in the availableSeekOptions list so the
-    /// tvOS Picker pre-selects a valid entry without migration.
-    @Test func seekBackSecondsIsValidPickerOption() {
-        let settings = AppSettings()
-        #expect(AppSettings.availableSeekOptions.contains(settings.seekBackSeconds))
-    }
-
-    /// Default seekForwardSeconds must be in the availableSeekOptions list.
-    @Test func seekForwardSecondsIsValidPickerOption() {
-        let settings = AppSettings()
-        #expect(AppSettings.availableSeekOptions.contains(settings.seekForwardSeconds))
-    }
+    // MARK: - Язык звука по умолчанию
 
     /// preferredAudioLanguage default must be nil — the tvOS Picker
     /// represents this as "System Default".

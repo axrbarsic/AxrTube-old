@@ -19,7 +19,7 @@ RULES = [
     (r"\bURLSession\(|\bURLSession\.shared\b", {"TrafficSession.swift"},
      "в сеть выходит только TrafficSession: у запроса должно быть назначение"),
     (r"(?<!\w)AsyncImage\(", {"GatedAsyncImage.swift"}, "картинки загружает GatedAsyncImage: он знает о режиме"),
-    (r"\bcombatMode\b", {"AppSettings.swift", "AppSettings+Coding.swift", "PlaybackPolicy.swift", "SettingsStore.swift",
+    (r"\bcombatMode\b", {"AppSettings.swift", "AppSettings+Storage.swift", "PlaybackPolicy.swift", "SettingsStore.swift",
                          "RootView.swift", "YTSettingsView.swift", "YTTopBar.swift", "YTHomeFeedView.swift", "YTVideoCard.swift",
                          "GatedAsyncImage.swift", "ThumbnailFillView.swift", "MiniPlayerView.swift",
                          "PlayerView+YTSettings.swift", "PlayerView+Watch.swift", "PlayerView+Presentation.swift"},

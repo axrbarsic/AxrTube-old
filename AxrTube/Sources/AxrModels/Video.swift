@@ -1,169 +1,98 @@
 import Foundation
 
-// MARK: - Video
-
-/// Mirrors the Android `Video` data model.
+/// Ролик, каким его видят ленты, очередь и плеер.
 public struct Video: Identifiable, Hashable, Codable, Sendable {
+    /// Удалось ли узнать точную дату. Пока ответа нет, хранится `nil`.
     public enum PublicationDateStatus: String, Hashable, Codable, Sendable {
-        case exact
-        case unavailable
+        case exact, unavailable
     }
 
-    public let id: String                   // videoId
+    // Что это за ролик
+    public let id: String
     public var title: String
     public var channelTitle: String
     public var channelId: String?
+    public var channelAvatarURL: URL?
     public var description: String?
     public var thumbnailURL: URL?
-    public var duration: TimeInterval?      // seconds
+    public var duration: TimeInterval?
     public var viewCount: Int?
+    public var badges: [String]
+
+    // Когда вышел
     public var publishedAt: Date?
-    /// Raw relative-date text from the API (e.g. "2 years ago", "3 months ago").
-    /// Preserved for display so the UI shows the honest approximation instead of
-    /// formatting the computed `publishedAt` as a precise "May 12"-style string.
+    /// Подпись YouTube («2 года назад»). Показываем её, когда точной даты нет.
     public var publishedTimeText: String?
-    /// `nil` means renderer metadata is present but exact enrichment has not
-    /// completed yet. `.unavailable` is set only after all allowed sources fail.
     public var publicationDateStatus: PublicationDateStatus?
+
+    // Какого рода
     public var isLive: Bool
     public var isUpcoming: Bool
     public var isShort: Bool
-    /// True only when the API response explicitly provided a portrait thumbnail
-    /// (i.e. from reelItemRenderer). False for Shorts detected via other signals
-    /// (ustreamerConfig, reelWatchEndpoint, etc.) whose portrait thumbnail slot
-    /// on YouTube's CDN returns a blank black image rather than a real thumb.
+    /// YouTube сам прислал вертикальное превью. Угадывать его адрес нельзя:
+    /// для остальных Shorts по нему лежит чёрная картинка.
     public var hasPortraitThumbnail: Bool
-    public var watchProgress: Double?       // 0.0 – 1.0
+
+    // Где встретился
+    /// Доля просмотренного, от 0 до 1.
+    public var watchProgress: Double?
     public var playlistId: String?
     public var playlistIndex: Int?
-    public var badges: [String]
-    // Feed feedback tokens (session-scoped, from InnerTube menuRenderer)
-    public var notInterestedToken: String?  // "Not interested" — hide this video
-    public var dontLikeToken: String?       // "Don't like this video"
-    public var hideChannelToken: String?    // "Don't recommend channel"
-    // MARK: DeArrow overrides (applied from VideoPreloadCache after cache consume)
+
+    // Одноразовые коды отзывов: «Не интересует», «Не нравится», «Не рекомендовать канал»
+    public var notInterestedToken: String?
+    public var dontLikeToken: String?
+    public var hideChannelToken: String?
+
+    // Замены от DeArrow
     public var deArrowTitle: String?
     public var deArrowThumbnailTimestamp: Double?
-    /// Channel avatar when the feed renderer carries it; otherwise resolved lazily.
-    public var channelAvatarURL: URL? = nil
-    // MARK: Local playback (in-app downloads — never persisted to cache JSON)
-    /// Transient local file URL set when playing a downloaded video.
-    /// Excluded from `CodingKeys` — never persisted to JSON cache.
-    public var localFileURL: URL? = nil
-    /// Media representation for a local file. Used to render the thumbnail for
-    /// audio-only M4A items without changing the user's global Audio Only setting.
-    public var localMediaKind: OfflineMediaKind? = nil
 
-    private enum CodingKeys: String, CodingKey {
-        case id, title, channelTitle, channelId, description, thumbnailURL, duration
-        case viewCount, publishedAt, publishedTimeText, publicationDateStatus, isLive, isUpcoming, isShort, hasPortraitThumbnail
-        case watchProgress, playlistId, playlistIndex, badges
+    // Файл на этом устройстве. Живёт, пока открыт ролик, и не записывается.
+    public var localFileURL: URL?
+    public var localMediaKind: OfflineMediaKind?
+
+    private enum CodingKeys: CodingKey {
+        case id, title, channelTitle, channelId, channelAvatarURL, description, thumbnailURL, duration, viewCount, badges
+        case publishedAt, publishedTimeText, publicationDateStatus
+        case isLive, isUpcoming, isShort, hasPortraitThumbnail
+        case watchProgress, playlistId, playlistIndex
         case notInterestedToken, dontLikeToken, hideChannelToken
-        case deArrowTitle, deArrowThumbnailTimestamp, channelAvatarURL
-        // localFileURL/localMediaKind intentionally omitted — runtime only
+        case deArrowTitle, deArrowThumbnailTimestamp
     }
 
     public init(
-        id: String,
-        title: String,
-        channelTitle: String,
-        channelId: String? = nil,
-        description: String? = nil,
-        thumbnailURL: URL? = nil,
-        duration: TimeInterval? = nil,
-        viewCount: Int? = nil,
-        publishedAt: Date? = nil,
-        publishedTimeText: String? = nil,
-        publicationDateStatus: PublicationDateStatus? = nil,
-        isLive: Bool = false,
-        isUpcoming: Bool = false,
-        isShort: Bool = false,
-        hasPortraitThumbnail: Bool = false,
-        watchProgress: Double? = nil,
-        playlistId: String? = nil,
-        playlistIndex: Int? = nil,
-        badges: [String] = [],
-        notInterestedToken: String? = nil,
-        dontLikeToken: String? = nil,
-        hideChannelToken: String? = nil
+        id: String, title: String, channelTitle: String, channelId: String? = nil,
+        description: String? = nil, thumbnailURL: URL? = nil, duration: TimeInterval? = nil, viewCount: Int? = nil,
+        publishedAt: Date? = nil, publishedTimeText: String? = nil, publicationDateStatus: PublicationDateStatus? = nil,
+        isLive: Bool = false, isUpcoming: Bool = false, isShort: Bool = false, hasPortraitThumbnail: Bool = false,
+        watchProgress: Double? = nil, playlistId: String? = nil, playlistIndex: Int? = nil, badges: [String] = [],
+        notInterestedToken: String? = nil, dontLikeToken: String? = nil, hideChannelToken: String? = nil
     ) {
-        self.id = id
-        self.title = title
-        self.channelTitle = channelTitle
-        self.channelId = channelId
-        self.description = description
-        self.thumbnailURL = thumbnailURL
-        self.duration = duration
-        self.viewCount = viewCount
-        self.publishedAt = publishedAt
-        self.publishedTimeText = publishedTimeText
-        self.publicationDateStatus = publicationDateStatus ?? (publishedAt == nil ? nil : .exact)
-        self.isLive = isLive
-        self.isUpcoming = isUpcoming
-        self.isShort = isShort
+        (self.id, self.title, self.channelTitle, self.channelId) = (id, title, channelTitle, channelId)
+        (self.description, self.thumbnailURL) = (description, thumbnailURL)
+        (self.duration, self.viewCount, self.badges) = (duration, viewCount, badges)
+        (self.publishedAt, self.publishedTimeText) = (publishedAt, publishedTimeText)
+        self.publicationDateStatus = publicationDateStatus ?? publishedAt.map { _ in .exact }
+        (self.isLive, self.isUpcoming, self.isShort) = (isLive, isUpcoming, isShort)
         self.hasPortraitThumbnail = hasPortraitThumbnail
-        self.watchProgress = watchProgress
-        self.playlistId = playlistId
-        self.playlistIndex = playlistIndex
-        self.badges = badges
-        self.notInterestedToken = notInterestedToken
-        self.dontLikeToken = dontLikeToken
+        (self.watchProgress, self.playlistId, self.playlistIndex) = (watchProgress, playlistId, playlistIndex)
+        (self.notInterestedToken, self.dontLikeToken) = (notInterestedToken, dontLikeToken)
         self.hideChannelToken = hideChannelToken
     }
 }
 
-// MARK: - Chapter
-
-/// A named time-range bookmark within a video.
-/// Mirrors Android's Chapter data class in YouTubeMediaItem.
-public struct Chapter: Identifiable, Hashable, Sendable, Codable {
-    public let id: UUID
-    public let title: String
-    public let startTime: TimeInterval  // seconds from the start
-
-    public init(title: String, startTime: TimeInterval) {
-        self.id = UUID()
-        self.title = title
-        self.startTime = startTime
-    }
-}
-
-// MARK: - Convenience helpers
-
 public extension Video {
-    var formattedDuration: String {
-        guard let duration else { return "" }
-        return formatDuration(duration)
-    }
+    var formattedDuration: String { duration.map(formatDuration) ?? "" }
 
-    var formattedViewCount: String {
-        guard let viewCount else { return "" }
-        switch viewCount {
-        case 0..<1_000:       return "\(viewCount) views"
-        case 1_000..<1_000_000: return String(format: "%.1fK views", Double(viewCount) / 1_000)
-        default:              return String(format: "%.1fM views", Double(viewCount) / 1_000_000)
-        }
-    }
+    /// Готовые картинки YouTube. Большая есть не у всех роликов, две другие есть всегда.
+    private func still(_ name: String) -> URL? { URL(string: "https://i.ytimg.com/vi/\(id)/\(name).jpg") }
+    var sdThumbnailURL: URL? { still("sddefault") }
+    var highQualityThumbnailURL: URL? { still("hqdefault") }
+    var mqThumbnailURL: URL? { still("mqdefault") }
 
-    /// High-quality thumbnail URL using YouTube's image CDN (480×360, always available).
-    var highQualityThumbnailURL: URL? {
-        URL(string: "https://i.ytimg.com/vi/\(id)/hqdefault.jpg")
-    }
-
-    /// Standard-definition thumbnail (640×480). Available for most videos.
-    var sdThumbnailURL: URL? {
-        URL(string: "https://i.ytimg.com/vi/\(id)/sddefault.jpg")
-    }
-
-    /// Medium-quality thumbnail (320×180, always available — last resort).
-    var mqThumbnailURL: URL? {
-        URL(string: "https://i.ytimg.com/vi/\(id)/mqdefault.jpg")
-    }
-
-    /// Ordered static CDN fallbacks to try when `thumbnailURL` fails.
-    /// Priority: sddefault (640×480) → hqdefault (480×360) → mqdefault (320×180).
+    /// Чем заменить превью из ответа, если оно не загрузилось: от большего к меньшему.
     var thumbnailFallbackURLs: [URL] {
-        [sdThumbnailURL, highQualityThumbnailURL, mqThumbnailURL].compactMap { $0 }
+        [sdThumbnailURL, highQualityThumbnailURL, mqThumbnailURL].compactMap(\.self)
     }
-
 }

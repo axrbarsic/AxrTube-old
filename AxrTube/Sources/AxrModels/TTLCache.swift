@@ -1,63 +1,29 @@
 import Foundation
 
-// MARK: - TTLCache
-//
-// Generic in-memory TTL cache with optional LRU-by-age eviction. Used by
-// HLSManifestCache and LocalSubscriptionFeedCache to share the
-// expiry/eviction logic that was previously duplicated between them
-// — see arch-plan-3-generic-ttl-cache.md.
-
-/// Generic in-memory TTL cache with optional LRU-by-age eviction.
-/// Plain value type, not thread-safe by itself — callers provide
-/// whatever isolation they need (see HLSManifestCache / LocalSubscriptionFeedCache).
+/// Память с ограниченным сроком хранения. Потоки разделяет владелец.
 public struct TTLCache<Key: Hashable, Value> {
-    private struct Entry {
-        let value: Value
-        let storedAt: Date
-    }
+    private var items: [Key: (value: Value, added: Date)] = [:]
+    private let lifetime: TimeInterval
+    private let capacity: Int
+    private let clock: () -> Date
 
-    private var store: [Key: Entry] = [:]
-    private let ttl: TimeInterval
-    private let maxEntries: Int?
-    private let now: () -> Date
-
-    /// - Parameters:
-    ///   - ttl: entries older than this are treated as missing.
-    ///   - maxEntries: if set, `set()` evicts the oldest entry (by `storedAt`)
-    ///     once the cache would exceed this size.
-    ///   - now: clock injection point for deterministic tests.
     public init(ttl: TimeInterval, maxEntries: Int? = nil, now: @escaping () -> Date = Date.init) {
-        self.ttl = ttl
-        self.maxEntries = maxEntries
-        self.now = now
+        (lifetime, capacity, clock) = (ttl, maxEntries ?? .max, now)
     }
 
-    /// Returns the cached value for `key` if present and within TTL.
-    /// Expired entries are removed as a side effect.
     public mutating func get(_ key: Key) -> Value? {
-        guard let entry = store[key] else { return nil }
-        guard now().timeIntervalSince(entry.storedAt) < ttl else {
-            store.removeValue(forKey: key)
-            return nil
-        }
-        return entry.value
+        if let item = items[key], clock().timeIntervalSince(item.added) < lifetime { return item.value }
+        items[key] = nil
+        return nil
     }
 
-    /// Stores `value` for `key`, stamped with the current time. Evicts the
-    /// oldest entry first if `maxEntries` would be exceeded.
     public mutating func set(_ value: Value, for key: Key) {
-        if let maxEntries, store.count >= maxEntries, store[key] == nil,
-           let oldest = store.min(by: { $0.value.storedAt < $1.value.storedAt }) {
-            store.removeValue(forKey: oldest.key)
-        }
-        store[key] = Entry(value: value, storedAt: now())
+        items[key] = (value, clock())
+        guard items.count > capacity else { return }
+        let oldest = items.filter { $0.key != key }.min { $0.value.added < $1.value.added }
+        if let oldest { items[oldest.key] = nil }
     }
 
-    public mutating func invalidate(_ key: Key) {
-        store.removeValue(forKey: key)
-    }
-
-    public mutating func invalidateAll() {
-        store.removeAll()
-    }
+    public mutating func invalidate(_ key: Key) { items[key] = nil }
+    public mutating func invalidateAll() { items = [:] }
 }

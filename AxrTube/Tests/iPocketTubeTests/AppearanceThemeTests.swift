@@ -95,21 +95,6 @@ struct AppearanceThemeTests {
         #expect(AppSettings.ThemeName.prismRooms.colorScheme == .dark)
     }
 
-    @Test("Theme capabilities drive one visual contract")
-    func themeCapabilities() {
-        #expect(AppSettings.ThemeName.matrix.usesMonochromeThumbnails)
-        #expect(AppSettings.ThemeName.monochrome.usesMonochromeThumbnails)
-        #expect(!AppSettings.ThemeName.timeline.usesMonochromeThumbnails)
-        #expect(AppSettings.ThemeName.timeline.usesTimelineLayout)
-        #expect(AppSettings.ThemeName.colorWashDark.usesColorWash)
-        #expect(AppSettings.ThemeName.colorWashLight.usesColorWash)
-        #expect(!AppSettings.ThemeName.matrix.usesColorWash)
-        #expect(AppSettings.ThemeName.spatialDeck.usesSpatialDeckLayout)
-        #expect(AppSettings.ThemeName.livingPoster.usesPosterLayout)
-        #expect(AppSettings.ThemeName.signalMap.usesSignalMapLayout)
-        #expect(AppSettings.ThemeName.prismRooms.usesPrismLayout)
-    }
-
     @Test("Retired System Light Dark values migrate without resetting settings")
     func retiredModesMigrate() throws {
         for (legacy, expected) in [

@@ -1,94 +1,50 @@
 import Foundation
 
-// MARK: - LocalSubscriptionStore
-//
-// Persists locally followed channels on-device in UserDefaults as JSON.
-// No authentication required — mirrors the VideoStateStore pattern exactly.
-// Thread-safe: implemented as a Swift actor.
-//
-// Subscriptions are stored as a [channelId: LocalChannel] dictionary.
-// On each RSS refresh, metadata (title, thumbnail) is updated via updateMetadata().
+/// Подписки без аккаунта. Хранятся только на этом устройстве.
+public actor LocalSubscriptionStore {
+    public static let shared = LocalSubscriptionStore(defaults: .standard)
 
-public actor LocalSubscriptionStore: UserDefaultsBackedStore {
+    private var channels: [String: LocalChannel] { didSet { saved.save(channels) } }
+    private let saved: SavedValue<[String: LocalChannel]>
 
-    // MARK: - Singleton
-
-    public static let shared = LocalSubscriptionStore()
-
-    // MARK: - Storage key
-
-    package static let defaultsKey = "st_local_subscriptions"
-
-    // MARK: - State
-
-    private var channels: [String: LocalChannel] = [:]
-    package let defaults: UserDefaults
-
-    // MARK: - Init
-
-    private init() {
-        self.defaults = .standard
-        if let loaded = Self.loadFrom(.standard) { channels = loaded }
+    private init(defaults: UserDefaults) {
+        saved = SavedValue("st_local_subscriptions", in: defaults)
+        channels = saved.load() ?? [:]
     }
 
-    /// Designated initializer for unit testing.
-    /// Pass a unique `suiteName` string to get a fully isolated store with no
-    /// shared UserDefaults state — mirrors VideoStateStore(suiteName:).
-    init(suiteName: String) {
-        guard let suite = UserDefaults(suiteName: suiteName) else { preconditionFailure("Invalid test suite") }
-        self.defaults = suite
-        if let loaded = Self.loadFrom(self.defaults) { channels = loaded }
-    }
+    /// Отдельное хранилище для тестов.
+    init(suiteName: String) { self.init(defaults: UserDefaults(suiteName: suiteName) ?? .standard) }
 
-    // MARK: - Public API
+    public func isFollowing(_ channelId: String) -> Bool { channels.keys.contains(channelId) }
 
-    /// Returns true if the channel with `channelId` is currently followed.
-    public func isFollowing(_ channelId: String) -> Bool {
-        channels[channelId] != nil
-    }
-
-    /// Returns all followed channels sorted alphabetically by title.
+    /// По алфавиту; у одноимённых каналов порядок задаёт идентификатор.
     public func allChannels() -> [LocalChannel] {
-        channels.values.sorted {
-            let order = $0.title.localizedCaseInsensitiveCompare($1.title)
-            return order == .orderedSame ? $0.id < $1.id : order == .orderedAscending
+        channels.values.sorted { left, right in
+            switch left.title.localizedCaseInsensitiveCompare(right.title) {
+            case .orderedAscending: true
+            case .orderedDescending: false
+            case .orderedSame: left.id < right.id
+            }
         }
     }
 
-    /// Returns all followed channels sorted by subscription date, newest-first.
+    /// Недавние подписки сверху.
     public func allChannelsSortedBySubscriptionDate() -> [LocalChannel] {
-        channels.values.sorted { $0.addedAt > $1.addedAt }
+        channels.values.sorted { $1.addedAt < $0.addedAt }
     }
 
-    /// Follows a channel. Idempotent — following the same ID again is a no-op.
+    /// Повторная подписка не меняет дату первой.
     public func follow(_ channel: LocalChannel) {
-        guard channels[channel.id] == nil else { return }
-        channels[channel.id] = channel
-        persist()
+        if !isFollowing(channel.id) { channels[channel.id] = channel }
     }
 
-    /// Unfollows a channel by ID. No-op if the channel is not currently followed.
-    public func unfollow(channelId: String) {
-        channels.removeValue(forKey: channelId)
-        persist()
-    }
+    public func unfollow(channelId: String) { channels[channelId] = nil }
 
-    /// Updates the stored name and/or thumbnail for an already-followed channel.
-    /// Called after an RSS refresh to keep metadata fresh without a separate API call.
-    /// No-op if the channel is not currently followed.
+    /// Канал мог сменить название или картинку. Пустой ответ ничего не стирает.
     public func updateMetadata(channelId: String, title: String?, thumbnailURL: URL?) {
-        guard channels[channelId] != nil else { return }
-        if let title, !title.isEmpty {
-            channels[channelId]?.title = title
-        }
-        if let thumbnailURL {
-            channels[channelId]?.thumbnailURL = thumbnailURL
-        }
-        persist()
+        guard var channel = channels[channelId] else { return }
+        if let title, !title.isEmpty { channel.title = title }
+        channel.thumbnailURL = thumbnailURL ?? channel.thumbnailURL
+        channels[channelId] = channel
     }
-
-    // MARK: - UserDefaultsBackedStore
-
-    package func encodedValue() -> [String: LocalChannel] { channels }
-    package func decodeValue(_ decoded: [String: LocalChannel]) { channels = decoded }
 }

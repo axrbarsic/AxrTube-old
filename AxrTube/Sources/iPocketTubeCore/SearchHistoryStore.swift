@@ -1,74 +1,32 @@
 import Foundation
 
-// MARK: - SearchHistoryStore
-//
-// Persists the user's local search query history across sessions.
-// Stores up to `maxEntries` entries, newest-first. Re-submitting an existing
-// query moves it to the top rather than creating a duplicate.
-//
-// Thread-safe: implemented as a Swift actor, mirroring VideoStateStore,
-// LocalSubscriptionStore, and CurrentQueueStore.
+/// Последние поисковые запросы, новые сверху.
+public actor SearchHistoryStore {
+    public static let shared = SearchHistoryStore(defaults: .standard)
+    private static let capacity = 50
 
-public actor SearchHistoryStore: UserDefaultsBackedStore {
+    public private(set) var all: [SearchHistoryEntry] { didSet { saved.save(all) } }
+    private let saved: SavedValue<[SearchHistoryEntry]>
 
-    // MARK: - Singleton
-
-    public static let shared = SearchHistoryStore()
-
-    // MARK: - Private
-
-    package static let defaultsKey = "st_search_history"
-    private static let maxEntries = 50
-
-    private var entries: [SearchHistoryEntry] = []
-    package let defaults: UserDefaults
-
-    private init() {
-        self.defaults = .standard
-        if let loaded = Self.loadFrom(.standard) { entries = loaded }
+    private init(defaults: UserDefaults) {
+        saved = SavedValue("st_search_history", in: defaults)
+        all = saved.load() ?? []
     }
 
-    /// Designated initializer for unit testing. Pass a unique `suiteName` string
-    /// (e.g. `"test-\(UUID().uuidString)"`) to get a fully isolated store with
-    /// no shared `UserDefaults` state.
-    init(suiteName: String) {
-        self.defaults = UserDefaults(suiteName: suiteName) ?? .standard
-        if let loaded = Self.loadFrom(self.defaults) { entries = loaded }
+    /// Отдельное хранилище для тестов.
+    init(suiteName: String) { self.init(defaults: UserDefaults(suiteName: suiteName) ?? .standard) }
+
+    private func others(than query: String) -> [SearchHistoryEntry] {
+        all.filter { $0.query.lowercased() != query.lowercased() }
     }
 
-    // MARK: - Public API
-
-    /// All history entries sorted newest-first.
-    public var all: [SearchHistoryEntry] { entries }
-
-    /// Adds or updates `query` in the history.
-    /// If the query already exists it is moved to the top; otherwise a new entry
-    /// is prepended. Trims to `maxEntries` by dropping the oldest entry when needed.
+    /// Повторный запрос поднимается наверх и берёт новое написание.
     public func add(_ query: String) {
-        let trimmed = query.trimmingCharacters(in: .whitespaces)
-        guard !trimmed.isEmpty else { return }
-        entries.removeAll { $0.query.lowercased() == trimmed.lowercased() }
-        entries.insert(SearchHistoryEntry(query: trimmed), at: 0)
-        if entries.count > Self.maxEntries {
-            entries = Array(entries.prefix(Self.maxEntries))
-        }
-        persist()
+        let text = query.trimmingCharacters(in: .whitespaces)
+        guard !text.isEmpty else { return }
+        all = Array(([SearchHistoryEntry(query: text)] + others(than: text)).prefix(Self.capacity))
     }
 
-    /// Removes the entry matching `query` (case-insensitive). No-op if not found.
-    public func remove(_ query: String) {
-        entries.removeAll { $0.query.lowercased() == query.lowercased() }
-        persist()
-    }
-
-    /// Deletes all history entries.
-    public func clear() {
-        entries = []
-        persist()
-    }
-
-    // MARK: - UserDefaultsBackedStore
-
-    package func encodedValue() -> [SearchHistoryEntry] { entries }
-    package func decodeValue(_ decoded: [SearchHistoryEntry]) { entries = decoded }
+    public func remove(_ query: String) { all = others(than: query) }
+    public func clear() { all = [] }
 }

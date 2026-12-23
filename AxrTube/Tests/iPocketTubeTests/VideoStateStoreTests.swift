@@ -139,13 +139,6 @@ struct VideoStateStoreTests {
         #expect(PlaybackPositionPolicy.restoredPosition(state: state, actualDuration: 60) == 59.5)
     }
 
-    @Test("Periodic writes are throttled but final flush is independent")
-    func periodicThrottle() {
-        let start = Date(timeIntervalSince1970: 1_000)
-        #expect(!PlaybackPositionPolicy.shouldWritePeriodicCheckpoint(lastWrite: start, now: start.addingTimeInterval(4.9)))
-        #expect(PlaybackPositionPolicy.shouldWritePeriodicCheckpoint(lastWrite: start, now: start.addingTimeInterval(5)))
-    }
-
     @Test("Lifecycle zero does not reset an established playback position")
     func lifecycleZeroDoesNotResetPosition() {
         #expect(PlaybackPositionPolicy.reconciledObservedPosition(

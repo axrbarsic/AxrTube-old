@@ -1,151 +1,85 @@
 import Foundation
 
-// MARK: - CurrentQueueStore
-//
-// Ordered list of videos the user has queued to play one after another.
-// Surfaced in the Library as a synthetic "Current Queue" playlist.
-//
-// Thread-safe: implemented as a Swift actor — mirrors VideoStateStore and
-// LocalSubscriptionStore.
+/// Очередь: ролики, которые пользователь поставил играть друг за другом.
+public actor CurrentQueueStore {
+    public static let shared = CurrentQueueStore(defaults: .standard)
+    /// Очередь притворяется плейлистом, чтобы плеер переключал ролики как обычно.
+    public static let playlistID = "__current_queue__"
+    private static let capacity = 500
 
-public actor CurrentQueueStore: UserDefaultsBackedStore {
+    public private(set) var videos: [Video] { didSet { saved.save(videos) } }
+    private let saved: SavedValue<[Video]>
 
-    // MARK: - Singleton
-
-    public static let shared = CurrentQueueStore()
-
-    // MARK: - Storage
-
-    package static let defaultsKey = "st_current_queue"
-    private static let maxCount = 500
-
-    /// The synthetic playlist ID used to tag queued videos. Declared `nonisolated`
-    /// so it can be read from any actor context (e.g. @MainActor views) without `await`.
-    public nonisolated static let playlistID = "__current_queue__"
-
-    // MARK: - State
-
-    public private(set) var videos: [Video] = []
-    package let defaults: UserDefaults
-
-    // MARK: - Init
-
-    private init() {
-        self.defaults = .standard
-        if let loaded = Self.loadFrom(.standard) { videos = loaded }
+    private init(defaults: UserDefaults) {
+        saved = SavedValue("st_current_queue", in: defaults)
+        videos = saved.load() ?? []
     }
 
-    /// Designated initializer for unit tests.
-    /// Pass a unique `suiteName` to get a fully isolated store with no shared
-    /// UserDefaults state — mirrors VideoStateStore(suiteName:).
-    init(suiteName: String) {
-        self.defaults = UserDefaults(suiteName: suiteName) ?? .standard
-        if let loaded = Self.loadFrom(self.defaults) { videos = loaded }
-    }
+    /// Отдельное хранилище для тестов.
+    init(suiteName: String) { self.init(defaults: UserDefaults(suiteName: suiteName) ?? .standard) }
 
-    // MARK: - Public API
+    private func contains(_ video: Video) -> Bool { videos.contains { $0.id == video.id } }
 
-    /// Appends `video` to the end of the queue. No-op if the queue is at capacity or already contains the video.
-    public func append(_ video: Video) {
-        _ = ensureAppended(video)
-    }
+    // MARK: Изменения
 
-    /// Treat an existing entry as success. An external share request can
-    /// acknowledge this operation without a second, racing read.
+    public func append(_ video: Video) { ensureAppended(video) }
+
+    /// `true`, если ролик теперь в очереди, даже когда он был там и раньше.
     @discardableResult
     public func ensureAppended(_ video: Video) -> Bool {
-        if videos.contains(where: { $0.id == video.id }) { return true }
-        guard videos.count < Self.maxCount else { return false }
+        if contains(video) { return true }
+        if videos.count >= Self.capacity { return false }
         videos.append(video)
-        persist()
         return true
     }
 
-    /// Inserts `video` immediately after `afterIndex` so it plays next.
-    /// Pass `-1` to insert at position 0. No-op if already in the queue.
+    /// Ставит ролик сразу после указанного места; −1 означает начало.
     public func insertNext(_ video: Video, afterIndex: Int) {
-        guard videos.count < Self.maxCount else { return }
-        guard !videos.contains(where: { $0.id == video.id }) else { return }
-        guard afterIndex >= -1 else { return }
-        let insertAt = afterIndex >= videos.count ? videos.count : afterIndex + 1
-        videos.insert(video, at: insertAt)
-        persist()
+        guard afterIndex >= -1, videos.count < Self.capacity, !contains(video) else { return }
+        videos.insert(video, at: afterIndex < videos.count ? afterIndex + 1 : videos.count)
     }
 
-    /// Removes the video at `index`. Safe to call with an out-of-range index.
     public func remove(at index: Int) {
-        guard videos.indices.contains(index) else { return }
-        videos.remove(at: index)
-        persist()
+        if videos.indices.contains(index) { videos.remove(at: index) }
     }
 
-    /// Moves a video — same semantics as `Array.move(fromOffsets:toOffset:)` used by SwiftUI List.
+    /// Пока список был на экране, очередь могла смениться: чужие места не трогаем.
     public func move(from source: IndexSet, to destination: Int) {
-        // The UI may still hold offsets from before another task replaced the queue.
-        guard let first = source.first, let last = source.last,
-              videos.indices.contains(first), videos.indices.contains(last),
-              (0...videos.count).contains(destination) else { return }
+        guard !source.isEmpty, source.allSatisfy(videos.indices.contains),
+              destination >= 0, destination <= videos.count else { return }
         videos.move(fromOffsets: source, toOffset: destination)
-        persist()
     }
 
-    /// Empties the queue and removes the UserDefaults entry.
     public func clear() {
         videos = []
-        defaults.removeObject(forKey: Self.defaultsKey)
+        saved.defaults.removeObject(forKey: saved.key)
     }
 
-    /// Atomically replaces the queue with `newVideos`, preserving playlist order
-    /// and allowing duplicate video IDs (a real playlist can contain the same video
-    /// at two different positions). Caps at `maxCount`. Persists immediately.
-    public func replaceAll(with newVideos: [Video]) {
-        videos = Array(newVideos.prefix(Self.maxCount))
-        persist()
-    }
+    /// Плейлист может содержать один ролик дважды, поэтому повторы сохраняются.
+    public func replaceAll(with list: [Video]) { videos = Array(list.prefix(Self.capacity)) }
 
-    /// Resolves the selection in the same actor turn as replacing the queue.
-    public func replaceAll(with newVideos: [Video], selecting index: Int) -> Video? {
-        replaceAll(with: newVideos)
+    /// Замена и выбор одним действием: между ними никто не вклинится.
+    public func replaceAll(with list: [Video], selecting index: Int) -> Video? {
+        replaceAll(with: list)
         return videoAt(index: index)
     }
 
-    // MARK: - Playlist adapter
+    // MARK: Для плеера
 
-    /// Returns the video at `index` tagged with the queue's synthetic `playlistId`
-    /// and the correct `playlistIndex`. This is what the player receives.
+    /// Ролик вместе с его местом в очереди.
     public func videoAt(index: Int) -> Video? {
         guard videos.indices.contains(index) else { return nil }
-        var copy           = videos[index]
-        copy.playlistId    = Self.playlistID
-        copy.playlistIndex = index
-        return copy
+        var video = videos[index]
+        (video.playlistId, video.playlistIndex) = (Self.playlistID, index)
+        return video
     }
 
-    /// Returns all queue videos after `index`, each tagged with `playlistId` and `playlistIndex`.
-    /// Used by shuffle logic in `PlaybackViewModel` to pick a random remaining video.
     public func remainingVideos(after index: Int) -> [Video] {
-        guard index >= -1, index < videos.count - 1 else { return [] }
-        let startIdx = index + 1
-        return (startIdx..<videos.count).map { i in
-            var copy = videos[i]
-            copy.playlistId    = Self.playlistID
-            copy.playlistIndex = i
-            return copy
-        }
+        index < -1 ? [] : videos.indices.filter { $0 > index }.compactMap(videoAt)
     }
 
-    /// A `PlaylistInfo` stub for rendering the queue row in LibraryView.
     public var asPlaylistInfo: PlaylistInfo {
-        PlaylistInfo(
-            id:           Self.playlistID,
-            title:        "Current Queue",
-            videoCount:   videos.count,
-            thumbnailURL: videos.first?.thumbnailURL
-        )
+        PlaylistInfo(id: Self.playlistID, title: "Current Queue", videoCount: videos.count,
+                     thumbnailURL: videos.first?.thumbnailURL)
     }
-
-    // MARK: - UserDefaultsBackedStore
-
-    package func encodedValue() -> [Video] { videos }
-    package func decodeValue(_ decoded: [Video]) { videos = decoded }
 }

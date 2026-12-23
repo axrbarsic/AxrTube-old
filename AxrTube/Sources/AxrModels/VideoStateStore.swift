@@ -1,229 +1,106 @@
 import Foundation
 
-// MARK: - VideoStateStore
-//
-// Persists per-video watch position and progress fraction across sessions.
-// Mirrors Android's VideoStateService + VideoStateController.
-//
-// Thread-safe: implemented as a Swift actor.
-
-public actor VideoStateStore: UserDefaultsBackedStore {
-
-    // MARK: - State
-
+/// Где остановился каждый ролик. Запись лежит в файле, который заменяется
+/// целиком, а копия в настройках нужна на случай его потери.
+public actor VideoStateStore {
     public struct State: Codable, Sendable {
-        /// Saved playback position in seconds.
         public var position: TimeInterval
-        /// Fraction watched: 0.0 – 1.0
         public var watchedFraction: Double
         public var duration: TimeInterval
         public var updatedAt: Date
         public var isCompleted: Bool
 
-        public init(
-            position: TimeInterval,
-            watchedFraction: Double,
-            duration: TimeInterval = 0,
-            updatedAt: Date = Date(),
-            isCompleted: Bool = false
-        ) {
-            self.position = position
-            self.watchedFraction = watchedFraction
-            self.duration = duration
-            self.updatedAt = updatedAt
-            self.isCompleted = isCompleted
+        public init(position: TimeInterval, watchedFraction: Double, duration: TimeInterval = 0,
+                    updatedAt: Date = Date(), isCompleted: Bool = false) {
+            (self.position, self.watchedFraction, self.duration) = (position, watchedFraction, duration)
+            (self.updatedAt, self.isCompleted) = (updatedAt, isCompleted)
         }
 
-        private enum CodingKeys: String, CodingKey {
-            case position, watchedFraction, duration, updatedAt, timestamp, isCompleted
-        }
+        /// Первые версии записывали только место, долю и `timestamp`.
+        private enum OldKeys: CodingKey { case timestamp }
 
         public init(from decoder: Decoder) throws {
-            let container = try decoder.container(keyedBy: CodingKeys.self)
-            position = try container.decode(TimeInterval.self, forKey: .position)
-            watchedFraction = try container.decode(Double.self, forKey: .watchedFraction)
-            duration = try container.decodeIfPresent(TimeInterval.self, forKey: .duration) ?? 0
-            updatedAt = try container.decodeIfPresent(Date.self, forKey: .updatedAt)
-                ?? container.decodeIfPresent(Date.self, forKey: .timestamp)
-                ?? Date.distantPast
-            isCompleted = try container.decodeIfPresent(Bool.self, forKey: .isCompleted)
-                ?? (watchedFraction >= PlaybackPositionPolicy.completionFraction)
-        }
-
-        public func encode(to encoder: Encoder) throws {
-            var container = encoder.container(keyedBy: CodingKeys.self)
-            try container.encode(position, forKey: .position)
-            try container.encode(watchedFraction, forKey: .watchedFraction)
-            try container.encode(duration, forKey: .duration)
-            try container.encode(updatedAt, forKey: .updatedAt)
-            try container.encode(isCompleted, forKey: .isCompleted)
+            let saved = try decoder.container(keyedBy: CodingKeys.self)
+            let old = try decoder.container(keyedBy: OldKeys.self)
+            let fraction = try saved.decode(Double.self, forKey: .watchedFraction)
+            self.init(
+                position: try saved.decode(TimeInterval.self, forKey: .position),
+                watchedFraction: fraction,
+                duration: try saved.decodeIfPresent(TimeInterval.self, forKey: .duration) ?? 0,
+                updatedAt: try saved.decodeIfPresent(Date.self, forKey: .updatedAt)
+                    ?? old.decodeIfPresent(Date.self, forKey: .timestamp) ?? .distantPast,
+                isCompleted: try saved.decodeIfPresent(Bool.self, forKey: .isCompleted)
+                    ?? (fraction >= PlaybackPositionPolicy.completionFraction)
+            )
         }
     }
 
-    // MARK: - Singleton
+    public static let shared = VideoStateStore(defaults: .standard, file: URL.applicationSupportDirectory
+        .appending(path: "iPocketTube/playback-positions.json"))
 
-    public static let shared = VideoStateStore()
+    private static let capacity = 1_000
+    private let copy: SavedValue<[String: State]>
+    private let file: URL?
+    private var states: [String: State]
 
-    // MARK: - Private
-
-    package static let defaultsKey = "st_video_states"
-    private static let maxEntries = 1_000
-
-    private var states: [String: State] = [:]
-    package let defaults: UserDefaults
-    private let atomicFileURL: URL?
-
-    private init() {
-        self.defaults = .standard
-        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
-        self.atomicFileURL = support?
-            .appendingPathComponent("iPocketTube", isDirectory: true)
-            .appendingPathComponent("playback-positions.json")
-        if let atomicFileURL,
-           let data = try? Data(contentsOf: atomicFileURL),
-           let loaded = try? JSONDecoder().decode([String: State].self, from: data) {
-            states = loaded
-        } else if let loaded = Self.loadFrom(.standard) {
-            states = loaded
-        }
+    private init(defaults: UserDefaults, file: URL?) {
+        let copy = SavedValue<[String: State]>("st_video_states", in: defaults)
+        (self.copy, self.file) = (copy, file)
+        let main = file.flatMap { try? Data(contentsOf: $0) }
+            .flatMap { try? JSONDecoder().decode([String: State].self, from: $0) }
+        states = main ?? copy.load() ?? [:]
     }
 
-    /// Designated initializer for unit testing. Pass a unique `suiteName` string
-    /// (e.g. `"test-\(UUID().uuidString)"`) to get a fully isolated store with
-    /// no shared `UserDefaults` state — `String` is `Sendable` so this crosses
-    /// actor isolation boundaries cleanly in Swift 6 strict concurrency.
+    /// Отдельное хранилище для тестов.
     package init(suiteName: String) {
-        self.defaults = UserDefaults(suiteName: suiteName) ?? .standard
-        self.atomicFileURL = nil
-        if let loaded = Self.loadFrom(self.defaults) { states = loaded }
+        self.init(defaults: UserDefaults(suiteName: suiteName) ?? .standard, file: nil)
     }
 
-    // MARK: - Public API
+    public func state(for videoId: String) -> State? { states[videoId] }
 
-    /// Returns the saved state for `videoId`, or nil if nothing was saved.
-    public func state(for videoId: String) -> State? {
-        states[videoId]
+    public func restoredPosition(for videoId: String, actualDuration: TimeInterval) -> TimeInterval {
+        states[videoId].map {
+            PlaybackPositionPolicy.restoredPosition(state: $0, actualDuration: actualDuration)
+        } ?? 0
     }
 
-    /// Persists one stable media identity. Completed items remain explicit so a
-    /// relaunch starts from zero instead of the last few seconds.
+    /// Начало ролика не запоминаем: это то же самое, что отсутствие записи.
     public func save(videoId: String, position: TimeInterval, duration: TimeInterval) {
         guard position.isFinite, duration.isFinite, duration > 0 else { return }
-        let clamped = min(max(position, 0), duration)
-        let fraction = min(clamped / duration, 1.0)
-        if clamped < 1 {
-            states.removeValue(forKey: videoId)
-        } else {
-            states[videoId] = State(
-                position: clamped,
-                watchedFraction: fraction,
-                duration: duration,
-                isCompleted: PlaybackPositionPolicy.isCompleted(position: clamped, duration: duration)
-            )
-            prune()
-        }
-        persist()
+        let place = min(max(0, position), duration)
+        states[videoId] = place < 1 ? nil : State(
+            position: place, watchedFraction: place / duration, duration: duration,
+            isCompleted: PlaybackPositionPolicy.isCompleted(position: place, duration: duration)
+        )
+        forgetOldest()
+        write()
         NotificationCenter.default.post(name: .videoStateDidChange, object: videoId)
     }
 
-    /// Lifecycle samples are observations, not deliberate resets. AVPlayer can
-    /// report a near-zero time while an existing AirPlay route reconnects.
+    /// Замер по таймеру или при уходе в фон. В отличие от `save`, почти нулевое
+    /// время здесь означает сбой маршрута, а не желание начать сначала.
     public func savePassiveCheckpoint(videoId: String, position: TimeInterval, duration: TimeInterval) {
-        guard position.isFinite, duration.isFinite, min(position, duration) >= 1 else { return }
-        save(videoId: videoId, position: position, duration: duration)
+        if position >= 1, duration >= 1 { save(videoId: videoId, position: position, duration: duration) }
     }
 
-    public func restoredPosition(for videoId: String, actualDuration: TimeInterval) -> TimeInterval {
-        guard let state = states[videoId] else { return 0 }
-        return PlaybackPositionPolicy.restoredPosition(state: state, actualDuration: actualDuration)
-    }
-
-    /// Removes any saved position for `videoId` (e.g. when the user finishes watching).
     public func clear(videoId: String) {
-        states.removeValue(forKey: videoId)
-        persist()
+        states[videoId] = nil
+        write()
     }
 
-    // MARK: - UserDefaultsBackedStore
+    private func forgetOldest() {
+        let extra = states.count - Self.capacity
+        guard extra > 0 else { return }
+        for (id, _) in states.sorted(by: { $0.value.updatedAt < $1.value.updatedAt }).prefix(extra) { states[id] = nil }
+    }
 
-    package func encodedValue() -> [String: State] { states }
-    package func decodeValue(_ decoded: [String: State]) { states = decoded }
-
-    package func persist() {
-        do {
-            let value = states
-            let data = try JSONEncoder().encode(value)
-            if let atomicFileURL {
-                try FileManager.default.createDirectory(
-                    at: atomicFileURL.deletingLastPathComponent(),
-                    withIntermediateDirectories: true
-                )
-                try data.write(to: atomicFileURL, options: .atomic)
-            }
-            defaults.set(data, forKey: Self.defaultsKey)
-        } catch {
-            // Keep the previous durable snapshot. Playback must never be blocked by persistence.
+    /// Ошибка записи не должна мешать просмотру: останется прежний файл.
+    private func write() {
+        if let file, let data = try? JSONEncoder().encode(states) {
+            try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? data.write(to: file, options: .atomic)
         }
-    }
-
-    // MARK: - Persistence
-
-    private func prune() {
-        guard states.count > Self.maxEntries else { return }
-        let sorted = states.sorted { $0.value.updatedAt < $1.value.updatedAt }
-        sorted.prefix(states.count - Self.maxEntries).forEach { states.removeValue(forKey: $0.key) }
-    }
-}
-
-public enum PlaybackPositionPolicy {
-    public static let completionFraction = 0.95
-    public static let completionRemainingSeconds: TimeInterval = 10
-    public static let periodicSaveInterval: TimeInterval = 5
-
-    /// Unknown duration must not erase a valid observed playback position.
-    public static func displayedPosition(observed: TimeInterval, duration: TimeInterval) -> TimeInterval {
-        guard observed.isFinite else { return 0 }
-        let position = max(0, observed)
-        return duration.isFinite && duration > 0 ? min(position, duration) : position
-    }
-
-    public static func isCompleted(position: TimeInterval, duration: TimeInterval) -> Bool {
-        guard duration.isFinite, duration > 0, position.isFinite else { return false }
-        let clamped = min(max(position, 0), duration)
-        return clamped / duration >= completionFraction
-            || duration - clamped <= completionRemainingSeconds
-    }
-
-    public static func restoredPosition(
-        state: VideoStateStore.State,
-        actualDuration: TimeInterval
-    ) -> TimeInterval {
-        guard actualDuration.isFinite, actualDuration > 0,
-              state.position.isFinite, state.position > 0,
-              !state.isCompleted else { return 0 }
-        return min(max(state.position, 0), max(0, actualDuration - 0.5))
-    }
-
-    public static func shouldWritePeriodicCheckpoint(
-        lastWrite: Date?,
-        now: Date
-    ) -> Bool {
-        guard let lastWrite else { return true }
-        return now.timeIntervalSince(lastWrite) >= periodicSaveInterval
-    }
-
-    /// AVPlayer can briefly publish zero while an existing item reconnects to its
-    /// output route. That lifecycle artifact must not move the visible scrubber or
-    /// Now Playing elapsed time back to the beginning. Explicit seeks update the
-    /// current value first, so a genuine user seek to zero remains accepted.
-    public static func reconciledObservedPosition(
-        observed: TimeInterval,
-        current: TimeInterval
-    ) -> TimeInterval {
-        guard observed.isFinite, observed >= 0 else { return max(0, current) }
-        guard current.isFinite, current >= 0 else { return observed }
-        if observed < 0.05, current > 1 { return current }
-        return observed
+        copy.save(states)
     }
 }
 

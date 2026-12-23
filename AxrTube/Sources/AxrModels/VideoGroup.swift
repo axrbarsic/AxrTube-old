@@ -1,156 +1,24 @@
 import Foundation
 
-// MARK: - VideoGroup
-
-/// A named collection of videos that maps to an Android `VideoGroup`.
+/// Порция роликов из ответа YouTube: лента, полка или страница.
 public struct VideoGroup: Identifiable, Sendable {
+    public enum Layout: Sendable { case grid, row }
+
     public let id: UUID
     public var title: String?
     public var videos: [Video]
+    /// Чем запросить продолжение; `nil`, когда оно закончилось.
     public var nextPageToken: String?
-    public var action: Action
-    /// How this group should be laid out in the UI.
-    /// `.row` renders as a horizontal scrolling shelf (home feed rows);
-    /// `.grid` renders as the default adaptive vertical grid.
     public var layout: Layout
 
-    public enum Action: Sendable {
-        case append
-        case replace
-        case remove
-        case prepend
-    }
-
-    public enum Layout: Sendable {
-        case grid
-        case row
-    }
-
-    public init(
-        id: UUID = UUID(),
-        title: String? = nil,
-        videos: [Video] = [],
-        nextPageToken: String? = nil,
-        action: Action = .replace,
-        layout: Layout = .grid
-    ) {
-        self.id = id
-        self.title = title
-        self.videos = videos
-        self.nextPageToken = nextPageToken
-        self.action = action
-        self.layout = layout
+    public init(id: UUID = UUID(), title: String? = nil, videos: [Video] = [],
+                nextPageToken: String? = nil, layout: Layout = .grid) {
+        (self.id, self.title, self.videos) = (id, title, videos)
+        (self.nextPageToken, self.layout) = (nextPageToken, layout)
     }
 }
 
-// MARK: - BrowseSection
-
-/// Represents a tab/section shown in the main browse screen (mirrors Android `BrowseSection`).
-public struct BrowseSection: Identifiable, Hashable, Sendable {
-    public let id: String
-    public var title: String
-    public var type: SectionType
-
-    public enum SectionType: String, CaseIterable, Codable, Sendable {
-        case home          = "home"
-        case recommended   = "recommended"
-        case subscriptions = "subscriptions"
-        case history       = "history"
-        case playlists     = "playlists"
-        case channels      = "channels"
-        case shorts        = "shorts"
-        case music         = "music"
-        case news          = "news"
-        case gaming        = "gaming"
-        case live          = "live"
-        case sports        = "sports"
-        case settings      = "settings"
-
-        /// Canonical display title — single source of truth used by defaultSections,
-        /// allSections, and any code that needs a localised label for a section type.
-        public var defaultTitle: String {
-            switch self {
-            case .home:          return "Home"
-            case .recommended:   return "Recommended"
-            case .subscriptions: return "Subscriptions"
-            case .history:       return "History"
-            case .playlists:     return "Playlists"
-            case .channels:      return "Channels"
-            case .shorts:        return "Shorts"
-            case .music:         return "Music"
-            case .news:          return "News"
-            case .gaming:        return "Gaming"
-            case .live:          return "Live"
-            case .sports:        return "Sports"
-            case .settings:      return "Settings"
-            }
-        }
-    }
-
-    public init(id: String, title: String, type: SectionType) {
-        self.id = id
-        self.title = title
-        self.type = type
-    }
-
-    /// Convenience: creates a section whose id and title are derived from the type.
-    public init(type: SectionType) {
-        self.id    = type.rawValue
-        self.title = type.defaultTitle
-        self.type  = type
-    }
-
-    public static let defaultSections: [BrowseSection] = [
-        BrowseSection(type: .home),
-        BrowseSection(type: .subscriptions),
-        BrowseSection(type: .history),
-        BrowseSection(type: .playlists),
-        BrowseSection(type: .channels),
-    ]
-
-    /// All known sections including extended categories (music, gaming, etc.).
-    public static let allSections: [BrowseSection] = defaultSections + [
-        BrowseSection(type: .recommended),
-        BrowseSection(type: .shorts),
-        BrowseSection(type: .music),
-        BrowseSection(type: .gaming),
-        BrowseSection(type: .news),
-        BrowseSection(type: .live),
-        BrowseSection(type: .sports),
-    ]
-}
-
-// MARK: - SearchResult
-
-// MARK: - Channel
-
-public struct Channel: Identifiable, Hashable, Codable, Sendable {
-    public let id: String   // channelId
-    public var title: String
-    public var description: String?
-    public var thumbnailURL: URL?
-    public var subscriberCount: String?
-    public var isSubscribed: Bool
-
-    public init(
-        id: String,
-        title: String,
-        description: String? = nil,
-        thumbnailURL: URL? = nil,
-        subscriberCount: String? = nil,
-        isSubscribed: Bool = false
-    ) {
-        self.id = id
-        self.title = title
-        self.description = description
-        self.thumbnailURL = thumbnailURL
-        self.subscriberCount = subscriberCount
-        self.isSubscribed = isSubscribed
-    }
-}
-
-// MARK: - PlaylistInfo
-
+/// Плейлист в списке: сами ролики загружаются отдельно.
 public struct PlaylistInfo: Identifiable, Codable, Sendable {
     public let id: String
     public var title: String
@@ -158,80 +26,6 @@ public struct PlaylistInfo: Identifiable, Codable, Sendable {
     public var thumbnailURL: URL?
 
     public init(id: String, title: String, videoCount: Int? = nil, thumbnailURL: URL? = nil) {
-        self.id = id
-        self.title = title
-        self.videoCount = videoCount
-        self.thumbnailURL = thumbnailURL
-    }
-}
-
-// MARK: - VideoFormat
-
-public struct VideoFormat: Identifiable, Hashable, Sendable {
-    public let id: UUID
-    public var itag: Int?
-    public var label: String
-    public var width: Int
-    public var height: Int
-    public var fps: Int
-    public var mimeType: String
-    public var url: URL?
-    public var bitrate: Int?
-    public var audioTrackID: String?
-    public var audioTrackName: String?
-    public var audioIsDefault = false
-
-    public init(id: UUID = UUID(), itag: Int? = nil, label: String, width: Int, height: Int, fps: Int, mimeType: String, url: URL? = nil, bitrate: Int? = nil) {
-        self.id = id
-        self.itag = itag
-        self.label = label
-        self.width = width
-        self.height = height
-        self.fps = fps
-        self.mimeType = mimeType
-        self.url = url
-        self.bitrate = bitrate
-    }
-
-    public var qualityLabel: String { "\(height)p\(fps > 30 ? "\(fps)" : "")" }
-
-    /// Short human-readable codec identifier derived from `mimeType`, e.g. "H.264", "VP9", "AV1".
-    public var codecShortLabel: String {
-        if mimeType.contains("avc1") { return "H.264" }
-        if mimeType.contains("vp09") { return "VP9" }
-        if mimeType.contains("av01") { return "AV1" }
-        if mimeType.contains("hvc1") || mimeType.contains("hev1") { return "HEVC" }
-        if mimeType.contains("mp4")  { return "mp4" }
-        if mimeType.contains("webm") { return "webm" }
-        return ""
-    }
-}
-
-// MARK: - SponsorSegment
-
-/// A SponsorBlock segment within a video.
-public struct SponsorSegment: Identifiable, Codable, Equatable, Sendable {
-    public let id: UUID
-    public var start: TimeInterval
-    public var end: TimeInterval
-    public var category: Category
-
-    public enum Category: String, Codable, CaseIterable, Sendable {
-        case sponsor       = "sponsor"
-        case selfPromo     = "selfpromo"
-        case interaction   = "interaction"
-        case intro         = "intro"
-        case outro         = "outro"
-        case preview       = "preview"
-        case filler        = "filler"
-        case musicOfftopic = "music_offtopic"
-        case poiHighlight  = "poi_highlight"
-    }
-
-    public init(id: UUID = UUID(), start: TimeInterval, end: TimeInterval, category: Category) {
-        self.id = id
-        self.start = start
-        self.end = end
-        self.category = category
+        (self.id, self.title, self.videoCount, self.thumbnailURL) = (id, title, videoCount, thumbnailURL)
     }
 }

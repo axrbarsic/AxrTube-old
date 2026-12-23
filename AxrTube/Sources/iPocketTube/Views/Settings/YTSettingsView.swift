@@ -53,8 +53,8 @@ struct YTSettingsView: View {
                     set: { store.settings.airPlayMixesWithOtherAudio = !$0 }
                 )) {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("Auto-pause during AirPlay", bundle: .module)
-                        Text("Turn off to let other apps play sound alongside AirPlay when possible. Calls and system interruptions can still pause playback.", bundle: .module)
+                        Text("Останавливать музыку других приложений при AirPlay")
+                        Text("Если выключить, другие приложения смогут звучать одновременно с AirPlay. Звонки всё равно ставят ролик на паузу.")
                             .font(.footnote)
                             .foregroundStyle(.secondary)
                     }

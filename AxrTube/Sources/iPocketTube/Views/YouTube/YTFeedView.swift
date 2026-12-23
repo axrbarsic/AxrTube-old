@@ -5,12 +5,12 @@ import iPocketTubeCore
 /// История или плейлисты карточками YouTube.
 struct YTFeedView: View {
     @State private var feed: FeedModel
-    @State private var selectedPlaylist: Video?
     @State private var showSignIn = false
     @Environment(AuthService.self) private var auth
     @Environment(SettingsStore.self) private var store
     @Environment(PlayerRouter.self) private var playerRouter
     @Environment(\.innerTubeAPI) private var api
+    @Environment(\.openScreen) private var openScreen
 
     init(_ kind: FeedModel.Kind, api: InnerTubeAPI) {
         _feed = State(initialValue: FeedModel(kind, catalog: api))
@@ -62,9 +62,6 @@ struct YTFeedView: View {
             }
         }
         .background(YTColor.background)
-        .navigationDestination(item: $selectedPlaylist) { stub in
-            PlaylistView(playlistId: stub.id, playlistTitle: stub.title, api: api, catalogContext: .mediaLibrary)
-        }
         .sheet(isPresented: $showSignIn) { SignInView() }
         .task(id: request) {
             feed.isAllowed = historyAllowed
@@ -78,9 +75,9 @@ struct YTFeedView: View {
 
     private func select(_ video: Video) {
         if video.playlistId == video.id {
-            selectedPlaylist = video
+            openScreen(.playlist(id: video.id, title: video.title))
         } else {
-            playerRouter.open(video: video, api: api)
+            playerRouter.open(video: video)
         }
     }
 }

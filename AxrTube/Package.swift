@@ -1,69 +1,27 @@
 // swift-tools-version:6.2
 import PackageDescription
 
+/// Слои снизу вверх: каждый видит только те, что под ним.
+let layers = ["AxrModels", "AxrNetwork", "AxrYouTube", "AxrStreaming", "iPocketTubeCore", "iPocketTube"]
+let swift6: [SwiftSetting] = [.swiftLanguageMode(.v6)]
+
 let package = Package(
     name: "iPocketTube",
-    defaultLocalization: "en",
-    platforms: [
-        .iOS(.v26),
-        .macOS(.v14),
-    ],
+    // macOS нужен только для запуска тестов.
+    platforms: [.iOS(.v26), .macOS(.v14)],
     products: [
-        // Ядро без экранов: вместе с ним видны и слои под ним.
-        .library(
-            name: "iPocketTubeCore",
-            targets: ["iPocketTubeCore"]
-        ),
-        // Экраны и службы приложения для iPhone и iPad. macOS нужен только для запуска тестов.
+        // Без экранов, для расширений.
+        .library(name: "iPocketTubeCore", targets: ["iPocketTubeCore"]),
         .library(name: "iPocketTube", targets: ["iPocketTube"]),
     ],
-    targets: [
-        // MARK: Слои, снизу вверх. Каждый видит только нижние.
-        .target(
-            name: "AxrModels",
-            dependencies: [],
-            swiftSettings: [.swiftLanguageMode(.v6)]
-        ),
-        .target(
-            name: "AxrNetwork",
-            dependencies: ["AxrModels"],
-            swiftSettings: [.swiftLanguageMode(.v6)]
-        ),
-        .target(
-            name: "AxrYouTube",
-            dependencies: ["AxrNetwork"],
-            swiftSettings: [.swiftLanguageMode(.v6)]
-        ),
-        .target(
-            name: "AxrStreaming",
-            dependencies: ["AxrYouTube"],
-            swiftSettings: [.swiftLanguageMode(.v6)]
-        ),
-        .target(
-            name: "iPocketTubeCore",
-            dependencies: ["AxrStreaming"],
-            swiftSettings: [.swiftLanguageMode(.v6)]
-        ),
-        // MARK: UI (SwiftUI)
-        .target(
-            name: "iPocketTube",
-            dependencies: ["iPocketTubeCore"],
-            path: "Sources/iPocketTube",
-            resources: [
-                .process("Localizable.xcstrings"),
-            ],
-            swiftSettings: [.swiftLanguageMode(.v6)]
-        ),
-        // MARK: Tests
+    targets: layers.enumerated().map { place, layer in
+        .target(name: layer, dependencies: layers[..<place].suffix(1).map { .init(stringLiteral: $0) }, swiftSettings: swift6)
+    } + [
         .testTarget(
             name: "iPocketTubeTests",
-            dependencies: ["AxrModels", "AxrNetwork", "AxrYouTube", "AxrStreaming", "iPocketTubeCore", "iPocketTube"],
-            path: "Tests/iPocketTubeTests",
-            resources: [
-                .copy("Fixtures/progressive-audio.m4a"),
-                .copy("Fixtures/YouTube"),
-            ],
-            swiftSettings: [.swiftLanguageMode(.v6)]
+            dependencies: layers.map { .init(stringLiteral: $0) },
+            resources: [.copy("Fixtures/progressive-audio.m4a"), .copy("Fixtures/YouTube")],
+            swiftSettings: swift6
         ),
     ]
 )

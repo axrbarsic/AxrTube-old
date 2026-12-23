@@ -13,17 +13,17 @@ enum PlaybackTransportError: LocalizedError, Equatable {
     var errorDescription: String? {
         switch self {
         case .localPreparationTimedOut:
-            return String(localized: "The saved media took too long to open.", bundle: .module)
+            return "Сохранённый файл слишком долго открывается."
         case .localCannotOpen:
-            return String(localized: "The saved media could not be opened.", bundle: .module)
+            return "Сохранённый файл не открылся."
         case .localStalled:
-            return String(localized: "The saved media stopped playing.", bundle: .module)
+            return "Сохранённый файл перестал играть."
         case .startupDidNotAdvance:
-            return String(localized: "Playback did not start in time.", bundle: .module)
+            return "Ролик не начался вовремя."
         case .failedWhilePlaying:
-            return String(localized: "Playback could not continue.", bundle: .module)
+            return "Воспроизведение прервалось."
         case .streamStalled:
-            return String(localized: "Playback is still waiting for data.", bundle: .module)
+            return "Данные так и не пришли. Проверьте интернет."
         }
     }
 }

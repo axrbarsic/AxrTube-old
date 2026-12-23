@@ -2,230 +2,113 @@
 import SwiftUI
 import iPocketTubeCore
 
-// MARK: - ChannelView
-//
-// Displays channel info, subscriber count and a grid of recent uploads.
-// Mirrors the Android `ChannelFragment`.
+/// Страница канала: шапка и ролики, новые сверху.
+struct ChannelView: View {
+    let id: String
+    let context: VideoCardCatalogContext
 
-// MARK: - ChannelFilter
-
-private enum ChannelFilter: String, CaseIterable {
-    case all    = "All"
-    case shorts = "Shorts"
-}
-
-public struct ChannelView: View {
-    public let channelId: String
-    public let catalogContext: VideoCardCatalogContext
-    @State private var vm = ChannelPageModel()
-    @State private var openedChannel: String?
-    @State private var filter: ChannelFilter = .all
-    @State private var isFollowedLocally = false
     @Environment(SettingsStore.self) private var store
-    @Environment(AuthService.self) private var auth
-    @Environment(\.innerTubeAPI) private var api
-    @Environment(PlayerRouter.self) private var playerRouter
-    @State private var shortsLaunch: ShortsLaunch?
+    @Environment(PlayerRouter.self) private var player
+    @State private var page = ChannelPageModel()
+    @State private var onlyShorts = false
+    @State private var isFollowedHere = false
+    @State private var shorts: ShortsLaunch?
 
-    public init(channelId: String, catalogContext: VideoCardCatalogContext) {
-        self.channelId = channelId
-        self.catalogContext = catalogContext
+    private var videos: [Video] {
+        page.videos.filter { onlyShorts ? $0.isShort : store.settings.showShorts || !$0.isShort }
     }
 
-    public var body: some View {
-        Group {
-            if vm.isLoading && vm.channel == nil {
-                ProgressView()
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .accessibilityIdentifier("channel.view")
-            } else {
-                content
-            }
-        }
-        .navigationTitle(vm.channel?.title ?? String(localized: "Channel", bundle: .module))
-        .onAppear { vm.open(channelId) }
-        .task(id: vm.channel?.id) {
-            guard let id = vm.channel?.id else { return }
-            isFollowedLocally = await LocalSubscriptionStore.shared.isFollowing(id)
-        }
-        .navigationDestination(item: $openedChannel) { channel in
-            ChannelView(channelId: channel, catalogContext: catalogContext)
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .openChannel)) { note in
-            guard let channelId = note.userInfo?["channelId"] as? String, !channelId.isEmpty else { return }
-            openedChannel = channelId
-        }
-        .fullScreenCover(item: $shortsLaunch) { launch in
-            YTShortsPager(videos: launch.videos, startID: launch.startID, onClose: { shortsLaunch = nil })
-                .ignoresSafeArea()
-        }
-        .toolbar {
-            if let channel = vm.channel {
-                ToolbarItem(placement: .topBarTrailing) {
-                    let isExcluded = store.settings.sponsorBlockExcludedChannels[channel.id] != nil
-                    Button {
-                        iPocketTubeHaptics.shared.perform(.settingsToggle)
-                        toggleSponsorBlockExclusion(for: channel)
-                    } label: {
-                        Label(
-                            isExcluded ? "Включить SponsorBlock на канале" : "Отключить SponsorBlock на канале",
-                            systemImage: isExcluded ? "person.crop.circle.badge.checkmark" : "person.crop.circle.badge.minus"
-                        )
-                    }
-                    .accessibilityIdentifier("channel.sponsorBlockButton")
-                }
-            }
-        }
-    }
-
-    private var content: some View {
+    var body: some View {
         ScrollView {
-            // Only the rows/grid own lazy layout. An outer lazy stack estimates
-            // the inner grid's height and can leave empty bands after reordering.
+            // Ленивы только сами ролики: вложенные ленивые списки оставляли между собой пустоты.
             VStack(alignment: .leading, spacing: 0) {
-                // Channel header
-                if let channel = vm.channel {
-                    YTChannelHeader(channel: channel, isFollowedLocally: $isFollowedLocally)
+                if let channel = page.channel {
+                    YTChannelHeader(channel: channel, isFollowedLocally: $isFollowedHere)
+                    if store.settings.showShorts {
+                        YTChannelTabs(selection: Binding { onlyShorts ? 1 : 0 } set: { onlyShorts = $0 == 1 })
+                    }
                 }
-
-                // All / Shorts filter. When Shorts are hidden globally, the
-                // dedicated route disappears too; a stale selection is reset below.
-                if store.settings.showShorts {
-                    YTChannelTabs(selection: Binding(
-                        get: { filter == .all ? 0 : 1 },
-                        set: { filter = $0 == 0 ? .all : .shorts }
-                    ))
-                }
-
-                let filtered = filteredVideos
-                if vm.error != nil && vm.channel == nil {
-                    channelErrorState
-                } else if filtered.isEmpty && !vm.isLoading {
-                    channelEmptyState
-                } else if filter == .shorts {
-                    shortsGrid(filtered)
-                } else {
-                    videosGrid(filtered)
-                }
-
-                if vm.isLoading {
-                    ProgressView().frame(maxWidth: .infinity).padding()
-                }
+                if onlyShorts { shortsGrid } else { videoList }
+                footer
             }
         }
-        .refreshable { await vm.refresh() }
-        .onChange(of: store.settings.showShorts) { _, showShorts in
-            if !showShorts { filter = .all }
-        }
+        .background(YTColor.background)
+        .refreshable { await page.refresh() }
+        .navigationTitle(page.channel?.title ?? "Канал")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar { if let channel = page.channel { sponsorSwitch(channel) } }
+        .shortsPlayer($shorts)
+        .onAppear { page.open(id) }
+        .onChange(of: store.settings.showShorts) { onlyShorts = false }
+        .task(id: id) { isFollowedHere = await LocalSubscriptionStore.shared.isFollowing(id) }
         .accessibilityIdentifier("channel.view")
     }
 
-    // MARK: - Filtered data
-
-    private var filteredVideos: [Video] {
-        switch filter {
-        case .all:    return vm.videos.filter { !store.settings.hideShorts || !$0.isShort }
-        case .shorts: return vm.videos.filter { $0.isShort }
-        }
-    }
-
-    private var channelErrorState: some View {
-        VStack(spacing: 14) {
-            Image(systemName: "wifi.exclamationmark")
-                .font(.system(size: 44))
-                .foregroundStyle(iPocketTubeVisualTokens.secondaryText)
-            Text("Не удалось загрузить канал")
-                .font(.headline)
-            Button("Повторить") {
-                iPocketTubeHaptics.shared.perform(.downloadRetry)
-                vm.open(channelId)
-            }
-                .buttonStyle(.borderedProminent)
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 48)
-        .accessibilityIdentifier("channel.error")
-    }
-
-    private var channelEmptyState: some View {
-        VStack(spacing: 14) {
-            Image(systemName: "play.rectangle.on.rectangle")
-                .font(.system(size: 44))
-                .foregroundStyle(iPocketTubeVisualTokens.secondaryText)
-            Text("На канале пока нет видео")
-                .font(.headline)
-                .multilineTextAlignment(.center)
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 48)
-        .accessibilityIdentifier("channel.empty")
-    }
-
-    // MARK: - Grid layouts
-
-    private func videosGrid(_ videos: [Video]) -> some View {
-        let compact = usesCompactCards
-        return Group {
-            LazyVStack(spacing: 0) {
-                ForEach(videos) { video in
-                    YTVideoCard(video: video, style: compact ? .row : .large, onSelect: { selectVideo(video) })
-                        .onAppear {
-                            if video.id == vm.videos.last?.id { vm.loadMore() }
-                        }
-                }
-            }
-        }
-    }
-
-    private var usesCompactCards: Bool {
-        VideoCardLayoutPolicy.variant(
-            for: catalogContext,
-            compactCards: store.settings.compactSearchCards
-        ) == .compact
-    }
-
-    private func shortsGrid(_ videos: [Video]) -> some View {
-        let columns = Array(repeating: GridItem(.flexible(), spacing: 2), count: 3)
-        return LazyVGrid(columns: columns, spacing: 2) {
+    private var videoList: some View {
+        let isCompact = VideoCardLayoutPolicy.variant(for: context, compactCards: store.settings.compactSearchCards) == .compact
+        return LazyVStack(spacing: 0) {
             ForEach(videos) { video in
-                Button { selectShort(video, from: videos) } label: {
+                YTVideoCard(video: video, style: isCompact ? .row : .large) { player.open(video: video) }
+                    .onAppear { loadMore(after: video) }
+            }
+        }
+    }
+
+    private var shortsGrid: some View {
+        LazyVGrid(columns: Array(repeating: GridItem(spacing: 2), count: 3), spacing: 2) {
+            ForEach(videos) { video in
+                Button { shorts = ShortsLaunch(videos: videos, startID: video.id) } label: {
                     ThumbnailFillView(primaryURL: video.thumbnailURL, fallbackURLs: video.thumbnailFallbackURLs)
                         .aspectRatio(9 / 16, contentMode: .fill)
                         .background(YTColor.placeholder)
                         .clipped()
                         .overlay(alignment: .bottomLeading) {
-                            if let views = video.viewCount {
-                                Text(YouTubeMetaFormatter.views(views))
-                                    .font(.system(size: 12, weight: .semibold))
-                                    .foregroundStyle(.white)
-                                    .shadow(radius: 2)
-                                    .padding(6)
-                            }
+                            Text(video.viewCount.map(YouTubeMetaFormatter.views) ?? "")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(.white)
+                                .shadow(radius: 2)
+                                .padding(6)
                         }
                 }
                 .buttonStyle(YTPressStyle())
-                .onAppear { if video.id == vm.videos.last?.id { vm.loadMore() } }
+                .onAppear { loadMore(after: video) }
             }
         }
-        .accessibilityIdentifier("channel.videoGrid")
     }
 
-    private func selectShort(_ video: Video, from videos: [Video]) {
-        shortsLaunch = ShortsLaunch(videos: videos, startID: video.id)
+    /// Последний показанный ролик, а не последний загруженный: скрытые Shorts не должны останавливать ленту.
+    private func loadMore(after video: Video) {
+        if video.id == videos.last?.id { page.loadMore() }
     }
 
-    private func selectVideo(_ video: Video) {
-        iPocketTubeHaptics.shared.perform(.contentSelection)
-        playerRouter.open(video: video, api: api)
-    }
-
-    private func toggleSponsorBlockExclusion(for channel: Channel) {
-        if store.settings.sponsorBlockExcludedChannels[channel.id] != nil {
-            store.settings.sponsorBlockExcludedChannels.removeValue(forKey: channel.id)
-        } else {
-            store.settings.sponsorBlockExcludedChannels[channel.id] = channel.title
+    @ViewBuilder private var footer: some View {
+        if page.isLoading {
+            ProgressView().frame(maxWidth: .infinity).padding(24)
+        } else if page.error != nil {
+            YTFeedMessage(title: page.channel == nil ? "Не удалось загрузить канал" : "Не удалось загрузить следующие ролики",
+                          actionTitle: "Повторить") {
+                if page.channel == nil { page.open(id) } else { page.loadMore() }
+            }
+        } else if page.canLoadMore, videos.isEmpty {
+            YTFeedMessage(title: "Среди загруженных роликов таких нет", actionTitle: "Загрузить ещё", action: page.loadMore)
+        } else if videos.isEmpty {
+            YTFeedMessage(title: "На канале пока нет видео", actionTitle: "Обновить") { Task { await page.refresh() } }
         }
     }
 
+    private func sponsorSwitch(_ channel: Channel) -> some ToolbarContent {
+        let isOff = store.settings.sponsorBlockExcludedChannels[channel.id] != nil
+        return ToolbarItem(placement: .topBarTrailing) {
+            Menu {
+                Toggle("Пропускать рекламные вставки", isOn: Binding { !isOff } set: { isOn in
+                    iPocketTubeHaptics.shared.perform(.settingsToggle)
+                    store.settings.sponsorBlockExcludedChannels[channel.id] = isOn ? nil : channel.title
+                })
+            } label: {
+                Label("Ещё", systemImage: "ellipsis")
+            }
+            .accessibilityIdentifier("channel.menu")
+        }
+    }
 }
 #endif

@@ -1,52 +1,27 @@
 #if os(iOS)
-import Foundation
+import Observation
 import iPocketTubeCore
 
-// MARK: - PlayerRouter
-//
-// Единственная точка «открыть ролик»: лента, поиск, канал, плейлист, история,
-// ссылка и Share Extension приходят сюда, а не в PlayerStateStore напрямую.
+/// Единственный способ начать воспроизведение: экраны, ссылки и «Поделиться» приходят сюда.
 @MainActor
 @Observable
 public final class PlayerRouter {
-    private let playerState: PlayerStateStore
     public let playbackLiveActivity: PlaybackLiveActivityController
+    private let player: PlayerStateStore
 
-    public init(
-        playerState: PlayerStateStore,
-        settingsStore: SettingsStore,
-        api: InnerTubeAPI
-    ) {
-        self.playerState = playerState
-        let playbackLiveActivity = PlaybackLiveActivityController(settingsStore: settingsStore)
-        self.playbackLiveActivity = playbackLiveActivity
+    public init(playerState: PlayerStateStore, settingsStore: SettingsStore) {
+        player = playerState
+        playbackLiveActivity = PlaybackLiveActivityController(settingsStore: settingsStore)
     }
 
-    /// One production route owns both streamed and downloaded video playback.
-    /// A local file in `video.localFileURL` is consumed by the same AVPlayer
-    /// owner, so opening an offline item never starts a second audio pipeline.
-    public func open(video: Video, api: InnerTubeAPI) {
-        playerState.play(video: video)
-    }
-
-    /// Starts playback in the feed thumbnail without presenting PlayerView.
-    /// Uses the same AVPlayer owner as full-screen and downloaded playback.
-    public func playInline(video: Video) {
-        playerState.playInline(video: video)
-    }
-
-    /// Sound only, without opening the watch page («Скачанные»).
-    public func playAudio(video: Video) {
-        playerState.playAudio(video: video)
-    }
-
-    /// Watch page with the picture, even under data saver.
-    public func openWithVideo(video: Video) {
-        playerState.playVideo(video: video)
-    }
-
-    public func closePlayback() {
-        playerState.stop()
-    }
+    /// Страница ролика. Сохранённый на телефоне ролик открывается так же.
+    public func open(video: Video) { player.play(video: video) }
+    /// Прямо в карточке ленты.
+    public func playInline(video: Video) { player.playInline(video: video) }
+    /// Только звук, без страницы ролика.
+    public func playAudio(video: Video) { player.playAudio(video: video) }
+    /// Страница ролика с картинкой, даже если включён «Только звук».
+    public func openWithVideo(video: Video) { player.playVideo(video: video) }
+    public func closePlayback() { player.stop() }
 }
-#endif // os(iOS)
+#endif

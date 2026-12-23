@@ -207,7 +207,7 @@ extension PlaybackViewModel {
                             item.cancelPendingSeeks()
                             systemCallback?(false)
                             if self.playbackSceneState == .active {
-                                self.toastMessage = String(localized: "Couldn’t jump to that position. Try again.", bundle: .module)
+                                self.toastMessage = "Не удалось перемотать. Попробуйте ещё раз."
                             }
                         }
                         return

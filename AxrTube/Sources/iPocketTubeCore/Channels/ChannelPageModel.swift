@@ -19,6 +19,7 @@ public final class ChannelPageModel {
         hidden = HiddenVideoWatch { [weak self] id in self?.videos.removeAll { $0.id == id } }
     }
 
+    public var canLoadMore: Bool { cursor.next != nil }
     public var isLoading: Bool { loader.stage != nil }
     public var error: (any Error)? { loader.failure }
 

@@ -2,121 +2,94 @@
 import SwiftUI
 import iPocketTubeCore
 
-// MARK: - RSSFeedsView
-
-/// Shows videos from all active user-added RSS feed subscriptions.
-/// Mimics the queue/playlist layout (compact card list, newest-first).
-
 struct RSSFeedsView: View {
     @Environment(SettingsStore.self) private var store
-    @State private var vm = RSSFeedsViewModel()
-    @State private var showAddFeed = false
-    @State private var showManageFeeds = false
+    @Environment(PlayerRouter.self) private var player
+    @State private var model = RSSFeedsModel()
+    @State private var isEditing = false
 
-    @Environment(PlayerRouter.self) private var playerRouter
-    @Environment(\.innerTubeAPI) private var api
+    private var videos: [Video] {
+        FeedCatalogPolicy.visibleVideos(model.videos, showShorts: store.settings.showShorts)
+            .filter { !store.settings.hideVideoPremieres || !$0.isUpcoming }
+    }
 
     var body: some View {
-        VStack(spacing: 0) {
-            // Inline header — shown because LibraryView hides the navigation bar globally.
-            HStack {
-                Text("RSS Feeds")
-                    .font(.headline)
-                Spacer()
-                Button {
-                    iPocketTubeHaptics.shared.perform(.primaryAction)
-                    showManageFeeds = true
-                } label: {
-                    Image(systemName: "list.bullet.indent")
-                }
-                .accessibilityLabel("Manage RSS Feeds")
-                .accessibilityIdentifier("rss.manageFeedsButton")
-                Button {
-                    iPocketTubeHaptics.shared.perform(.primaryAction)
-                    showAddFeed = true
-                } label: {
-                    Image(systemName: "plus")
-                }
-                .accessibilityLabel("Add RSS Feed")
-                .accessibilityIdentifier("rss.addFeedButton")
+        ScrollView {
+            VideoGridSection(videos: videos, onSelect: { player.open(video: $0) }, catalogContext: .mediaLibrary)
+            if model.isLoading, videos.isEmpty {
+                ProgressView().padding(24)
+            } else if model.error != nil {
+                YTFeedMessage(title: "Не все ленты открылись", actionTitle: "Повторить") { Task { await model.load() } }
+            } else if model.feeds.isEmpty {
+                YTFeedMessage(title: "Добавьте канал ссылкой, и его ролики появятся здесь без входа в аккаунт",
+                              actionTitle: "Добавить канал") { isEditing = true }
+            } else if videos.isEmpty {
+                YTFeedMessage(title: "Новых роликов нет", actionTitle: "Обновить") { Task { await model.load() } }
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 10)
-            Divider()
+        }
+        .background(YTColor.background)
+        .refreshable { await model.load() }
+        .toolbar { Button("Каналы", systemImage: "list.bullet") { isEditing = true } }
+        .sheet(isPresented: $isEditing) { RSSFeedsEditor(model: model) }
+        .task { await model.load() }
+        .accessibilityIdentifier("rss.view")
+    }
+}
 
-            Group {
-                if vm.isLoading && vm.videos.isEmpty {
-                    ProgressView()
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else if vm.videos.isEmpty {
-                    emptyState
-                } else {
-                    videoList
+/// Добавить канал, временно выключить или удалить.
+private struct RSSFeedsEditor: View {
+    let model: RSSFeedsModel
+    @Environment(\.dismiss) private var dismiss
+    @State private var link = ""
+    @State private var problem: String?
+    @State private var isAdding = false
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    TextField("Ссылка на канал", text: $link)
+                        .keyboardType(.URL)
+                        .textContentType(.URL)
+                        .autocorrectionDisabled()
+                        .textInputAutocapitalization(.never)
+                        .onSubmit(add)
+                    Button(isAdding ? "Проверяю…" : "Добавить", action: add).disabled(isAdding || link.isEmpty)
+                } footer: {
+                    if let problem { Text(problem).foregroundStyle(iPocketTubeVisualTokens.error) }
+                }
+                Section {
+                    ForEach(model.feeds) { feed in
+                        Toggle(feed.title, isOn: Binding { feed.isActive } set: { isOn in
+                            iPocketTubeHaptics.shared.perform(.settingsToggle)
+                            Task { await model.setActive(feed, to: isOn) }
+                        })
+                    }
+                    .onDelete { places in
+                        let removed = places.map { model.feeds[$0] }
+                        Task { for feed in removed { await model.remove(feed) } }
+                    }
+                } footer: {
+                    if !model.feeds.isEmpty { Text("Чтобы удалить канал, смахните его влево.") }
                 }
             }
-        }
-        .sheet(isPresented: $showAddFeed, onDismiss: { vm.load() }) {
-            AddRSSFeedView()
-        }
-        .sheet(isPresented: $showManageFeeds, onDismiss: { vm.load() }) {
-            ManageRSSFeedsView()
-        }
-        .task {
-            vm.load()
-        }
-        .refreshable {
-            vm.load()
+            .navigationTitle("Каналы RSS")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Готово") { dismiss() } } }
         }
     }
 
-    // MARK: - Empty State
-
-    private var emptyState: some View {
-        VStack(spacing: 16) {
-            Image(systemName: "dot.radiowaves.left.and.right")
-                .font(.system(size: 56))
-                .foregroundStyle(.secondary)
-            Text("No RSS Feeds")
-                .font(.title3)
-                .fontWeight(.semibold)
-            Text("Add a YouTube channel RSS feed to see videos here.")
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-                .padding(.horizontal, 32)
-            Button {
-                iPocketTubeHaptics.shared.perform(.primaryAction)
-                showAddFeed = true
-            } label: {
-                Label("Add RSS Feed", systemImage: "plus")
+    private func add() {
+        guard !isAdding else { return }
+        (isAdding, problem) = (true, nil)
+        Task {
+            do {
+                try await model.add(link)
+                link = ""
+            } catch {
+                problem = error.localizedDescription
             }
-            .buttonStyle(.borderedProminent)
-            .accessibilityIdentifier("rss.emptyAddFeedButton")
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-
-    // MARK: - Video List
-
-    private var videoList: some View {
-        let hideShorts = store.settings.hideShorts
-        let hideLiveShorts = store.settings.hideLiveShorts
-        let hideVideoPremieres = store.settings.hideVideoPremieres
-        let displayVideos = vm.videos
-            .filter { !hideShorts || !$0.isShort }
-            .filter { !hideLiveShorts || !($0.isLive && $0.isShort) }
-            .filter { !hideVideoPremieres || !$0.isUpcoming }
-        return ScrollView {
-            VideoGridSection(
-                videos: displayVideos,
-                onSelect: { video in
-                    playerRouter.open(video: video, api: api)
-                },
-                catalogContext: .mediaLibrary
-            )
-            if vm.isLoading {
-                ProgressView().frame(maxWidth: .infinity).padding()
-            }
+            isAdding = false
         }
     }
 }

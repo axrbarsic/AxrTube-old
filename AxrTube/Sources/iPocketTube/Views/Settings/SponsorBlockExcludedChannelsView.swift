@@ -16,9 +16,9 @@ struct SponsorBlockExcludedChannelsView: View {
         return List {
             if sortedChannels.isEmpty {
                 ContentUnavailableView(
-                    "No Excluded Channels",
+                    "Исключений нет",
                     systemImage: "person.crop.circle.badge.minus",
-                    description: Text("Open a channel and tap \u{201C}Exclude from SponsorBlock\u{201D} to add it here.")
+                    description: Text("Чтобы добавить канал, откройте его и выключите «Пропускать рекламные вставки» в меню.")
                 )
             } else {
                 ForEach(sortedChannels, id: \.key) { channelId, title in

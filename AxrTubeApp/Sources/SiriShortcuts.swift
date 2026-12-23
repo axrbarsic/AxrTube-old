@@ -2,70 +2,34 @@ import AppIntents
 import UIKit
 import iPocketTubeCore
 
-// MARK: - OpenYouTubeVideoIntent
-
-/// Opens a YouTube video directly in AxrTube from Siri or the Shortcuts app.
-///
-/// Siri phrases (registered via ``iPocketTubeShortcuts``):
-///   - "Watch on AxrTube"
-///   - "Open YouTube video in AxrTube"
-///   - "Play in AxrTube"
-///
-/// The intent extracts the video ID using ``YouTubeLinkHandler`` and fires the
-/// existing `ipockettube://video/<id>` deep link, which ``AppEntry.handleOpenURL``
-/// already handles — no new playback wiring required.
+/// Действие для «Команд» и Siri: открыть ролик по ссылке YouTube.
 struct OpenYouTubeVideoIntent: AppIntent {
-    static let title: LocalizedStringResource = "Open YouTube Video in AxrTube"
-    static let description = IntentDescription(
-        "Opens a YouTube video or Short URL directly in AxrTube."
-    )
-    static let openAppWhenRun: Bool = true
+    static let title: LocalizedStringResource = "Открыть видео YouTube"
+    static let description = IntentDescription("Открывает ролик или Shorts в AxrTube.")
+    static let openAppWhenRun = true
 
-    @Parameter(title: "YouTube URL", description: "A YouTube video, Short, or youtu.be URL.")
+    @Parameter(title: "Ссылка", description: "Ссылка на ролик YouTube, Shorts или youtu.be.")
     var url: URL
 
     @MainActor
     func perform() async throws -> some IntentResult {
-        guard let videoID = YouTubeLinkHandler.videoID(from: url) else {
-            throw iPocketTubeIntentError.notYouTubeURL
-        }
-        guard let deepLink = URL(string: "ipockettube://video/\(videoID)") else {
-            throw iPocketTubeIntentError.invalidURL
-        }
-        await UIApplication.shared.open(deepLink)
+        guard let id = YouTubeLinkHandler.videoID(from: url), let link = AppLink.video(id) else { throw NotVideoLink() }
+        await UIApplication.shared.open(link)
         return .result()
+    }
+
+    private struct NotVideoLink: Error, CustomLocalizedStringResourceConvertible {
+        let localizedStringResource: LocalizedStringResource = "Это не ссылка на ролик YouTube."
     }
 }
 
-// MARK: - iPocketTubeShortcuts
-
-/// Registers app shortcuts so they surface in Spotlight and the Shortcuts app
-/// automatically — no user setup required (iOS 16.4+).
-struct iPocketTubeShortcuts: AppShortcutsProvider {
+struct AxrTubeShortcuts: AppShortcutsProvider {
     static var appShortcuts: [AppShortcut] {
         AppShortcut(
             intent: OpenYouTubeVideoIntent(),
-            phrases: [
-                "Open YouTube video in \(.applicationName)",
-                "Watch on \(.applicationName)",
-                "Play in \(.applicationName)"
-            ],
-            shortTitle: "Open in AxrTube",
+            phrases: ["Открой видео в \(.applicationName)", "Включи видео в \(.applicationName)", "Play in \(.applicationName)"],
+            shortTitle: "Открыть видео",
             systemImageName: "play.rectangle"
         )
-    }
-}
-
-// MARK: - iPocketTubeIntentError
-
-enum iPocketTubeIntentError: LocalizedError {
-    case invalidURL
-    case notYouTubeURL
-
-    var errorDescription: String? {
-        switch self {
-        case .invalidURL: "Could not build an AxrTube deep link."
-        case .notYouTubeURL: "The URL doesn't appear to be a YouTube video link."
-        }
     }
 }

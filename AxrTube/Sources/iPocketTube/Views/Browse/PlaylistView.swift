@@ -2,167 +2,88 @@
 import SwiftUI
 import iPocketTubeCore
 
-// MARK: - PlaylistView
-//
-// Shows the videos inside a user playlist.
-// Mirrors the Android `PlaylistFragment`.
+/// Ролики плейлиста или очереди. Дальше играют подряд, начиная с выбранного.
+struct PlaylistView: View {
+    let id: String
+    let title: String
 
-public struct PlaylistView: View {
-    public let playlistId: String
-    public let playlistTitle: String
-    public let catalogContext: VideoCardCatalogContext
-
-    @Environment(AuthService.self) private var auth
     @Environment(SettingsStore.self) private var store
-    @Environment(\.innerTubeAPI) private var api
+    @Environment(PlayerRouter.self) private var player
     @Environment(\.dismiss) private var dismiss
-    @State private var vm: PlaylistModel
-    @State private var openedChannel: String?
-    @Environment(PlayerRouter.self) private var playerRouter
+    @State private var list: PlaylistModel
 
-    public init(
-        playlistId: String,
-        playlistTitle: String,
-        api: InnerTubeAPI,
-        catalogContext: VideoCardCatalogContext
-    ) {
-        self.playlistId = playlistId
-        self.playlistTitle = playlistTitle
-        self.catalogContext = catalogContext
-        _vm = State(initialValue: PlaylistModel(id: playlistId, catalog: api))
+    init(id: String, title: String, api: InnerTubeAPI) {
+        (self.id, self.title) = (id, title)
+        _list = State(initialValue: PlaylistModel(id: id, catalog: api))
     }
 
-    public var body: some View {
-        let displayed = displayVideos
-        Group {
-            if vm.isLoading && displayed.isEmpty {
-                ProgressView("Загрузка…")
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if displayed.isEmpty && !vm.canLoadMore && vm.error == nil {
-                emptyState
-            } else {
-                content(displayed)
-            }
-        }
-        .navigationTitle(playlistTitle)
-        .toolbar {
-            if playlistId == CurrentQueueStore.playlistID {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button(role: .destructive) {
-                        Task {
-                            await CurrentQueueStore.shared.clear()
-                            dismiss()
-                        }
-                    } label: {
-                        Label("Очистить очередь", systemImage: "trash")
-                    }
-                }
-            }
-        }
-        .task(id: playlistId) {
-            vm.open()
-        }
-        .navigationDestination(item: $openedChannel) { channel in
-            ChannelView(channelId: channel, catalogContext: catalogContext)
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .openChannel)) { note in
-            guard let channelId = note.userInfo?["channelId"] as? String, !channelId.isEmpty else { return }
-            openedChannel = channelId
-        }
-    }
+    private var isQueue: Bool { id == CurrentQueueStore.playlistID }
+    private var videos: [Video] { list.videos.filter { store.settings.showShorts || !$0.isShort } }
 
-    private func content(_ displayed: [Video]) -> some View {
+    var body: some View {
         ScrollView {
-            if usesCompactCards {
-
-                LazyVStack(spacing: 0) {
-                    ForEach(displayed, id: \.playlistIndex) { video in
-                        YTVideoCard(video: video, style: .row, currentPlaylistId: playlistId,
-                                    onSelect: { selectVideo(video, from: displayed) })
-                            .onAppear { if video.playlistIndex == displayed.last?.playlistIndex { vm.loadMore() } }
-                        Divider().padding(.horizontal)
-                    }
-                    if vm.isLoading {
-                        ProgressView().frame(maxWidth: .infinity).padding()
-                    }
+            LazyVStack(spacing: 0) {
+                // Один ролик может встречаться в плейлисте дважды, место в нём — нет.
+                ForEach(videos, id: \.playlistIndex) { video in
+                    YTVideoCard(video: video, style: .row, currentPlaylistId: id) { play(video) }
+                        .onAppear { if video.playlistIndex == videos.last?.playlistIndex { list.loadMore() } }
                 }
-            } else {
-                LazyVStack(spacing: 0) {
-                    ForEach(displayed, id: \.playlistIndex) { video in
-                        YTVideoCard(video: video, style: .row, currentPlaylistId: playlistId,
-                                    onSelect: { selectVideo(video, from: displayed) })
-                            .onAppear { if video.playlistIndex == displayed.last?.playlistIndex { vm.loadMore() } }
-                    }
-                }
-                if vm.isLoading {
-                    ProgressView().frame(maxWidth: .infinity).padding()
-                }
-            }
-            if vm.error != nil {
-                VStack(spacing: 8) {
-                    Text("Не удалось загрузить плейлист")
-                    Button("Повторить") {
-                        vm.retry()
-                    }
-                }
-                .padding()
-            } else if vm.canLoadMore {
-                Button("Загрузить ещё", action: vm.loadMore)
-                    .padding()
-                    .accessibilityIdentifier("playlistView.loadMore")
+                footer
             }
         }
-        .accessibilityIdentifier("playlistView.feed")
-        .refreshable { await vm.refresh() }
+        .background(YTColor.background)
+        .refreshable { await list.refresh() }
+        .navigationTitle(title)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if isQueue, !videos.isEmpty {
+                Button("Очистить очередь", systemImage: "trash", role: .destructive) {
+                    Task {
+                        await CurrentQueueStore.shared.clear()
+                        dismiss()
+                    }
+                }
+            }
+        }
+        .task { list.open() }
+        .accessibilityIdentifier("playlist.view")
     }
 
-    private var displayVideos: [Video] {
-        vm.videos.filter { !store.settings.hideShorts || !$0.isShort }
+    @ViewBuilder private var footer: some View {
+        if list.isLoading {
+            ProgressView().frame(maxWidth: .infinity).padding(24)
+        } else if list.error != nil {
+            YTFeedMessage(title: "Не удалось загрузить плейлист", actionTitle: "Повторить", action: list.retry)
+        } else if list.canLoadMore {
+            Button("Загрузить ещё", action: list.loadMore).padding()
+        } else if videos.isEmpty {
+            YTFeedMessage(title: isQueue ? "Очередь пуста" : "В плейлисте нет видео", actionTitle: "Обновить") {
+                Task { await list.refresh() }
+            }
+        }
     }
 
-    private func selectVideo(_ video: Video, from displayed: [Video]) {
+    private func play(_ video: Video) {
         iPocketTubeHaptics.shared.perform(.contentSelection)
-        Task { @MainActor in
-            let item: Video
-            if playlistId == CurrentQueueStore.playlistID {
-                // The queue may contain Shorts that are hidden in this list.
-                // Play by the existing slot; never overwrite it with this subset.
-                if let index = video.playlistIndex,
-                   let queued = await CurrentQueueStore.shared.videoAt(index: index),
-                   queued.id == video.id {
-                    item = queued
-                } else {
-                    var detached = video
-                    detached.playlistId = nil
-                    detached.playlistIndex = nil
-                    item = detached
-                }
-            } else if let index = displayed.firstIndex(where: { $0.playlistIndex == video.playlistIndex }) {
-                item = await CurrentQueueStore.shared.replaceAll(with: displayed, selecting: index) ?? video
+        Task {
+            guard let place = video.playlistIndex else { return player.open(video: video) }
+            if isQueue {
+                // В очереди могли остаться скрытые Shorts, поэтому она сама и отвечает, что на этом месте.
+                let queued = await CurrentQueueStore.shared.videoAt(index: place)
+                player.open(video: queued?.id == video.id ? queued! : video.outsidePlaylist)
             } else {
-                item = video
+                let start = videos.firstIndex { $0.playlistIndex == place } ?? 0
+                player.open(video: await CurrentQueueStore.shared.replaceAll(with: videos, selecting: start) ?? video)
             }
-            playerRouter.open(video: item, api: api)
         }
     }
+}
 
-    private var usesCompactCards: Bool {
-        VideoCardLayoutPolicy.variant(
-            for: catalogContext,
-            compactCards: store.settings.compactSearchCards
-        ) == .compact
-    }
-
-    private var emptyState: some View {
-        VStack(spacing: 16) {
-            Image(systemName: "square.stack")
-                .font(.system(size: 60))
-                .foregroundStyle(.secondary)
-            Text("В этом плейлисте нет видео")
-                .font(.headline)
-                .foregroundStyle(.secondary)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+private extension Video {
+    var outsidePlaylist: Video {
+        var video = self
+        (video.playlistId, video.playlistIndex) = (nil, nil)
+        return video
     }
 }
 #endif

@@ -146,13 +146,13 @@ public final class ShareIntentCoordinator {
                 let snapshot = auth.authSnapshot
                 guard active, snapshot.phase == .signedIn, snapshot.accessToken == validToken else { return }
                 if intent.watchLaterAttempted == true,
-                   intent.watchLaterAccountID == nil || intent.watchLaterAccountID != auth.gaiaId {
+                   intent.watchLaterAccountID == nil || intent.watchLaterAccountID != auth.accountID {
                     // Do not hand a previously attempted write to a different
                     // or unverified account. Unattempted items can still be processed.
                     report(.otherAccount, intent: intent)
                     continue
                 }
-                let accountID = auth.gaiaId
+                let accountID = auth.accountID
                 await api.applyAuthSnapshot(snapshot)
                 guard active, auth.authSnapshot.generation == snapshot.generation else { return }
 
@@ -225,20 +225,20 @@ public final class ShareIntentCoordinator {
         let message: String
         switch issue {
         case .storage:
-            title = String(localized: "Share inbox unavailable", bundle: .module)
-            message = String(localized: "AxrTube could not read or update a shared item.", bundle: .module)
+            title = "Не удалось принять присланное"
+            message = "AxrTube не смог прочитать то, что прислали через «Поделиться»."
         case .queueFull:
-            title = String(localized: "Playback queue is full", bundle: .module)
-            message = String(localized: "Make room in your queue, then retry the shared item.", bundle: .module)
+            title = "Очередь заполнена"
+            message = "Уберите что-нибудь из очереди и повторите."
         case .signIn:
-            title = String(localized: "Sign in to finish saving", bundle: .module)
-            message = String(localized: "The shared video will stay queued until you sign in to YouTube.", bundle: .module)
+            title = "Войдите, чтобы закончить"
+            message = "Ролик добавится в «Смотреть позже», когда вы войдёте в аккаунт."
         case .otherAccount:
-            title = String(localized: "Watch Later needs the original account", bundle: .module)
-            message = String(localized: "Switch back to the YouTube account used for this share.", bundle: .module)
+            title = "Нужен прежний аккаунт"
+            message = "Ролик добавляли из другого аккаунта. Войдите в него ещё раз."
         case .remote:
-            title = String(localized: "Watch Later is still pending", bundle: .module)
-            message = String(localized: "AxrTube will retry when you return. You can also retry now.", bundle: .module)
+            title = "Ролик ещё не добавлен"
+            message = "AxrTube попробует снова, когда вы вернётесь. Можно повторить сейчас."
         }
         notice = Notice(title: title, message: message, canRetry: issue != .signIn && issue != .otherAccount)
     }

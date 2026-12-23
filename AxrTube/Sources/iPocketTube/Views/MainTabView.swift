@@ -3,90 +3,61 @@ import SwiftUI
 import iPocketTubeCore
 @preconcurrency import Translation
 
-// MARK: - MainTabView  (iOS / iPadOS)
-
+/// Вкладки, мини-плеер над ними и страница ролика поверх всего.
 struct MainTabView: View {
-    @State private var searchVM = SearchModel(catalog: InnerTubeAPI())
-    @Environment(SettingsStore.self) private var store
+    @State private var search: SearchModel
+    @State private var followed: FollowedChannelsModel
     @State private var selectedTab: YTTab = .home
-    /// Bumped to open search on the selected tab (e.g. from an empty-state CTA).
-    @State private var searchRequest = 0
-    @Environment(\.innerTubeAPI) private var api
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(SettingsStore.self) private var store
     @Environment(PlayerStateStore.self) private var playerState
-    @Environment(PlayerRouter.self) private var playerRouter
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    init(api: InnerTubeAPI) {
+        // Поиск идёт без аккаунта: выдача не зависит от того, кто вошёл.
+        _search = State(initialValue: SearchModel(catalog: InnerTubeAPI()))
+        _followed = State(initialValue: FollowedChannelsModel(catalog: api))
+    }
+
+    private var tabs: [YTTab] { YTTab.visible(hideShorts: !store.settings.showShorts) }
+    private var hasMiniPlayer: Bool { playerState.presentation == .miniPlayer }
 
     var body: some View {
-        // Observe each request so UIKit is notified when playback state changes.
-        let fullScreenRequest = playerState.playerCoverRequest
-        TabView(selection: Binding(
-            get: { selectedTab },
-            set: { newValue in
-                let newValue = newValue.resolved(hideShorts: !store.settings.showShorts)
-                guard newValue != selectedTab else { return }
-                iPocketTubeHaptics.shared.perform(.tabSelection)
-                selectedTab = newValue
-            }
-        )) {
-            ForEach(YTTab.visible(hideShorts: !store.settings.showShorts)) { tab in
-                NavigationStack {
-                    YTTabRoot(tab: tab, isSelected: tab == selectedTab, searchRequest: tab == selectedTab ? $searchRequest : .constant(0))
-                }
-                .tabItem { Label(tab.title, systemImage: tab.icon) }
-                .tag(tab)
-                .accessibilityIdentifier("tab.\(tab.rawValue)")
+        let transcripts = playerState.vm.russianTranscriptTranslation
+        TabView(selection: $selectedTab) {
+            ForEach(tabs) { tab in
+                YTTabRoot(tab: tab, isSelected: tab == selectedTab).tag(tab)
             }
         }
         .toolbar(.hidden, for: .tabBar)
         .safeAreaInset(edge: .bottom, spacing: 0) {
             VStack(spacing: 0) {
-                if showsCompactNowPlayingAccessory { globalMiniPlayer }
-                pwaTabBar
+                if hasMiniPlayer {
+                    MiniPlayerView {
+                        iPocketTubeHaptics.shared.perform(.contentSelection)
+                        playerState.expand()
+                    }
+                    .transition(.opacity)
+                }
+                tabBar
             }
             .background((selectedTab == .shorts ? Color.black : YTColor.background).ignoresSafeArea(edges: .bottom))
         }
-        .onChange(of: !store.settings.showShorts) { _, hidden in
-            selectedTab = selectedTab.resolved(hideShorts: hidden)
-        }
-        .environment(searchVM)
-        .onReceive(NotificationCenter.default.publisher(for: .navigateToSearch)) { _ in
-            searchRequest += 1
-        }
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: showsCompactNowPlayingAccessory)
-        .translationTask(playerState.vm.russianTranscriptTranslation.configuration) { session in
-            await playerState.vm.russianTranscriptTranslation.prepareTranslation(using: session)
-        }
-        .landscapePlayerCover(request: fullScreenRequest, dismissStore: playerState) { request in
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: hasMiniPlayer)
+        .onChange(of: store.settings.showShorts) { selectedTab = selectedTab.resolved(hideShorts: !store.settings.showShorts) }
+        .environment(search)
+        .environment(followed)
+        .translationTask(transcripts.configuration) { await transcripts.prepareTranslation(using: $0) }
+        .landscapePlayerCover(request: playerState.playerCoverRequest, dismissStore: playerState) { request in
             PlayerView(video: request.video, requestID: request.id)
-        }
-        // UI-testing only: invisible button that re-opens the deeplink video in the
-        // same session after stop() so testSecondOpenAfterStopPlays can verify the fix.
-        .overlay(alignment: .bottomLeading) {
-            let isUITesting = ProcessInfo.processInfo.arguments.contains("--uitesting")
-            let deeplinkArg = ProcessInfo.processInfo.arguments
-                .first(where: { $0.hasPrefix("--uitesting-deeplink-video=") })
-            let deeplinkID: String? = deeplinkArg.map {
-                let id = String($0.dropFirst("--uitesting-deeplink-video=".count))
-                return id.isEmpty ? nil : id
-            } ?? nil
-            if isUITesting, let id = deeplinkID,
-               playerState.presentation == .hidden {
-                Button {
-                    playerRouter.open(video: Video(id: id, title: "", channelTitle: ""), api: api)
-                } label: {
-                    Color.clear.frame(width: 44, height: 44)
-                }
-                .accessibilityIdentifier("uitesting.reopenDeeplinkVideoButton")
-            }
         }
     }
 
     /// Flat, equally spaced YouTube tab bar (not system glass tabs).
-    private var pwaTabBar: some View {
+    private var tabBar: some View {
         VStack(spacing: 0) {
             Rectangle().fill(YTColor.divider).frame(height: 0.5)
             HStack(spacing: 0) {
-                ForEach(YTTab.visible(hideShorts: !store.settings.showShorts)) { tab in
+                ForEach(tabs) { tab in
                     Button {
                         guard selectedTab != tab else {
                             // YouTube: re-tapping the open tab scrolls to top, then refreshes.
@@ -115,22 +86,7 @@ struct MainTabView: View {
         }
         .background(selectedTab == .shorts ? Color.black : YTColor.background)
         .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("navigation.pwaTabs")
-    }
-
-    /// YouTube keeps the mini player above the tab bar on every tab.
-    private var showsCompactNowPlayingAccessory: Bool {
-        playerState.presentation == .miniPlayer
-    }
-
-    @ViewBuilder private var globalMiniPlayer: some View {
-        if showsCompactNowPlayingAccessory {
-            MiniPlayerView {
-                iPocketTubeHaptics.shared.perform(.contentSelection)
-                playerState.expand()
-            }
-                .transition(.opacity)
-        }
+        .accessibilityIdentifier("navigation.tabs")
     }
 }
 #endif

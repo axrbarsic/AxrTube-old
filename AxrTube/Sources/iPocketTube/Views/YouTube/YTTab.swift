@@ -27,57 +27,53 @@ extension MobileAppTab {
     var icon: String { icon(selected: false) }
 }
 
-/// Root of one tab: YouTube top bar, the tab content and a pushed search screen.
+/// Одна вкладка: верхняя панель, содержимое и открытые поверх экраны.
 struct YTTabRoot: View {
     let tab: YTTab
     let isSelected: Bool
-    @Binding var searchRequest: Int
 
     @Environment(\.innerTubeAPI) private var api
-    @State private var showSearch = false
-    @State private var showSettings = false
-    @State private var channel: String?
+    @State private var path: [AppScreen] = []
 
     var body: some View {
-        VStack(spacing: 0) {
-            if tab != .shorts {
-                YTTopBar(
-                    onSearch: { showSearch = true },
-                    onSettings: tab == .you ? { showSettings = true } : nil
-                )
-            }
-            content
-        }
-        .background(tab == .shorts ? Color.black : YTColor.background)
-        .overlay(alignment: .topTrailing) {
-            if tab == .shorts {
-                Button { showSearch = true } label: {
-                    Image(systemName: "magnifyingglass")
-                        .font(.system(size: 20))
-                        .foregroundStyle(.white)
-                        .frame(width: 44, height: 44)
-                        .shadow(radius: 3)
+        NavigationStack(path: $path) {
+            VStack(spacing: 0) {
+                if tab != .shorts {
+                    YTTopBar(onSearch: { open(.search) }, onSettings: tab == .you ? { open(.section(.settings)) } : nil)
                 }
-                .padding(.trailing, 6)
-                .accessibilityLabel("Поиск")
+                content
             }
+            .background(tab == .shorts ? Color.black : YTColor.background)
+            .overlay(alignment: .topTrailing) { if tab == .shorts { shortsSearch } }
+            .toolbar(.hidden, for: .navigationBar)
+            .navigationDestination(for: AppScreen.self) { AppScreenView(screen: $0) }
         }
-        .toolbar(.hidden, for: .navigationBar)
-        .navigationDestination(isPresented: $showSearch) {
-            SearchView(onClose: { showSearch = false })
-        }
-        .navigationDestination(isPresented: $showSettings) {
-            YTSettingsView()
-        }
-        .navigationDestination(item: $channel) { id in
-            ChannelView(channelId: id, catalogContext: .standard)
-        }
-        .onChange(of: searchRequest) { _, _ in showSearch = true }
+        .environment(\.openScreen, open)
+        // Уведомление слышат все вкладки, а отвечает только та, что на экране.
         .onReceive(NotificationCenter.default.publisher(for: .openChannel)) { note in
-            // Only the visible tab navigates, so a channel never opens twice or off-screen.
             guard isSelected, let id = note.userInfo?["channelId"] as? String, !id.isEmpty else { return }
-            channel = id
+            open(.channel(id))
         }
+        .onReceive(NotificationCenter.default.publisher(for: .navigateToSearch)) { _ in
+            if isSelected { open(.search) }
+        }
+    }
+
+    /// Уже открытый экран второй раз поверх себя не ложится.
+    private func open(_ screen: AppScreen) {
+        if path.last != screen { path.append(screen) }
+    }
+
+    private var shortsSearch: some View {
+        Button { open(.search) } label: {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 20))
+                .foregroundStyle(.white)
+                .frame(width: 44, height: 44)
+                .shadow(radius: 3)
+        }
+        .padding(.trailing, 6)
+        .accessibilityLabel("Поиск")
     }
 
     @ViewBuilder private var content: some View {

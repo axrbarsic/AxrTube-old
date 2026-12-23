@@ -19,7 +19,7 @@ public struct RootView: View {
     public init() {}
 
     public var body: some View {
-        MainTabView()
+        MainTabView(api: api)
         .iPocketTubeScreenSurface()
         .foregroundColor(store.settings.appearance == .matrix ? YTColor.matrixBodyText : nil)
         .preferredColorScheme(store.settings.appearance.colorScheme)

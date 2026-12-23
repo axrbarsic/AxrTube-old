@@ -1,305 +1,74 @@
+import SwiftUI
 import UIKit
-import UniformTypeIdentifiers
 import iPocketTubeCore
-import os
 
-private let shareLog = Logger(subsystem: "com.void.ipockettube.app.shareextension", category: "Share")
-
-private enum ShareTheme {
-    static let accent = UIColor { traits in
-        traits.userInterfaceStyle == .dark
-            ? UIColor(red: 0.31, green: 1.00, blue: 0.58, alpha: 1)
-            : UIColor(red: 0.025, green: 0.43, blue: 0.225, alpha: 1)
-    }
-    static let accentForeground = UIColor { traits in
-        traits.userInterfaceStyle == .dark
-            ? UIColor(red: 0.00, green: 0.09, blue: 0.04, alpha: 1)
-            : .white
-    }
-    static let surface = UIColor { traits in
-        traits.userInterfaceStyle == .dark
-            ? UIColor(red: 0.010, green: 0.042, blue: 0.029, alpha: 1)
-            : UIColor(red: 0.953, green: 0.980, blue: 0.961, alpha: 1)
-    }
-    static let closeSurface = UIColor { traits in
-        traits.userInterfaceStyle == .dark
-            ? UIColor(red: 0.018, green: 0.068, blue: 0.044, alpha: 1)
-            : UIColor(red: 0.900, green: 0.958, blue: 0.918, alpha: 1)
-    }
-}
-
-/// A share sheet inspection is read-only. Only an explicit action button
-/// writes an intent to the App Group inbox.
+/// Окно «Поделиться». Пока не нажата кнопка, ничего не сохраняется и не отправляется.
 final class ShareViewController: UIViewController {
-    private static let appearanceKey = "axrtube_share_appearance"
-    private static let legacyAppearanceKey = "ipockettube_appearance"
-
-    enum Content {
-        case video(String)
-        case feed(URL)
-    }
-
-    var content: Content?
-    var extractionTask: Task<Void, Never>?
-    private var started = false
-    var finished = false
-    var submitted = false
-
-    // MARK: - UI
-
-    let spinner: UIActivityIndicatorView = {
-        let v = UIActivityIndicatorView(style: .medium)
-        v.translatesAutoresizingMaskIntoConstraints = false
-        return v
-    }()
-
-    let openButton: UIButton = {
-        var config = UIButton.Configuration.filled()
-        config.title = String(localized: "Open in AxrTube")
-        config.cornerStyle = .large
-        config.baseBackgroundColor = ShareTheme.accent
-        config.baseForegroundColor = ShareTheme.accentForeground
-        let b = UIButton(configuration: config)
-        b.translatesAutoresizingMaskIntoConstraints = false
-        return b
-    }()
-
-    let watchLaterButton: UIButton = {
-        var config = UIButton.Configuration.bordered()
-        config.title = String(localized: "Add to Watch Later")
-        config.cornerStyle = .large
-        config.baseForegroundColor = ShareTheme.accent
-        config.image = UIImage(
-            systemName: "clock.badge.plus",
-            withConfiguration: UIImage.SymbolConfiguration(scale: .small)
-        )
-        config.imagePadding = 6
-        let b = UIButton(configuration: config)
-        b.translatesAutoresizingMaskIntoConstraints = false
-        return b
-    }()
-
-    let addToQueueButton: UIButton = {
-        var config = UIButton.Configuration.bordered()
-        config.title = String(localized: "Add to Queue")
-        config.cornerStyle = .large
-        config.baseForegroundColor = ShareTheme.accent
-        config.image = UIImage(
-            systemName: "list.bullet.indent",
-            withConfiguration: UIImage.SymbolConfiguration(scale: .small)
-        )
-        config.imagePadding = 6
-        let b = UIButton(configuration: config)
-        b.translatesAutoresizingMaskIntoConstraints = false
-        return b
-    }()
-
-    let addToRSSButton: UIButton = {
-        var config = UIButton.Configuration.bordered()
-        config.title = String(localized: "Add to RSS Feeds")
-        config.cornerStyle = .large
-        config.baseForegroundColor = ShareTheme.accent
-        config.image = UIImage(
-            systemName: "dot.radiowaves.left.and.right",
-            withConfiguration: UIImage.SymbolConfiguration(scale: .small)
-        )
-        config.imagePadding = 6
-        let b = UIButton(configuration: config)
-        b.translatesAutoresizingMaskIntoConstraints = false
-        b.isHidden = true
-        return b
-    }()
-
-    let buttonStack: UIStackView = {
-        let sv = UIStackView()
-        sv.axis = .vertical
-        sv.spacing = 12
-        sv.translatesAutoresizingMaskIntoConstraints = false
-        sv.isHidden = true
-        return sv
-    }()
-
-    let statusLabel: UILabel = {
-        let l = UILabel()
-        l.text = String(localized: "Looking for video\u{2026}")
-        l.textColor = .secondaryLabel
-        l.font = .systemFont(ofSize: 15)
-        l.textAlignment = .center
-        l.translatesAutoresizingMaskIntoConstraints = false
-        return l
-    }()
-
-    private let titleLabel: UILabel = {
-        let l = UILabel()
-        l.text = "AxrTube"
-        l.font = .systemFont(ofSize: 17, weight: .semibold)
-        l.textColor = .label
-        l.translatesAutoresizingMaskIntoConstraints = false
-        return l
-    }()
-
-    private let closeButton: UIButton = {
-        // Adaptive close control matching the app's semantic surface.
-        let symCfg = UIImage.SymbolConfiguration(pointSize: 11, weight: .bold)
-        let xmark = UIImage(systemName: "xmark", withConfiguration: symCfg)
-        var cfg = UIButton.Configuration.plain()
-        cfg.image = xmark
-        cfg.baseForegroundColor = .secondaryLabel
-        cfg.background.backgroundColor = ShareTheme.closeSurface
-        cfg.background.cornerRadius = 15          // half of the 30 pt button size → perfect circle
-        cfg.contentInsets = .zero
-        let b = UIButton(configuration: cfg)
-        b.accessibilityLabel = String(localized: "Close")
-        b.translatesAutoresizingMaskIntoConstraints = false
-        return b
-    }()
-
-    private let headerDivider: UIView = {
-        let v = UIView()
-        v.backgroundColor = .separator
-        v.translatesAutoresizingMaskIntoConstraints = false
-        return v
-    }()
-
-    private let logDivider: UIView = {
-        let v = UIView()
-        v.backgroundColor = .separator
-        v.translatesAutoresizingMaskIntoConstraints = false
-        return v
-    }()
-
-    let logLabel: UILabel = {
-        let l = UILabel()
-        l.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
-        l.textColor = .tertiaryLabel
-        l.numberOfLines = 0
-        l.translatesAutoresizingMaskIntoConstraints = false
-        return l
-    }()
-
-    // MARK: - Lifecycle
+    private lazy var model = ShareModel(context: extensionContext)
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        applySavedAppearance()
-        view.backgroundColor = ShareTheme.surface
-        preferredContentSize = CGSize(width: view.bounds.width, height: 372)
+        // Тему приложение кладёт в общую папку: своих настроек у расширения нет.
+        let theme = UserDefaults(suiteName: ShareIntentInbox.appGroup)?.string(forKey: "axrtube_share_appearance")
+        overrideUserInterfaceStyle = switch theme.flatMap(AppSettings.Appearance.init) {
+        case .dark, .matrix: .dark
+        case .light: .light
+        case .system, nil: .unspecified
+        }
+        preferredContentSize = CGSize(width: view.bounds.width, height: 360)
 
-        buttonStack.addArrangedSubview(openButton)
-        buttonStack.addArrangedSubview(watchLaterButton)
-        buttonStack.addArrangedSubview(addToQueueButton)
-        buttonStack.addArrangedSubview(addToRSSButton)
-
-        view.addSubview(titleLabel)
-        view.addSubview(closeButton)
-        view.addSubview(headerDivider)
-        view.addSubview(spinner)
-        view.addSubview(statusLabel)
-        view.addSubview(buttonStack)
-        view.addSubview(logDivider)
-        view.addSubview(logLabel)
-
-        let dividerH = 1.0 / UIScreen.main.scale
-        NSLayoutConstraint.activate([
-            // Title bar
-            titleLabel.topAnchor.constraint(equalTo: view.topAnchor, constant: 14),
-            titleLabel.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-
-            closeButton.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
-            closeButton.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
-            closeButton.widthAnchor.constraint(equalToConstant: 30),
-            closeButton.heightAnchor.constraint(equalToConstant: 30),
-
-            // Header divider
-            headerDivider.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 12),
-            headerDivider.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            headerDivider.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            headerDivider.heightAnchor.constraint(equalToConstant: dividerH),
-
-            // Spinner — centred in the first-button zone while resolving
-            spinner.topAnchor.constraint(equalTo: headerDivider.bottomAnchor, constant: 52),
-            spinner.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-
-            // Status label (shown during resolution)
-            statusLabel.topAnchor.constraint(equalTo: spinner.bottomAnchor, constant: 8),
-            statusLabel.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-            statusLabel.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 24),
-            statusLabel.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -24),
-
-            // Button stack (shown after resolution)
-            buttonStack.topAnchor.constraint(equalTo: headerDivider.bottomAnchor, constant: 24),
-            buttonStack.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 24),
-            buttonStack.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -24),
-            openButton.heightAnchor.constraint(equalToConstant: 50),
-            watchLaterButton.heightAnchor.constraint(equalToConstant: 50),
-            addToQueueButton.heightAnchor.constraint(equalToConstant: 50),
-            addToRSSButton.heightAnchor.constraint(equalToConstant: 50),
-
-            // Log section divider
-            logDivider.topAnchor.constraint(equalTo: headerDivider.bottomAnchor, constant: 220),
-            logDivider.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            logDivider.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            logDivider.heightAnchor.constraint(equalToConstant: dividerH),
-
-            // Log label
-            logLabel.topAnchor.constraint(equalTo: logDivider.bottomAnchor, constant: 8),
-            logLabel.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16),
-            logLabel.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
-            logLabel.bottomAnchor.constraint(lessThanOrEqualTo: view.bottomAnchor, constant: -8),
-        ])
-
-        spinner.startAnimating()
-        openButton.accessibilityIdentifier = "share.open"
-        watchLaterButton.accessibilityIdentifier = "share.watchLater"
-        addToQueueButton.accessibilityIdentifier = "share.queue"
-        addToRSSButton.accessibilityIdentifier = "share.rss"
-        closeButton.accessibilityIdentifier = "share.close"
-        openButton.addTarget(self, action: #selector(openButtonTapped), for: .touchUpInside)
-        watchLaterButton.addTarget(self, action: #selector(watchLaterButtonTapped), for: .touchUpInside)
-        addToQueueButton.addTarget(self, action: #selector(addToQueueButtonTapped), for: .touchUpInside)
-        addToRSSButton.addTarget(self, action: #selector(addToRSSButtonTapped), for: .touchUpInside)
-        closeButton.addTarget(self, action: #selector(closeButtonTapped), for: .touchUpInside)
+        let panel = UIHostingController(rootView: SharePanel(model: model))
+        addChild(panel)
+        panel.view.frame = view.bounds
+        panel.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        view.addSubview(panel.view)
+        panel.didMove(toParent: self)
     }
+}
 
-    private func applySavedAppearance() {
-        guard let defaults = UserDefaults(suiteName: ShareIntentInbox.appGroup) else { return }
-        if let rawValue = defaults.string(forKey: Self.appearanceKey) {
-            switch AppSettings.Appearance(rawValue: rawValue) {
-            case .dark, .matrix: overrideUserInterfaceStyle = .dark
-            case .light: overrideUserInterfaceStyle = .light
-            case .system, nil: overrideUserInterfaceStyle = .unspecified
+private struct SharePanel: View {
+    let model: ShareModel
+    private let accent = Color(uiColor: UIColor { traits in
+        traits.userInterfaceStyle == .dark ? UIColor(red: 0.31, green: 1, blue: 0.58, alpha: 1)
+            : UIColor(red: 0.03, green: 0.43, blue: 0.23, alpha: 1)
+    })
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 12) {
+                switch model.content {
+                case .searching: ProgressView("Ищу видео…")
+                case .nothing:
+                    ContentUnavailableView("Здесь нет ролика YouTube", systemImage: "play.slash",
+                                           description: Text("Поделитесь ссылкой на ролик или канал."))
+                case .video(let id):
+                    button("Открыть в AxrTube", "play.fill", .openVideo, id).buttonStyle(.borderedProminent)
+                    button("Смотреть позже", "clock.badge.plus", .watchLater, id).buttonStyle(.bordered)
+                    button("Добавить в очередь", "text.line.last.and.arrowtriangle.forward", .enqueueVideo, id).buttonStyle(.bordered)
+                case .feed(let address):
+                    button("Добавить канал в RSS-ленты", "dot.radiowaves.left.and.right", .subscribeRSS, address).buttonStyle(.bordered)
+                }
+                if let note = model.note {
+                    Text(note).font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                }
             }
-            return
+            .controlSize(.large)
+            .padding(24)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .navigationTitle("AxrTube")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Закрыть", systemImage: "xmark", action: model.close) } }
         }
-        guard let rawValue = defaults.string(forKey: Self.legacyAppearanceKey),
-              let appearance = AppSettings.ThemeName.migrated(rawValue: rawValue)
-        else { return }
-        switch appearance {
-        case .matrix, .colorWashDark, .spatialDeck, .livingPoster, .prismRooms:
-            overrideUserInterfaceStyle = .dark
-        case .monochrome, .timeline, .colorWashLight, .signalMap:
-            overrideUserInterfaceStyle = .light
-        }
+        .tint(accent)
+        .task { await model.search() }
     }
 
-    override func viewDidAppear(_ animated: Bool) {
-        super.viewDidAppear(animated)
-        guard !started, !finished else { return }
-        started = true
-        extractionTask = Task { @MainActor [weak self] in
-            await self?.extractAndPrepare()
+    private func button(_ title: String, _ icon: String, _ kind: ShareIntentInbox.Kind, _ value: String) -> some View {
+        let isDone = model.done.contains(kind)
+        return Button { model.send(kind, value) } label: {
+            Label(isDone ? "Готово" : title, systemImage: isDone ? "checkmark" : icon).frame(maxWidth: .infinity)
         }
-    }
-
-    override func viewWillDisappear(_ animated: Bool) {
-        super.viewWillDisappear(animated)
-        if isBeingDismissed || navigationController?.isBeingDismissed == true {
-            extractionTask?.cancel()
-        }
-    }
-
-    @objc private func closeButtonTapped() {
-        iPocketTubeHaptics.shared.perform(.primaryAction)
-        finish()
+        .disabled(isDone)
+        .accessibilityIdentifier("share.\(kind.rawValue)")
     }
 }

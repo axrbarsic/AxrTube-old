@@ -10,13 +10,11 @@ struct YTYouView: View {
     @Environment(AuthService.self) private var auth
     @Environment(SettingsStore.self) private var store
     @Environment(PlayerRouter.self) private var playerRouter
-    @Environment(\.innerTubeAPI) private var api
+    @Environment(\.openScreen) private var openScreen
     @State private var showSignIn = false
     @State private var queueCount = 0
     @State private var history: FeedModel
     @State private var playlists: FeedModel
-    @State private var followed: FollowedChannelsModel
-    @State private var selectedPlaylist: Video?
 
     private struct HistoryRequest: Equatable {
         let auth: AuthSessionSnapshot
@@ -29,7 +27,6 @@ struct YTYouView: View {
     init(api: InnerTubeAPI) {
         _history = State(initialValue: FeedModel(.history, catalog: api))
         _playlists = State(initialValue: FeedModel(.playlists, catalog: api))
-        _followed = State(initialValue: FollowedChannelsModel(catalog: api))
     }
 
     var body: some View {
@@ -40,9 +37,9 @@ struct YTYouView: View {
                     .padding(.vertical, 14)
                 if auth.isSignedIn {
                     if historyEnabled {
-                        shelf("История", destination: .history, videos: history.videos, style: .video)
+                        shelf(.history, videos: history.videos, style: .video)
                     }
-                    shelf("Плейлисты", destination: .playlists, videos: playlists.videos, style: .playlist)
+                    shelf(.playlists, videos: playlists.videos, style: .playlist)
                 }
                 ForEach(Destination.accountEntries(signedIn: auth.isSignedIn).filter { historyEnabled || $0 != .history }, id: \.self) { profileRow($0) }
                 Divider().overlay(YTColor.divider).padding(.vertical, 6)
@@ -50,29 +47,6 @@ struct YTYouView: View {
             }
         }
         .background(YTColor.background)
-        .navigationDestination(for: Destination.self) { destination in
-            Group {
-                switch destination {
-                case .channels: YTChannelsView(followed).navigationTitle("Все подписки")
-                case .history: YTFeedView(.history, api: api).navigationTitle("История")
-                case .playlists: YTFeedView(.playlists, api: api).navigationTitle("Плейлисты")
-                case .watchLater: YTDownloadsView()
-                case .liked:
-                    PlaylistView(playlistId: "LL", playlistTitle: "Понравившиеся", api: api, catalogContext: .mediaLibrary)
-                case .queue:
-                    PlaylistView(playlistId: CurrentQueueStore.playlistID, playlistTitle: "Очередь", api: api, catalogContext: .mediaLibrary)
-                case .downloads: YTDownloadsView()
-                case .rssFeeds: RSSFeedsView().navigationTitle("RSS")
-                case .settings: YTSettingsView()
-                }
-            }
-            .toolbar(.visible, for: .navigationBar)
-            .navigationBarTitleDisplayMode(.inline)
-        }
-        .navigationDestination(item: $selectedPlaylist) { stub in
-            PlaylistView(playlistId: stub.id, playlistTitle: stub.title, api: api, catalogContext: .mediaLibrary)
-                .toolbar(.visible, for: .navigationBar)
-        }
         .sheet(isPresented: $showSignIn) { SignInView() }
         .task {
             let count = await CurrentQueueStore.shared.videos.count
@@ -133,12 +107,12 @@ struct YTYouView: View {
     private enum ShelfStyle { case video, playlist }
 
     @ViewBuilder
-    private func shelf(_ title: String, destination: Destination, videos: [Video], style: ShelfStyle) -> some View {
+    private func shelf(_ destination: Destination, videos: [Video], style: ShelfStyle) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text(title).font(.system(size: 20, weight: .bold))
+                Text(destination.title).font(.system(size: 20, weight: .bold))
                 Spacer()
-                NavigationLink(value: destination) {
+                NavigationLink(value: AppScreen.section(destination)) {
                     Text("Все")
                         .font(.system(size: 14, weight: .medium))
                         .padding(.horizontal, 12)
@@ -159,7 +133,7 @@ struct YTYouView: View {
                     LazyHStack(alignment: .top, spacing: 10) {
                         ForEach(videos.prefix(20)) { video in
                             Button {
-                                if style == .playlist { selectedPlaylist = video } else { playerRouter.open(video: video, api: api) }
+                                if style == .playlist { openScreen(.playlist(id: video.id, title: video.title)) } else { playerRouter.open(video: video) }
                             } label: { shelfTile(video) }
                             .buttonStyle(YTPressStyle())
                         }
@@ -197,29 +171,23 @@ struct YTYouView: View {
         return count > 0 ? "\(count)" : nil
     }
 
-    @ViewBuilder private func profileRow(_ destination: Destination) -> some View {
+    private func detail(_ destination: Destination) -> String? {
         switch destination {
-        case .channels: row(destination, "Все подписки", "person.2")
-        case .playlists: row(destination, "Плейлисты", "list.bullet.rectangle")
-        case .history: row(destination, "История", "clock.arrow.circlepath")
-        case .watchLater: row(destination, "Смотреть позже", "clock")
-        case .liked: row(destination, "Понравившиеся", "hand.thumbsup")
-        case .queue: row(destination, "Очередь", "text.line.first.and.arrowtriangle.forward", detail: queueCount > 0 ? String(queueCount) : nil)
-        case .downloads: row(destination, "Сохранённое", "bookmark", detail: downloadsDetail)
-        case .rssFeeds: row(destination, "RSS-ленты", "dot.radiowaves.left.and.right")
-        case .settings: row(destination, "Настройки", "gearshape")
+        case .queue: queueCount > 0 ? String(queueCount) : nil
+        case .downloads: downloadsDetail
+        default: nil
         }
     }
 
-    private func row(_ destination: Destination, _ title: String, _ icon: String, detail: String? = nil) -> some View {
-        NavigationLink(value: destination) {
+    private func profileRow(_ destination: Destination) -> some View {
+        NavigationLink(value: AppScreen.section(destination)) {
             HStack(spacing: 22) {
-                Image(systemName: icon)
+                Image(systemName: destination.icon)
                     .font(.system(size: 20))
                     .frame(width: 26)
-                Text(title).font(.system(size: 16))
+                Text(destination.title).font(.system(size: 16))
                 Spacer()
-                if let detail {
+                if let detail = detail(destination) {
                     Text(detail).font(.system(size: 14)).foregroundStyle(YTColor.secondaryText)
                 }
             }

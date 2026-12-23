@@ -7,7 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
-		03863DDC82B3DC452E915BF7 /* DownloadLiveActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = 46FAE8C7AB41057B392DF731 /* DownloadLiveActivity.swift */; };
+		03863DDC82B3DC452E915BF7 /* PlaybackWidgets.swift in Sources */ = {isa = PBXBuildFile; fileRef = 46FAE8C7AB41057B392DF731 /* PlaybackWidgets.swift */; };
 		06412259452CCFBF300F2D4B /* iPocketTube in Frameworks */ = {isa = PBXBuildFile; productRef = B8401470D9A590E7F3685830 /* iPocketTube */; };
 		494A17316084B602873D7C05 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = AE55B486AFD7F51FEF1874FF /* Assets.xcassets */; };
 		673C1D012F7F20340021583B /* Launch Screen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 673C1D002F7F20340021583B /* Launch Screen.storyboard */; platformFilter = ios; };
@@ -16,7 +16,7 @@
 		67E2B0B22FADFE59005F70E6 /* PlayerDoubleTapUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 67E2B0B12FADFE59005F70E6 /* PlayerDoubleTapUITests.swift */; };
 		7AECD855592A4E3EA60955D6 /* FallbackVideoPlaybackUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 29446E9C8CE04B2FBCDD8A2E /* FallbackVideoPlaybackUITests.swift */; };
 		AA01000000000000000000A4 /* ShareViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA01000000000000000000A1 /* ShareViewController.swift */; };
-		AA0100000000000000006F04 /* ShareViewController+Submit.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0100000000000000006F01 /* ShareViewController+Submit.swift */; };
+		AA0100000000000000006F04 /* ShareModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0100000000000000006F01 /* ShareModel.swift */; };
 		AA01000000000000000000A5 /* iPocketTubeCore in Frameworks */ = {isa = PBXBuildFile; productRef = AA01000000000000000000B1 /* iPocketTubeCore */; };
 		AA01000000000000000000A6 /* iPocketTubeShareExtension.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = AA01000000000000000000A3 /* iPocketTubeShareExtension.appex */; platformFilter = ios; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		AA01000000000000000000D2 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = AA01000000000000000000D1 /* PrivacyInfo.xcprivacy */; };
@@ -40,10 +40,6 @@
 		C1D2E3F4A5B6C7D8E9F0A1B2 /* PlayerNavigationUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2C3D4E5F6A7B8C9D0E1F2A3 /* PlayerNavigationUITests.swift */; };
 		CC4400000000000000004402 /* VideoCacheUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CC4400000000000000004401 /* VideoCacheUITests.swift */; };
 		CD550C82FB83F1B06A867F3F /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 161D597B9340722805A04592 /* Foundation.framework */; };
-		CC2480000000000000000001 /* Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = CC2480000000000000000010 /* Localizable.xcstrings */; };
-		CC2480000000000000000003 /* Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = CC2480000000000000000010 /* Localizable.xcstrings */; };
-		CC2480000000000000000004 /* Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = CC2480000000000000000010 /* Localizable.xcstrings */; };
-		CC2480000000000000000005 /* Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = CC2480000000000000000010 /* Localizable.xcstrings */; };
 		D9B2E782B8D7E9E750193022 /* iPocketTubeDownloadWidget.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 79E77E6DD18B12CA7A5341D0 /* iPocketTubeDownloadWidget.appex */; platformFilter = ios; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		DD2551477B9F9B6D89AE6FCB /* AppEntry.swift in Sources */ = {isa = PBXBuildFile; fileRef = 29356C9641042E3DA5F16175 /* AppEntry.swift */; };
 		F1CDC40190BFE18C52E5AD1B /* iPocketTubeCore in Frameworks */ = {isa = PBXBuildFile; productRef = 4D96747315A9E066D09F1F4E /* iPocketTubeCore */; };
@@ -104,7 +100,7 @@
 		161D597B9340722805A04592 /* Foundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Foundation.framework; path = Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS18.0.sdk/System/Library/Frameworks/Foundation.framework; sourceTree = DEVELOPER_DIR; };
 		29356C9641042E3DA5F16175 /* AppEntry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppEntry.swift; sourceTree = "<group>"; };
 		29446E9C8CE04B2FBCDD8A2E /* FallbackVideoPlaybackUITests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = FallbackVideoPlaybackUITests.swift; sourceTree = "<group>"; };
-		46FAE8C7AB41057B392DF731 /* DownloadLiveActivity.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DownloadLiveActivity.swift; sourceTree = "<group>"; };
+		46FAE8C7AB41057B392DF731 /* PlaybackWidgets.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PlaybackWidgets.swift; sourceTree = "<group>"; };
 		673C1D002F7F20340021583B /* Launch Screen.storyboard */ = {isa = PBXFileReference; lastKnownFileType = file.storyboard; path = "Launch Screen.storyboard"; sourceTree = "<group>"; };
 		67A5E7F32FB3932400C53D61 /* iPocketTubeSafariExtension.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = iPocketTubeSafariExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		67B1B1722FA5384E0059D847 /* VideoPlaybackRegressionUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VideoPlaybackRegressionUITests.swift; sourceTree = "<group>"; };
@@ -112,7 +108,7 @@
 		6ACA5CEA633CF065619F786C /* iPocketTube.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = iPocketTube.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		79E77E6DD18B12CA7A5341D0 /* iPocketTubeDownloadWidget.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = iPocketTubeDownloadWidget.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		AA01000000000000000000A1 /* ShareViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShareViewController.swift; sourceTree = "<group>"; };
-		AA0100000000000000006F01 /* ShareViewController+Submit.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ShareViewController+Submit.swift"; sourceTree = "<group>"; };
+		AA0100000000000000006F01 /* ShareModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShareModel.swift; sourceTree = "<group>"; };
 		AA01000000000000000000A2 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		AA01000000000000000000A3 /* iPocketTubeShareExtension.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = iPocketTubeShareExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		AA01000000000000000000C1 /* iPocketTubeApp.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = iPocketTubeApp.entitlements; sourceTree = "<group>"; };
@@ -139,7 +135,6 @@
 		B2C3D4E5F6A7B8C9D0E1F2A3 /* PlayerNavigationUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlayerNavigationUITests.swift; sourceTree = "<group>"; };
 		B7482B081D440A26079AA9BC /* iPocketTube */ = {isa = PBXFileReference; lastKnownFileType = folder; name = iPocketTube; path = ../AxrTube; sourceTree = SOURCE_ROOT; };
 		CA34C2AD8A70726C11C5F851 /* Info.plist */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
-		CC2480000000000000000010 /* Localizable.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; name = Localizable.xcstrings; path = ../AxrTube/Sources/iPocketTube/Localizable.xcstrings; sourceTree = SOURCE_ROOT; };
 		CC4400000000000000004401 /* VideoCacheUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VideoCacheUITests.swift; sourceTree = "<group>"; };
 		DA3810E40296738F4C5E0B95 /* iPocketTubeUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = iPocketTubeUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		RS000000000000000000001A /* RSSFeedsUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RSSFeedsUITests.swift; sourceTree = "<group>"; };
@@ -208,7 +203,6 @@
 		10B1F40F599FC1A0781AF6D9 = {
 			isa = PBXGroup;
 			children = (
-				CC2480000000000000000010 /* Localizable.xcstrings */,
 				D1E07E1C2FBB3A95D6BDC0EF /* Packages */,
 				32582044D5D706C4EC49DA00 /* iPocketTubeApp */,
 				9084B7F6DD70E282DD4342A7 /* Sources */,
@@ -266,7 +260,7 @@
 		3A6CBA986681DD6D6BBFD4EA /* iPocketTubeDownloadWidget */ = {
 			isa = PBXGroup;
 			children = (
-				46FAE8C7AB41057B392DF731 /* DownloadLiveActivity.swift */,
+				46FAE8C7AB41057B392DF731 /* PlaybackWidgets.swift */,
 				CA34C2AD8A70726C11C5F851 /* Info.plist */,
 			);
 			path = iPocketTubeDownloadWidget;
@@ -314,7 +308,7 @@
 			isa = PBXGroup;
 			children = (
 				AA01000000000000000000A1 /* ShareViewController.swift */,
-				AA0100000000000000006F01 /* ShareViewController+Submit.swift */,
+				AA0100000000000000006F01 /* ShareModel.swift */,
 				AA01000000000000000000A2 /* Info.plist */,
 				AA01000000000000000000C2 /* iPocketTubeShareExtension.entitlements */,
 			);
@@ -454,26 +448,11 @@
 				};
 			};
 			buildConfigurationList = 0B664A7C4FCE77DC38FBE17B /* Build configuration list for PBXProject "iPocketTubeApp" */;
-			developmentRegion = en;
+			developmentRegion = ru;
 			hasScannedForEncodings = 0;
 			knownRegions = (
 				Base,
-				en,
-				ar,
-				de,
-				es,
-				fr,
-				hi,
-				hr,
-				id,
-				it,
-				ja,
-				ko,
-				"pt-BR",
 				ru,
-				sr,
-				tr,
-				"zh-Hans",
 			);
 			mainGroup = 10B1F40F599FC1A0781AF6D9;
 			minimizedProjectReferenceProxies = 1;
@@ -499,7 +478,6 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				CC2480000000000000000001 /* Localizable.xcstrings in Resources */,
 				673C1D012F7F20340021583B /* Launch Screen.storyboard in Resources */,
 				494A17316084B602873D7C05 /* Assets.xcassets in Resources */,
 				AA01000000000000000000D2 /* PrivacyInfo.xcprivacy in Resources */,
@@ -510,7 +488,6 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				CC2480000000000000000003 /* Localizable.xcstrings in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -518,7 +495,6 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				CC2480000000000000000005 /* Localizable.xcstrings in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -526,7 +502,6 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				CC2480000000000000000004 /* Localizable.xcstrings in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -545,7 +520,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				AA01000000000000000000A4 /* ShareViewController.swift in Sources */,
-				AA0100000000000000006F04 /* ShareViewController+Submit.swift in Sources */,
+				AA0100000000000000006F04 /* ShareModel.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -594,7 +569,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				03863DDC82B3DC452E915BF7 /* DownloadLiveActivity.swift in Sources */,
+				03863DDC82B3DC452E915BF7 /* PlaybackWidgets.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

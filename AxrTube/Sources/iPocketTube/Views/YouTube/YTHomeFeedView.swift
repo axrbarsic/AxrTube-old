@@ -5,7 +5,6 @@ import iPocketTubeCore
 /// Home renders topic chips, service-ranked video cards and a Shorts shelf.
 struct YTHomeFeedView: View {
     @State private var model: YouTubeHomeFeedModel
-    @State private var selectedPlaylist: Video?
     @State private var shorts: ShortsLaunch?
     @State private var isAtTop = true
     @State private var isVisible = false
@@ -15,6 +14,7 @@ struct YTHomeFeedView: View {
     @Environment(SettingsStore.self) private var store
     @Environment(PlayerRouter.self) private var playerRouter
     @Environment(\.innerTubeAPI) private var api
+    @Environment(\.openScreen) private var openScreen
     @Environment(\.scenePhase) private var scenePhase
 
     private static let topID = "home.top"
@@ -57,13 +57,7 @@ struct YTHomeFeedView: View {
             }
         }
         .background(YTColor.background)
-        .navigationDestination(item: $selectedPlaylist) { stub in
-            PlaylistView(playlistId: stub.id, playlistTitle: stub.title, api: api, catalogContext: .mediaLibrary)
-        }
-        .fullScreenCover(item: $shorts) { launch in
-            YTShortsPager(videos: launch.videos, startID: launch.startID, onClose: { shorts = nil })
-                .ignoresSafeArea()
-        }
+        .shortsPlayer($shorts)
         .task(id: auth.authSnapshot) {
             await model.applyAuthSnapshot(auth.authSnapshot)
         }
@@ -218,9 +212,9 @@ struct YTHomeFeedView: View {
 
     private func open(_ video: Video) {
         if video.playlistId == video.id {
-            selectedPlaylist = video
+            openScreen(.playlist(id: video.id, title: video.title))
         } else {
-            playerRouter.open(video: video, api: api)
+            playerRouter.open(video: video)
         }
     }
 }

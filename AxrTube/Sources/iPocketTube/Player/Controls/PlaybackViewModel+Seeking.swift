@@ -114,7 +114,7 @@ extension PlaybackViewModel {
                                                                   duration: duration)
             synchronizePlaybackTimeFromPlayer(reason: "seek completed")
         } else if !repairLocalTransport(item, seekTo: target), playbackSceneState == .active {
-            toastMessage = String(localized: "Couldn’t jump to that position. Try again.", bundle: .module)
+            toastMessage = "Не удалось перемотать. Попробуйте ещё раз."
         }
     }
 }

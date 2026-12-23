@@ -15,16 +15,15 @@ public enum APIError: LocalizedError {
 
     public var errorDescription: String? {
         switch self {
-        case .httpError(let code): "HTTP error \(code)"
-        case .decodingError(let detail): "Decoding error: \(detail)"
-        case .invalidURL(let endpoint): "Could not build URL for endpoint: \(endpoint)"
+        case .httpError(let code): "Сервер ответил ошибкой \(code)."
+        case .decodingError(let detail): "Непонятный ответ YouTube: \(detail)"
+        case .invalidURL(let endpoint): "Неверный адрес запроса: \(endpoint)"
         case .unavailable(let reason), .regionRestricted(let reason): reason
-        case .notAuthenticated: "You are not signed in"
-        case .signInRequired: "This video requires sign in to watch."
-        case .ageRestricted: "This video requires age verification."
+        case .notAuthenticated: "Вы не вошли в аккаунт."
+        case .signInRequired: "Чтобы посмотреть этот ролик, войдите в аккаунт."
+        case .ageRestricted: "Ролик доступен только после проверки возраста."
         case .ipBlocked:
-            "YouTube is temporarily blocking this network. "
-                + "Disable your VPN, try a different VPN server, or wait a few minutes and retry."
+            "YouTube временно не пускает эту сеть. Выключите VPN, смените сервер или подождите несколько минут."
         }
     }
 }

@@ -1,33 +1,38 @@
 import Foundation
 
+/// Одно из условий поиска; первый вариант ничего не ограничивает.
+public protocol SearchOption: CaseIterable, Hashable, Sendable {
+    var label: String { get }
+}
+
 /// Условия поиска. YouTube принимает их одной строкой: это сообщение protobuf в base64.
 /// Числа в перечислениях и номера полей заданы YouTube, ноль означает «не задано».
 public struct SearchFilter: Sendable, Equatable {
-    public enum SortOrder: Int, CaseIterable, Sendable {
+    public enum SortOrder: Int, SearchOption {
         case relevance, rating, uploadDate, viewCount
 
-        public var label: String { ["Relevance", "Rating", "Upload date", "View count"][rawValue] }
+        public var label: String { ["По актуальности", "По рейтингу", "По дате", "По просмотрам"][rawValue] }
     }
 
-    public enum UploadDate: Int, CaseIterable, Sendable {
+    public enum UploadDate: Int, SearchOption {
         case anytime, lastHour, today, thisWeek, thisMonth, thisYear
 
         public var label: String {
-            ["Anytime", "Last hour", "Today", "This week", "This month", "This year"][rawValue]
+            ["За всё время", "За час", "Сегодня", "За неделю", "За месяц", "За год"][rawValue]
         }
     }
 
-    public enum VideoType: Int, CaseIterable, Sendable {
+    public enum VideoType: Int, SearchOption {
         case any, video, channel, playlist, movie
 
-        public var label: String { ["Any type", "Video", "Channel", "Playlist", "Movie"][rawValue] }
+        public var label: String { ["Любой", "Видео", "Канал", "Плейлист", "Фильм"][rawValue] }
     }
 
-    public enum Duration: Int, CaseIterable, Sendable {
+    public enum Duration: Int, SearchOption {
         case any, short, medium, long
 
         public var label: String {
-            ["Any duration", "Under 4 minutes", "4 – 20 minutes", "Over 20 minutes"][rawValue]
+            ["Любая", "До 4 минут", "От 4 до 20 минут", "Больше 20 минут"][rawValue]
         }
     }
 

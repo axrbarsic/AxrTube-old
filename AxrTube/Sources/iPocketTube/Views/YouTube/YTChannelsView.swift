@@ -5,11 +5,9 @@ import iPocketTubeCore
 /// Все подписки списком, закреплённые сверху. Гость видит каналы этого устройства.
 struct YTChannelsView: View {
     @Environment(AuthService.self) private var auth
-    @State private var model: FollowedChannelsModel
+    @Environment(FollowedChannelsModel.self) private var model
+    @Environment(\.openScreen) private var openScreen
     @State private var pins = PinnedChannelStore.shared
-    @State private var channel: String?
-
-    init(_ model: FollowedChannelsModel) { _model = State(initialValue: model) }
 
     private var channels: [Channel] { pins.orderedChannels(model.channels) }
 
@@ -48,9 +46,6 @@ struct YTChannelsView: View {
         .background(YTColor.background)
         .refreshable { await model.refresh() }
         .task(id: auth.authSnapshot) { await model.open(as: auth.authSnapshot) }
-        .navigationDestination(item: $channel) { id in
-            ChannelView(channelId: id, catalogContext: .mediaLibrary)
-        }
         .accessibilityIdentifier("subscriptions.channels")
     }
 
@@ -60,7 +55,7 @@ struct YTChannelsView: View {
             ForEach(items) { item in
                 HStack(spacing: 8) {
                     Button {
-                        channel = item.id
+                        openScreen(.channel(item.id, .mediaLibrary))
                     } label: {
                         Text(item.title.isEmpty ? "Канал" : item.title)
                             .multilineTextAlignment(.leading)

@@ -19,22 +19,19 @@ private extension SubscriptionFeedFilter {
 /// they follow on this device.
 struct YTSubscriptionsView: View {
     @State private var feed: FeedModel
-    @State private var followed: FollowedChannelsModel
     @State private var filter: SubscriptionFeedFilter = .all
-    @State private var showAllChannels = false
-    @State private var channel: String?
     @State private var shorts: ShortsLaunch?
     @State private var isAtTop = true
+    @Environment(FollowedChannelsModel.self) private var followed
     @Environment(AuthService.self) private var auth
     @Environment(SettingsStore.self) private var store
     @Environment(PlayerRouter.self) private var playerRouter
-    @Environment(\.innerTubeAPI) private var api
+    @Environment(\.openScreen) private var openScreen
 
     private static let topID = "subs.top"
 
     init(api: InnerTubeAPI) {
         _feed = State(initialValue: FeedModel(.subscriptions, catalog: api))
-        _followed = State(initialValue: FollowedChannelsModel(catalog: api))
     }
 
     var body: some View {
@@ -57,17 +54,7 @@ struct YTSubscriptionsView: View {
             }
         }
         .background(YTColor.background)
-        .navigationDestination(isPresented: $showAllChannels) {
-            YTChannelsView(followed).navigationTitle("Все подписки")
-                .toolbar(.visible, for: .navigationBar)
-        }
-        .navigationDestination(item: $channel) { id in
-            ChannelView(channelId: id, catalogContext: .mediaLibrary)
-        }
-        .fullScreenCover(item: $shorts) { launch in
-            YTShortsPager(videos: launch.videos, startID: launch.startID, onClose: { shorts = nil })
-                .ignoresSafeArea()
-        }
+        .shortsPlayer($shorts)
         .task(id: auth.authSnapshot) {
             async let videos: Void = feed.open(as: auth.authSnapshot)
             async let channels: Void = followed.open(as: auth.authSnapshot)
@@ -90,7 +77,7 @@ struct YTSubscriptionsView: View {
                 ScrollView(.horizontal, showsIndicators: false) {
                     LazyHStack(alignment: .top, spacing: 14) {
                         ForEach(channels) { item in
-                            Button { channel = item.id } label: {
+                            Button { openScreen(.channel(item.id, .mediaLibrary)) } label: {
                                 VStack(spacing: 6) {
                                     CachedRemoteImage(url: item.thumbnailURL) { image in
                                         Image(uiImage: image).resizable().scaledToFill()
@@ -111,7 +98,7 @@ struct YTSubscriptionsView: View {
                     }
                     .padding(.leading, 12)
                 }
-                Button("Все") { showAllChannels = true }
+                Button("Все") { openScreen(.section(.channels)) }
                     .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(YTColor.accent)
                     .padding(.horizontal, 14)
@@ -168,7 +155,7 @@ struct YTSubscriptionsView: View {
                 YTShortsShelf(videos: items) { video in shorts = ShortsLaunch(videos: items, startID: video.id) }
             } else {
                 ForEach(items) { video in
-                    YTVideoCard(video: video, onSelect: { playerRouter.open(video: video, api: api) })
+                    YTVideoCard(video: video, onSelect: { playerRouter.open(video: video) })
                         .onAppear {
                             if video.id == items.last?.id, feed.error == nil { feed.loadMore() }
                         }

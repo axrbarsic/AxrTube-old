@@ -6,7 +6,7 @@
   "testTargets" : [
     {
       "target" : {
-        "containerPath" : "container:AxrTube.xcodeproj",
+        "containerPath" : "container:AxrTubeApp.xcodeproj",
         "identifier" : "01FDF11F21C61CCEDABD56DD",
         "name" : "AxrTubeUITests"
       }

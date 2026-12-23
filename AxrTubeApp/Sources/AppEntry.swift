@@ -45,7 +45,6 @@ private final class AppParts {
 
     init() {
         PlaybackMetricsMonitor.start()
-        StorageRename.run()
         (api, account, settings) = (InnerTubeAPI(), AuthService(), SettingsStore())
         player = PlayerStateStore(api: api, settingsStore: settings)
         let router = PlayerRouter(playerState: player, settingsStore: settings)

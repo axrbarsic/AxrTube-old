@@ -1,10 +1,9 @@
+#if os(iOS)
 import SwiftUI
 import AVFoundation
 import AVKit
 import iPocketTubeCore
-#if canImport(UIKit)
 import UIKit
-#endif
 
 private let controlsLog = CrashlyticsLogger(category: "Player")
 
@@ -22,25 +21,16 @@ struct PlayerControlsOverlay: View {
     @Binding var showMoreMenu: Bool
     @Binding var channelDestination: ChannelDestination?
 
-    #if os(iOS)
     @Binding var pipController: AVPictureInPictureController?
     @Binding var isPiPActive: Bool
     @Binding var isLandscapeLocked: Bool
     @Environment(PlayerStateStore.self) private var playerState
     var vm: PlaybackViewModel { playerState.vm }
-    #else
-    let vm: PlaybackViewModel
-    #endif
-    #if !os(tvOS)
     @Binding var showQualityPicker: Bool
     @Binding var showSpeedPicker: Bool
     @Binding var showAudioTrackPicker: Bool
     @Binding var showSleepTimerPicker: Bool
     @Binding var showTranscript: Bool
-    #endif
-    #if os(tvOS)
-    @Binding var highlightedControl: PlayerView.TVPlayerControl?
-    #endif
     @Environment(SettingsStore.self) var store
     @Environment(\.dismiss) var dismiss
     var body: some View {
@@ -49,11 +39,7 @@ struct PlayerControlsOverlay: View {
             HStack {
                 Button {
                     iPocketTubeHaptics.shared.perform(.primaryAction)
-                    #if os(iOS)
                     if store.settings.miniPlayerEnabled { playerState.minimize() } else { playerState.stop() }
-                    #else
-                    vm.stop(); withAnimation(.none) { dismiss() }
-                    #endif
                 } label: {
                     Image(systemName: AppSymbol.chevronLeft)
                         .font(.title2)
@@ -63,12 +49,6 @@ struct PlayerControlsOverlay: View {
                         .clipShape(Circle())
                 }
                 .accessibilityIdentifier("player.backButton")
-                #if os(tvOS)
-                .buttonStyle(.plain)
-                .scaleEffect(highlightedControl == .back ? 1.5 : 1.0)
-                .shadow(color: highlightedControl == .back ? .white.opacity(0.85) : .clear, radius: 12)
-                .animation(.easeInOut(duration: 0.15), value: highlightedControl)
-                #endif
                 VStack(alignment: .leading, spacing: 2) {
                     Text(vm.playerInfo?.video.title ?? video.title)
                         .font(.headline)
@@ -80,7 +60,6 @@ struct PlayerControlsOverlay: View {
                     Button {
                         guard let cid = channelId, !cid.isEmpty else { return }
                         iPocketTubeHaptics.shared.perform(.channelSelection)
-                        #if os(iOS)
                         // PlayerView is presented via fullScreenCover — there is no
                         // NavigationStack, so setting channelDestination is a no-op.
                         // Post the shared notification instead (same path as VideoCardView),
@@ -91,28 +70,17 @@ struct PlayerControlsOverlay: View {
                             userInfo: ["channelId": cid]
                         )
                         dismiss()
-                        #else
-                        channelDestination = ChannelDestination(channelId: cid)
-                        #endif
                     } label: {
                         Text(channelTitle)
                             .font(.subheadline)
                             .foregroundStyle(.white.opacity(0.8))
                             .lineLimit(1)
                     }
-                    #if os(tvOS)
                     .buttonStyle(.plain)
-                    .scaleEffect(highlightedControl == .channel ? 1.5 : 1.0)
-                    .shadow(color: highlightedControl == .channel ? .white.opacity(0.85) : .clear, radius: 12)
-                    .animation(.easeInOut(duration: 0.15), value: highlightedControl)
-                    #else
-                    .buttonStyle(.plain)
-                    #endif
                     .accessibilityIdentifier("player.channelName")
                     .disabled(channelId == nil || channelId?.isEmpty == true)
                 }
                 Spacer()
-                #if os(iOS)
                 // Picture-in-Picture button — shown when PiP is enabled in settings and supported on this device
                 if store.settings.pipEnabled, let pip = pipController {
                     Button {
@@ -137,7 +105,6 @@ struct PlayerControlsOverlay: View {
                 AirPlayRoutePickerView()
                     .frame(width: 40, height: 40)
                     .accessibilityIdentifier("player.airPlayButton")
-                #endif
                 // Share / Download menu
                 Button {
                     iPocketTubeHaptics.shared.perform(.primaryAction)
@@ -152,43 +119,20 @@ struct PlayerControlsOverlay: View {
                         .clipShape(Circle())
                 }
                 .accessibilityIdentifier("player.moreButton")
-                #if os(tvOS)
                 .buttonStyle(.plain)
-                .scaleEffect(highlightedControl == .more ? 1.5 : 1.0)
-                .shadow(color: highlightedControl == .more ? .white.opacity(0.85) : .clear, radius: 12)
-                .animation(.easeInOut(duration: 0.15), value: highlightedControl)
-                #else
-                .buttonStyle(.plain)
-                #endif
             }
             .padding(.horizontal, 20)
-            #if os(tvOS)
-            .padding(.top, 0)
-            #else
             .padding(.top, max(safeAreaInsets.top, 20))
-            #endif
 
             Spacer()
 
             // Centre: rewind / play-pause / forward
             HStack(spacing: 40) {
-                #if os(tvOS)
-                seekButton(symbol: "gobackward.\(store.settings.seekBackSeconds)",
-                           seconds: -Double(store.settings.seekBackSeconds),
-                           tvHighlighted: highlightedControl == .seekBack)
-                #else
                 seekButton(symbol: "gobackward.\(store.settings.seekBackSeconds)",
                            seconds: -Double(store.settings.seekBackSeconds))
-                #endif
                 playPauseButton
-                #if os(tvOS)
-                seekButton(symbol: "goforward.\(store.settings.seekForwardSeconds)",
-                           seconds: Double(store.settings.seekForwardSeconds),
-                           tvHighlighted: highlightedControl == .seekForward)
-                #else
                 seekButton(symbol: "goforward.\(store.settings.seekForwardSeconds)",
                            seconds: Double(store.settings.seekForwardSeconds))
-                #endif
             }
             .disabled(vm.isLoading)
             .opacity(vm.isLoading ? 0.3 : 1)
@@ -208,9 +152,7 @@ struct PlayerControlsOverlay: View {
                         .animation(.easeInOut(duration: 0.2), value: chapter.title)
                 }
                 progressBar
-                #if !os(tvOS)
                 quickAccessButtonRow
-                #endif
                 HStack {
                     // Previous video button
                     Button {
@@ -220,19 +162,11 @@ struct PlayerControlsOverlay: View {
                         Image(systemName: AppSymbol.previousTrack)
                             .font(.system(size: 18 * controlScale))
                             .foregroundStyle(vm.hasPrevious && !vm.isLoading ? .white : .white.opacity(0.3))
-                            #if os(iOS)
                             .padding(8)
                             .background(.black.opacity(0.4))
                             .clipShape(Circle())
-                            #endif
                     }
                     .buttonStyle(.plain)
-                    #if os(tvOS)
-                    .focusable(false)
-                    .scaleEffect(highlightedControl == .prevVideo ? 1.55 : 1.0)
-                    .shadow(color: highlightedControl == .prevVideo ? .white.opacity(0.85) : .clear, radius: 14)
-                    .animation(.easeInOut(duration: 0.15), value: highlightedControl)
-                    #endif
                     .disabled(!vm.hasPrevious || vm.isLoading)
                     .accessibilityIdentifier("player.prevBtn")
 
@@ -247,17 +181,10 @@ struct PlayerControlsOverlay: View {
                                 .foregroundStyle(vm.hasPreviousChapter && !vm.isLoading ? .white : .white.opacity(0.3))
                         }
                         .buttonStyle(.plain)
-                        #if os(tvOS)
-                        .focusable(false)
-                        .scaleEffect(highlightedControl == .prevChapter ? 1.55 : 1.0)
-                        .shadow(color: highlightedControl == .prevChapter ? .white.opacity(0.85) : .clear, radius: 14)
-                        .animation(.easeInOut(duration: 0.15), value: highlightedControl)
-                        #endif
                         .disabled(!vm.hasPreviousChapter || vm.isLoading)
                         .accessibilityIdentifier("player.prevChapterBtn")
                     }
 
-                    #if !os(tvOS)
                     Text(formatDuration(vm.currentTime))
                         .padding(.leading, 6)
                         .accessibilityIdentifier("player.currentTimeLabel")
@@ -265,9 +192,6 @@ struct PlayerControlsOverlay: View {
                     Text(formatDuration(vm.duration))
                         .padding(.trailing, 6)
                         .accessibilityIdentifier("player.durationLabel")
-                    #else
-                    Spacer()
-                    #endif
 
                     // Next chapter button — only present when the video has chapters
                     if !vm.chapters.isEmpty {
@@ -280,17 +204,10 @@ struct PlayerControlsOverlay: View {
                                 .foregroundStyle(vm.hasNextChapter && !vm.isLoading ? .white : .white.opacity(0.3))
                         }
                         .buttonStyle(.plain)
-                        #if os(tvOS)
-                        .focusable(false)
-                        .scaleEffect(highlightedControl == .nextChapter ? 1.55 : 1.0)
-                        .shadow(color: highlightedControl == .nextChapter ? .white.opacity(0.85) : .clear, radius: 14)
-                        .animation(.easeInOut(duration: 0.15), value: highlightedControl)
-                        #endif
                         .disabled(!vm.hasNextChapter || vm.isLoading)
                         .accessibilityIdentifier("player.nextChapterBtn")
                     }
 
-                    #if os(iOS)
                     // Landscape lock button
                     Button {
                         iPocketTubeHaptics.shared.perform(.settingsToggle)
@@ -306,8 +223,6 @@ struct PlayerControlsOverlay: View {
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("player.landscapeLockButton")
 
-                    #endif
-
                     // Next video button
                     Button {
                         iPocketTubeHaptics.shared.perform(.playbackTransport)
@@ -316,29 +231,17 @@ struct PlayerControlsOverlay: View {
                         Image(systemName: AppSymbol.nextTrack)
                             .font(.system(size: 18 * controlScale))
                             .foregroundStyle(vm.hasNext ? .white : .white.opacity(0.3))
-                            #if os(iOS)
                             .padding(8)
                             .background(.black.opacity(0.4))
                             .clipShape(Circle())
-                            #endif
                     }
                     .buttonStyle(.plain)
-                    #if os(tvOS)
-                    .focusable(false)
-                    .scaleEffect(highlightedControl == .nextVideo ? 1.55 : 1.0)
-                    .shadow(color: highlightedControl == .nextVideo ? .white.opacity(0.85) : .clear, radius: 14)
-                    .animation(.easeInOut(duration: 0.15), value: highlightedControl)
-                    #endif
                     .disabled(!vm.hasNext)
                     .accessibilityIdentifier("player.nextBtn")
                 }
                 .font(.caption)
                 .foregroundStyle(.white.opacity(0.8))
-                #if os(tvOS)
-                .padding(.horizontal, 40)
-                #else
                 .padding(.horizontal, 20)
-                #endif
             }
             .padding(.bottom, 20)
         }
@@ -354,10 +257,6 @@ struct PlayerControlsOverlay: View {
                 vm.toggleControls()
             }
         )
-        #if os(tvOS)
-        // Controls overlay is not a focus section — the outer view handles all input.
-        .onTapGesture { vm.toggleControls() }
-        #endif
     }
 }
 
@@ -378,24 +277,14 @@ extension PlayerControlsOverlay {
                 .renderingMode(.original)
                 .font(.system(size: 42 * controlScale))
                 .foregroundStyle(.white)
-                #if !os(tvOS)
                 .padding(12)
-                #endif
         }
         .buttonStyle(.plain)
         .iPocketTubeEDRPressEffect(
             enabled: store.settings.experimentalEDRPressGlowEnabled,
             cornerRadius: 32 * controlScale
         )
-        #if !os(tvOS)
         .contentShape(Rectangle())
-        #endif
-        #if os(tvOS)
-        .focusable(false)
-        .scaleEffect(highlightedControl == .playPause ? 1.6 : 1.0)
-        .shadow(color: highlightedControl == .playPause ? .white.opacity(0.65) : .clear, radius: 8)
-        .animation(.easeInOut(duration: 0.15), value: highlightedControl)
-        #endif
         .accessibilityIdentifier("player.playPauseButton")
     }
 
@@ -412,30 +301,16 @@ extension PlayerControlsOverlay {
                 .renderingMode(.original)
                 .font(.system(size: 28 * controlScale))
                 .foregroundStyle(.white)
-                #if !os(tvOS)
                 .padding(12)
-                #endif
         }
         .buttonStyle(.plain)
-        #if !os(tvOS)
         .contentShape(Rectangle())
-        #endif
-        #if os(tvOS)
-        .focusable(false)
-        .scaleEffect(tvHighlighted ? 1.55 : 1.0)
-        .shadow(color: tvHighlighted ? .white.opacity(0.6) : .clear, radius: 7)
-        .animation(.easeInOut(duration: 0.15), value: tvHighlighted)
-        #endif
     }
 
     // MARK: - Progress bar
 
     var progressBar: some View {
-        #if os(tvOS)
-        tvProgressBar
-        #else
         iosProgressBar
-        #endif
     }
 
     var iosProgressBar: some View {
@@ -516,7 +391,6 @@ extension PlayerControlsOverlay {
                 .frame(height: 28)
             }
             .contentShape(Rectangle())
-            #if !os(tvOS)
             // highPriorityGesture on the full VStack (tooltip + track, 60 pt total)
             // ensures the seek-bar drag beats any child-view tap gestures (e.g.
             // chapter-marker hit areas) and activates even when the touch lands on
@@ -533,7 +407,6 @@ extension PlayerControlsOverlay {
                         vm.commitScrub()
                     }
             )
-            #endif
         }
         .frame(height: 60)
         .accessibilityIdentifier("player.progressBar")
@@ -590,32 +463,6 @@ extension PlayerView {
 
     // MARK: - Slide transition
 
-    /// Animates the current content off-screen in `direction` (-1 = left, +1 = right),
-    /// runs `action` to load the next/previous video, then slides the new content in
-    /// from the opposite side.
-    func performHorizontalTransition(direction: CGFloat, screenWidth: CGFloat, action: @escaping () -> Void) {
-        // Set the re-entry guard synchronously so any concurrent gesture event
-        // arriving before the Task runs still sees isTransitioning == true.
-        isTransitioning = true
-        // Defer ALL SwiftUI state mutations (incl. the initial slide-out animation)
-        // into the async Task so none of them execute synchronously inside UIKit's
-        // touch-event delivery pass. On iOS 26 the UpdateCycle framework throws when
-        // @Observable/@State mutations happen synchronously during event dispatch.
-        Task { @MainActor in
-            withAnimation(.easeIn(duration: 0.2)) {
-                slideOffset = direction * screenWidth
-            }
-            try? await Task.sleep(for: .milliseconds(220))
-            action()                                        // load new video, clears AVPlayer
-            slideOffset = -direction * screenWidth          // snap to opposite side (off-screen)
-            withAnimation(.easeOut(duration: 0.25)) {
-                slideOffset = 0                             // slide new content in
-            }
-            try? await Task.sleep(for: .milliseconds(270))
-            isTransitioning = false
-        }
-    }
-
     // MARK: - Toast / error
 
     var sponsorSkipToast: some View {
@@ -630,22 +477,6 @@ extension PlayerView {
                     }
                     .buttonStyle(.borderedProminent)
                     .tint(seg.category.color)
-                    #if os(tvOS)
-                    // When the skip-toast button is focused, D-pad left/right must still
-                    // seek. Without this modifier the move event is consumed by the button
-                    // and the ConditionalMoveCommand on the player body never fires
-                    // (it is intentionally disabled while the toast is active so that the
-                    // focus engine can see the button). Adding onMoveCommand here gives
-                    // the button a way to pass the direction through to seeking.
-                    .onMoveCommand { direction in
-                        switch direction {
-                        case .left:  vm.seekRelative(seconds: -Double(store.settings.seekBackSeconds))
-                        case .right: vm.seekRelative(seconds: Double(store.settings.seekForwardSeconds))
-                        default: break
-                        }
-                    }
-                    .focused($skipToastButtonFocused)
-                    #endif
                     .padding()
                     .transition(.move(edge: .trailing))
                 }
@@ -710,7 +541,6 @@ extension PlayerView {
     }
 }
 
-#if !os(tvOS)
 // MARK: - Quick-access row (iOS and macOS)
 //
 // Compact pill buttons giving one-tap access to speed, quality, audio track,
@@ -811,7 +641,6 @@ extension PlayerControlsOverlay {
         .accessibilityIdentifier(accessibilityId)
     }
 }
-#endif
 
 // MARK: - Sign-in button (age-restricted / login-required errors)
 //
@@ -838,3 +667,4 @@ private struct SignInButtonView: View {
         .sheet(isPresented: $showSignIn) { SignInView() }
     }
 }
+#endif

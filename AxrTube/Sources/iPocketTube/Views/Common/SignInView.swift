@@ -1,10 +1,8 @@
+#if os(iOS)
 import SwiftUI
 import CoreImage
 import CoreImage.CIFilterBuiltins
 import iPocketTubeCore
-#if os(macOS)
-import AppKit
-#endif
 
 // MARK: - SignInView
 //
@@ -21,9 +19,6 @@ public struct SignInView: View {
     public init() {}
 
     public var body: some View {
-        #if os(tvOS)
-        tvBody
-        #else
         NavigationStack {
             Group {
                 if let info = auth.pendingActivation {
@@ -33,9 +28,7 @@ public struct SignInView: View {
                 }
             }
             .navigationTitle("Войти")
-            #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
-            #endif
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Отмена") {
@@ -71,119 +64,7 @@ public struct SignInView: View {
                 dismiss()
             }
         }
-        #endif
     }
-
-    #if os(tvOS)
-    /// Full-screen tvOS sign-in layout — two-column, 10-foot-UI friendly.
-    private var tvBody: some View {
-        ZStack(alignment: .topTrailing) {
-            Color.black.opacity(0.85).ignoresSafeArea()
-
-            if let info = auth.pendingActivation {
-                tvActivationView(info: info)
-            } else {
-                tvLoadingView
-            }
-
-            Button {
-                Task { await auth.cancelSignIn() }
-                dismiss()
-            } label: {
-                Label("Отмена", systemImage: "xmark")
-                    .font(.headline)
-            }
-            .padding(40)
-        }
-        .alert("Sign-In Failed", isPresented: $showError, presenting: auth.error) { _ in
-            Button("Попробовать снова") { Task { await auth.beginSignIn() } }
-            Button("Отмена", role: .cancel) { auth.error = nil }
-        } message: { err in
-            Text(err.localizedDescription)
-        }
-        .onChange(of: auth.error == nil ? 0 : 1) { _, hasError in
-            if hasError == 1 { showError = true }
-        }
-        .task { await auth.beginSignIn() }
-        .onChange(of: auth.isSignedIn) { _, signedIn in
-            if signedIn { dismiss() }
-        }
-    }
-
-    private var tvLoadingView: some View {
-        VStack(spacing: 24) {
-            ProgressView().controlSize(.large)
-            Text("Подключение к Google…")
-                .font(.title3)
-                .foregroundStyle(.secondary)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-
-    private func tvActivationView(info: AuthService.ActivationInfo) -> some View {
-        HStack(alignment: .center, spacing: 80) {
-            // Left column: instructions + code + countdown
-            VStack(alignment: .leading, spacing: 32) {
-                VStack(alignment: .leading, spacing: 12) {
-                    Image(systemName: AppSymbol.tvMediabox)
-                        .font(.system(size: 56))
-                        .foregroundStyle(iPocketTubeVisualTokens.redAccent)
-
-                    Text("Вход в AxrTube")
-                        .font(.largeTitle).fontWeight(.bold)
-
-                    Text("На любом устройстве откройте ссылку ниже и введите код.")
-                        .font(.title3)
-                        .foregroundStyle(.secondary)
-                }
-
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("Перейдите по адресу:")
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                    Text(info.verificationURL.absoluteString)
-                        .font(.title3).fontWeight(.semibold)
-                        .foregroundStyle(.blue)
-                }
-
-                Text(info.userCode)
-                    .font(.system(size: 56, weight: .bold, design: .monospaced))
-                    .tracking(10)
-                    .padding(.vertical, 20)
-                    .padding(.horizontal, 32)
-                    .background(Color.secondary.opacity(0.15))
-                    .clipShape(RoundedRectangle(cornerRadius: 16))
-
-                CountdownView(expiresAt: info.expiresAt) {
-                    Task { await auth.beginSignIn() }
-                }
-
-                HStack(spacing: 12) {
-                    ProgressView()
-                    Text("Ожидание авторизации…")
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-
-            // Right column: QR code
-            VStack(spacing: 16) {
-                QRCodeView(content: activationQRURL(info: info))
-                    .frame(width: 280, height: 280)
-                    .padding(16)
-                    .background(.white)
-                    .clipShape(RoundedRectangle(cornerRadius: 20))
-
-                Text("Отсканируйте код, чтобы открыть страницу активации")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-            }
-        }
-        .padding(60)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-    #endif
 
     // MARK: - Loading screen
 
@@ -211,22 +92,6 @@ public struct SignInView: View {
         return components.url?.absoluteString ?? info.verificationURL.absoluteString
     }
 
-    #if os(macOS)
-    /// Opens the activation URL in the system default browser.
-    ///
-    /// `ASWebAuthenticationSession` was tried here but crashes reliably on macOS
-    /// when the user closes Safari: the SafariLaunchAgent XPC teardown fires on a
-    /// non-main thread and AppKit's sheet dismissal path calls `dispatch_assert_queue`
-    /// against the main queue → `_dispatch_assert_queue_fail`.  Since Device
-    /// Authorization Grant never needs a redirect callback, a plain browser open is
-    /// both simpler and crash-free.
-    @MainActor
-    private func openActivationPageMac(info: AuthService.ActivationInfo) {
-        guard let url = URL(string: activationQRURL(info: info)) else { return }
-        NSWorkspace.shared.open(url)
-    }
-    #endif
-
     private func activationView(info: AuthService.ActivationInfo) -> some View {
         ScrollView {
             VStack(spacing: 28) {
@@ -250,11 +115,7 @@ public struct SignInView: View {
                 // in-app browser sheet rather than the external default browser.
                 Button {
                     iPocketTubeHaptics.shared.perform(.safariOpen)
-                    #if os(macOS)
-                    openActivationPageMac(info: info)
-                    #else
                     openURL(URL(string: activationQRURL(info: info)) ?? info.verificationURL)
-                    #endif
                 } label: {
                     Label("Открыть страницу активации", systemImage: "arrow.up.right")
                         .frame(maxWidth: .infinity)
@@ -299,12 +160,7 @@ public struct SignInView: View {
 
                 Button {
                     iPocketTubeHaptics.shared.perform(.operationSucceeded)
-                    #if os(iOS)
                     UIPasteboard.general.string = info.userCode
-                    #elseif os(macOS)
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(info.userCode, forType: .string)
-                    #endif
                 } label: {
                     Label("Скопировать код", systemImage: AppSymbol.copyDoc)
                 }
@@ -377,13 +233,8 @@ struct QRCodeView: View {
         let context = CIContext()
         guard let cgImage = context.createCGImage(scaled, from: scaled.extent) else { return nil }
 
-        #if os(macOS)
-        let nsImage = NSImage(cgImage: cgImage, size: .zero)
-        return Image(nsImage: nsImage)
-        #else
         let uiImage = UIImage(cgImage: cgImage)
         return Image(uiImage: uiImage)
-        #endif
     }
 }
 
@@ -429,3 +280,4 @@ private struct CountdownView: View {
         return String(format: fmt, mins, secs)
     }
 }
+#endif

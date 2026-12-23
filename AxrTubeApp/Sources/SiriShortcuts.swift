@@ -1,4 +1,3 @@
-#if os(iOS)
 import AppIntents
 import UIKit
 import iPocketTubeCore
@@ -70,4 +69,3 @@ enum iPocketTubeIntentError: LocalizedError {
         }
     }
 }
-#endif

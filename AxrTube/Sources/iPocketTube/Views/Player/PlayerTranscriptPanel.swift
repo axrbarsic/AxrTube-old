@@ -1,15 +1,12 @@
+#if os(iOS)
 import SwiftUI
 import UniformTypeIdentifiers
 import iPocketTubeCore
 
-#if os(iOS)
 import PDFKit
 import UIKit
 import WebKit
-#endif
 
-#if !os(tvOS)
-#if os(iOS)
 @MainActor
 struct CurrentPlaybackTranscriptPanel: View {
     @Environment(PlayerStateStore.self) private var playerState
@@ -39,9 +36,7 @@ struct CurrentPlaybackTranscriptPanel: View {
         .preferredColorScheme(settingsStore.settings.appearance.colorScheme)
     }
 }
-#endif
 
-#if os(iOS)
 @MainActor
 struct SavedVideoTranscriptPanel: View {
     let video: Video
@@ -89,7 +84,6 @@ struct SavedVideoTranscriptPanel: View {
             .onDisappear { captions.reset() }
     }
 }
-#endif
 
 struct PlayerTranscriptPanel: View {
 
@@ -149,7 +143,6 @@ struct PlayerTranscriptPanel: View {
             Text(exportFailureMessage ?? "Повторите попытку.")
         }
     }
-
 
     @ViewBuilder
     private var bookContent: some View {
@@ -257,7 +250,6 @@ struct PlayerTranscriptPanel: View {
 
     private func transcriptActions(_ result: TranscriptBookResult) -> some View {
         VStack(spacing: 8) {
-            #if os(iOS)
             Button {
                 UIPasteboard.general.string = result.document.searchableText
                 didCopyTranscript = true
@@ -270,7 +262,6 @@ struct PlayerTranscriptPanel: View {
             .iPocketTubeLiquidButtonStyle(prominent: true)
             .accessibilityHint("Копирует всю готовую стенограмму одним нажатием")
             .accessibilityIdentifier("player.transcriptBook.copyAll")
-            #endif
             Button {
                 beginFileExport(.markdown, result: result)
             } label: {
@@ -362,59 +353,6 @@ struct PlayerTranscriptPanel: View {
         .iPocketTubeGlassSurface(cornerRadius: 24)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("player.transcriptBook.status")
-    }
-}
-
-#if os(iOS)
-private struct HTMLBookPreview: UIViewRepresentable {
-    let url: URL
-
-    final class Coordinator {
-        var loadedURL: URL?
-    }
-
-    func makeCoordinator() -> Coordinator { Coordinator() }
-
-    func makeUIView(context: Context) -> WKWebView {
-        let configuration = WKWebViewConfiguration()
-        configuration.websiteDataStore = .nonPersistent()
-        let view = WKWebView(frame: .zero, configuration: configuration)
-        view.isOpaque = false
-        view.backgroundColor = .clear
-        view.scrollView.backgroundColor = .clear
-        return view
-    }
-
-    func updateUIView(_ view: WKWebView, context: Context) {
-        guard context.coordinator.loadedURL != url else { return }
-        context.coordinator.loadedURL = url
-        guard let html = try? String(contentsOf: url, encoding: .utf8) else {
-            view.loadHTMLString(
-                "<html><body><p>Не удалось открыть адаптивную книгу.</p></body></html>",
-                baseURL: nil
-            )
-            return
-        }
-        view.loadHTMLString(html, baseURL: url.deletingLastPathComponent())
-    }
-}
-
-private struct PDFBookPreview: UIViewRepresentable {
-    let url: URL
-
-    func makeUIView(context: Context) -> PDFView {
-        let view = PDFView()
-        view.autoScales = true
-        view.displayMode = .singlePageContinuous
-        view.displayDirection = .vertical
-        view.backgroundColor = .systemBackground
-        return view
-    }
-
-    func updateUIView(_ view: PDFView, context: Context) {
-        if view.document?.documentURL != url {
-            view.document = PDFDocument(url: url)
-        }
     }
 }
 
@@ -544,7 +482,6 @@ public struct TranscriptBookSmokeView: View {
         }
     }
 }
-#endif
 #endif
 
 private extension TranscriptBookFileFormat {

@@ -6,32 +6,23 @@ import os
 /// Unified entry point for iOS, iPadOS and macOS.
 @main
 struct AppEntry: App {
-    #if os(iOS)
     @UIApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
-    #endif
 
     @State private var api: InnerTubeAPI
     @State private var authService: AuthService
     @State private var browseViewModel: BrowseViewModel
     @State private var settingsStore: SettingsStore
-    #if os(iOS)
     @State private var playerStateStore: PlayerStateStore
-    @State private var tosPlayerStateStore: TOSPlayerStateStore
     @State private var playerRouter: PlayerRouter
-    #endif
     @State private var deepLinkLaunchArgConsumed = false
     @State private var pendingVideoArgConsumed = false
     @State private var channelDeepLinkConsumed = false
     @State private var queueInjectConsumed = false
     @Environment(\.scenePhase) private var scenePhase
-    #if os(iOS)
     @State private var shareIntentCoordinator: ShareIntentCoordinator
-    #endif
 
     init() {
-        #if os(iOS)
         PlaybackMetricsMonitor.start()
-        #endif
         let settingsStore = SettingsStore()
         let api = InnerTubeAPI()
         _api             = State(initialValue: api)
@@ -39,14 +30,10 @@ struct AppEntry: App {
         _authService = State(initialValue: authService)
         _browseViewModel = State(initialValue: BrowseViewModel(api: api))
         _settingsStore   = State(initialValue: settingsStore)
-        #if os(iOS)
         let playerStateStore = PlayerStateStore(api: api, settingsStore: settingsStore)
-        let tosPlayerStateStore = TOSPlayerStateStore()
         _playerStateStore    = State(initialValue: playerStateStore)
-        _tosPlayerStateStore = State(initialValue: tosPlayerStateStore)
         let playerRouter = PlayerRouter(
             playerState: playerStateStore,
-            tosState: tosPlayerStateStore,
             settingsStore: settingsStore,
             api: api
         )
@@ -56,7 +43,6 @@ struct AppEntry: App {
             auth: authService,
             openVideo: { video in playerRouter.open(video: video, api: api) }
         ))
-        #endif
 
         // --uitesting-force-stream-method=<method>: restricts the source search to a
         // single named stream-fetching client.  Written here (main thread, before any
@@ -70,15 +56,7 @@ struct AppEntry: App {
         }
     }
 
-    /// When launched with `--uitesting-shorts` the app skips the full navigation
-    /// stack and presents ShortsPlayerView directly with three stub videos so
-    /// XCUITest can exercise swipe-up / swipe-down navigation without a network
-    /// call or sign-in state.
-    private var isShortsUITesting: Bool {
-        ProcessInfo.processInfo.arguments.contains("--uitesting-shorts")
-    }
-
-    #if DEBUG && os(iOS)
+    #if DEBUG
     private var isDynamicIslandGalleryTesting: Bool {
         ProcessInfo.processInfo.arguments.contains("--uitesting-dynamic-island-gallery")
     }
@@ -113,129 +91,33 @@ struct AppEntry: App {
     }
 
     var body: some Scene {
-        #if os(macOS)
         WindowGroup {
-            RootView()
-                .environment(authService)
-                .environment(browseViewModel)
-                .environment(settingsStore)
-                .environment(\.innerTubeAPI, api)
-                .task(id: authService.authSnapshot) {
-                    let snapshot = authService.authSnapshot
-                    await api.applyAuthSnapshot(snapshot)
-                    await browseViewModel.applyAuthSnapshot(snapshot)
-                }
-                .onChange(of: settingsStore.settings.enabledSections) { _, newSections in
-                    browseViewModel.configureSections(newSections)
-                }
-                .onChange(of: settingsStore.settings.historyState, initial: true) { _, newState in
-                    browseViewModel.updateHistoryEnabled(newState == .enabled)
-                }
-                .onChange(of: settingsStore.settings.perDeviceRecommendationsEnabled) { _, enabled in
-                    Task {
-                        if !enabled { await api.resetVisitorData() }
-                        browseViewModel.loadContent(refresh: true, source: "perDeviceRecommendationsChanged")
-                    }
-                }
-                .onOpenURL { url in handleOpenURL(url) }
-                .onChange(of: scenePhase, initial: true) { _, phase in
-                    if phase == .active {
-                        consumeQueueInjectFromLaunchArgs()
-                        consumeDeepLinkFromLaunchArgs()
-                        authService.handleForeground()
-                        browseViewModel.refreshIfStale()
-                    }
-                }
-                .task {
-                    enableShortsIfNeeded()
-                    await signOutIfNeeded()
-                }
-        }
-        .defaultSize(width: 1280, height: 800)
-
-        Settings {
-            SettingsView()
-                .environment(authService)
-                .environment(browseViewModel)
-                .environment(settingsStore)
-                .frame(minWidth: 480)
-        }
-        #elseif os(tvOS)
-        // tvOS: no Share Extension, no Settings scene, no App Group pending video.
-        // The device-code + QR sign-in flow works natively on Apple TV.
-        WindowGroup {
-            RootView()
-                .environment(authService)
-                .environment(browseViewModel)
-                .environment(settingsStore)
-                .environment(\.innerTubeAPI, api)
-                .task(id: authService.authSnapshot) {
-                    let snapshot = authService.authSnapshot
-                    await api.applyAuthSnapshot(snapshot)
-                    await browseViewModel.applyAuthSnapshot(snapshot)
-                }
-                .onChange(of: settingsStore.settings.enabledSections) { _, newSections in
-                    browseViewModel.configureSections(newSections)
-                }
-                .onChange(of: settingsStore.settings.historyState, initial: true) { _, newState in
-                    browseViewModel.updateHistoryEnabled(newState == .enabled)
-                }
-                .onChange(of: settingsStore.settings.perDeviceRecommendationsEnabled) { _, enabled in
-                    Task {
-                        if !enabled { await api.resetVisitorData() }
-                        browseViewModel.loadContent(refresh: true, source: "perDeviceRecommendationsChanged")
-                    }
-                }
-        }
-        #else
-        WindowGroup {
-            #if DEBUG && os(iOS)
+            #if DEBUG
             if let transcriptBookSmokeLanguage {
                 TranscriptBookSmokeView(languageCode: transcriptBookSmokeLanguage)
                     .environment(playerRouter)
             } else if isDynamicIslandGalleryTesting {
                 DynamicIslandModeGallery()
-            } else if isShortsUITesting {
-                ShortsPlayerView(videos: AppEntry.shortsForUITesting(), startIndex: 0, api: api)
-                    .environment(authService)
-                    .environment(settingsStore)
-                    .environment(\.innerTubeAPI, api)
-                    .environment(playerStateStore)
             } else {
                 mainRootView
             }
             #else
-            if isShortsUITesting {
-                ShortsPlayerView(videos: AppEntry.shortsForUITesting(), startIndex: 0, api: api)
-                    .environment(authService)
-                    .environment(settingsStore)
-                    .environment(\.innerTubeAPI, api)
-                    .environment(playerStateStore)
-            } else {
-                mainRootView
-            }
+            mainRootView
             #endif
         }
-        #endif
     }
 
-    #if os(iOS)
     private var mainRootView: some View {
         RootView()
                     .environment(authService)
                     .environment(browseViewModel)
                     .environment(settingsStore)
                     .environment(\.innerTubeAPI, api)
-                    #if os(iOS)
                     .environment(playerStateStore)
-                    .environment(tosPlayerStateStore)
                     .environment(playerRouter)
-                    #endif
                     .task(id: authService.authSnapshot) {
                         let snapshot = authService.authSnapshot
-                        #if os(iOS)
                         playerStateStore.vm.applyAuthSnapshot(snapshot)
-                        #endif
                         await api.applyAuthSnapshot(snapshot)
                         await browseViewModel.applyAuthSnapshot(snapshot)
                         shareIntentCoordinator.authDidChange()
@@ -274,7 +156,6 @@ struct AppEntry: App {
                         enableShortsIfNeeded()
                         Task { await signOutIfNeeded() }
                     }
-                    #if os(iOS)
                     .alert(item: $shareIntentCoordinator.notice) { item in
                         if item.canRetry {
                             Alert(
@@ -287,17 +168,13 @@ struct AppEntry: App {
                             Alert(title: Text(item.title), message: Text(item.message), dismissButton: .default(Text("OK")))
                         }
                     }
-                    #endif
     }
-    #endif
 
     // MARK: - URL handling
 
     @MainActor
     private func handleOpenURL(_ url: URL) {
-        #if os(iOS)
         if shareIntentCoordinator.handleOpenURL(url) { return }
-        #endif
         let scheme = url.scheme?.lowercased() ?? ""
 
         // ipockettube:// is canonical; smarttube:// remains a hidden compatibility alias.
@@ -330,7 +207,6 @@ struct AppEntry: App {
         let videoID = String(arg.dropFirst("--uitesting-deeplink-video=".count))
         guard !videoID.isEmpty, let deepLink = URL(string: "ipockettube://video/\(videoID)") else { return }
         deepLinkLaunchArgConsumed = true
-        #if os(iOS)
         Task { @MainActor in
             // If the user is signed in but the access token is still being refreshed
             // (expired on cold start), wait up to 5 s for the proactive refresh to
@@ -357,7 +233,6 @@ struct AppEntry: App {
                 await UIApplication.shared.open(deepLink)
             }
         }
-        #endif
     }
 
     /// Handles `--uitesting-inject-queue-video-ids=<id1,id2,...>` launch argument.
@@ -431,36 +306,4 @@ struct AppEntry: App {
             )
         }
     }
-
-    // MARK: - Stub data for UI testing
-
-    /// Resolves the `[Video]` list used when launched with `--uitesting-shorts`.
-    ///
-    /// If the launch argument `--uitesting-shorts-ids=ID1,ID2,ID3` is present the
-    /// returned videos use those real YouTube Short video IDs, allowing tests that
-    /// verify actual playback (e.g. no error banner) to load real streams without
-    /// navigating through the full app.
-    ///
-    /// If no custom IDs are provided the default `stubShorts` (fake IDs) are used,
-    /// which is fine for tests that only exercise player UI (index label, swipes,
-    /// controls overlay) and don't care about real video loading.
-    static func shortsForUITesting() -> [Video] {
-        let args = ProcessInfo.processInfo.arguments
-        guard let idsArg = args.first(where: { $0.hasPrefix("--uitesting-shorts-ids=") }) else {
-            return stubShorts
-        }
-        let raw = String(idsArg.dropFirst("--uitesting-shorts-ids=".count))
-        let ids = raw.split(separator: ",").map(String.init).filter { !$0.isEmpty }
-        guard !ids.isEmpty else { return stubShorts }
-        return ids.enumerated().map { idx, id in
-            Video(id: id, title: "Short \(idx + 1)", channelTitle: "Test Channel",
-                  channelId: "UCBcRF18a7Qf58cCRy5xuWwQ", isShort: true)
-        }
-    }
-
-    static let stubShorts: [Video] = [
-        Video(id: "short-1", title: "Short One",   channelTitle: "Channel A", isShort: true),
-        Video(id: "short-2", title: "Short Two",   channelTitle: "Channel B", isShort: true),
-        Video(id: "short-3", title: "Short Three", channelTitle: "Channel C", isShort: true),
-    ]
 }

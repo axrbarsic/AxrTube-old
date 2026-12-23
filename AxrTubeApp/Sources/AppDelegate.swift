@@ -1,4 +1,3 @@
-#if os(iOS)
 import UIKit
 import OSLog
 import iPocketTube
@@ -30,4 +29,3 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         return mask
     }
 }
-#endif

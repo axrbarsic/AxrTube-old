@@ -1,20 +1,8 @@
+#if os(iOS)
 import SwiftUI
 import iPocketTubeCore
 import os
-#if canImport(UIKit)
 import UIKit
-#endif
-
-private let menuLog = CrashlyticsLogger(category: "PlayerMenu")
-
-// Measures the natural height of moreMenuItems so the sheet hugs its content
-// instead of always expanding to moreMenuMaxHeight.
-private struct MoreMenuContentHeightKey: PreferenceKey {
-    static let defaultValue: CGFloat = 0
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
-        value = max(value, nextValue())
-    }
-}
 
 // MARK: - PlayerView overlay sheets
 //
@@ -37,15 +25,9 @@ extension PlayerView {
     /// compiled function, reducing __swift5_typeref size in the binary.
     @ViewBuilder var overlayStack: some View {
         if showMoreMenu {
-            #if os(iOS)
             ytSettingsSheet
                 .transition(.move(edge: .bottom).combined(with: .opacity))
                 .animation(.easeOut(duration: 0.2), value: showMoreMenu)
-            #else
-            moreMenuOverlay
-                .transition(.move(edge: .bottom).combined(with: .opacity))
-                .animation(.easeOut(duration: 0.2), value: showMoreMenu)
-            #endif
         }
         if showSpeedPicker {
             speedPickerOverlay
@@ -72,7 +54,6 @@ extension PlayerView {
                 .transition(.move(edge: .bottom).combined(with: .opacity))
                 .animation(.easeOut(duration: 0.2), value: showSleepTimerPicker)
         }
-        #if !os(tvOS)
         if showTranscript {
             PlayerTranscriptPanel(
                 captions: vm.captionsManager,
@@ -85,13 +66,11 @@ extension PlayerView {
             .animation(.easeOut(duration: 0.2), value: showTranscript)
             .task(id: vm.currentVideo?.id) { await vm.loadCombatTranscriptIfNeeded() }
         }
-        #endif
         if showDescriptionSheet, descriptionUsesOverlay {
             descriptionOverlay
                 .transition(.move(edge: .bottom).combined(with: .opacity))
                 .animation(.easeOut(duration: 0.2), value: showDescriptionSheet)
         }
-        #if os(iOS)
         // Portrait shows comments in the details area under the player
         // (PlayerView+Watch); landscape uses the same YouTube panel over video.
         if showUpNext, vm.isLandscape {
@@ -111,160 +90,17 @@ extension PlayerView {
                 .frame(maxWidth: .infinity, alignment: .trailing)
                 .transition(.move(edge: .trailing))
         }
-        #else
-        if showCommentsSheet {
-            commentsOverlay
-                .transition(.move(edge: .bottom).combined(with: .opacity))
-                .animation(.easeOut(duration: 0.2), value: showCommentsSheet)
-        }
-        #endif
     }
 
     /// The portrait iOS watch page shows the description under the player.
     private var descriptionUsesOverlay: Bool {
-        #if os(iOS)
         vm.isLandscape
-        #else
-        true
-        #endif
     }
 
     // MARK: - More menu overlay
 
-    /// Pure-SwiftUI bottom sheet combining all top-bar controls + Share/Download.
-    /// Rendered inside the player's ZStack so no UIKit sheet presentation
-    /// fires onDisappear and teardowns the action sheet mid-animation.
-    var moreMenuOverlay: some View {
-        let currentVideo = displayedVideo
-        menuLog.notice("[moreMenu] rendering — video=\(currentVideo.id) availableFormats=\(vm.availableFormats.count) isSignedIn=\(authService.isSignedIn)")
-        return ZStack(alignment: .bottom) {
-            Color.black.opacity(0.5)
-                .ignoresSafeArea()
-                .onTapGesture {
-                    menuLog.notice("[moreMenu] background tap — dismissing")
-                    showMoreMenu = false
-                }
-
-            // ScrollView capped at moreMenuMaxHeight to avoid GeometryReader/containerRelativeFrame
-            // feedback loops that crash SwiftUI's AttributeGraph (SIGSEGV/SIGBUS recursion).
-            // Previously this used ViewThatFits with duplicate moreMenuItems references; that pattern
-            // causes AttributeGraph EXC_BAD_ACCESS when SwiftUI evaluates both alternatives and the
-            // shared @ViewBuilder identity produces a graph cycle. Using a single ScrollView path
-            // is safe because .frame(maxHeight:) already caps the height appropriately.
-            ScrollView {
-                moreMenuItems
-                    // Measure the VStack's natural height one pass before the
-                    // containing frame is applied, so the sheet hugs its content.
-                    .background(
-                        GeometryReader { proxy in
-                            Color.clear.preference(
-                                key: MoreMenuContentHeightKey.self,
-                                value: proxy.size.height
-                            )
-                        }
-                    )
-            }
-            .accessibilityIdentifier("player.moreMenu.scrollView")
-            .background(.regularMaterial)
-            .clipShape(RoundedRectangle(cornerRadius: 16))
-            .onPreferenceChange(MoreMenuContentHeightKey.self) { moreMenuContentHeight = $0 }
-            // Height = natural content height capped at moreMenuMaxHeight.
-            // Falls back to moreMenuMaxHeight on the first render (before the
-            // preference arrives), then snaps to the correct size on the next pass.
-            .frame(maxWidth: moreMenuPortraitWidth, maxHeight: moreMenuContentHeight > 0 ? min(moreMenuContentHeight, moreMenuMaxHeight) : moreMenuMaxHeight)
-            #if os(tvOS)
-            // Native SwiftUI focus handles D-pad navigation via the .focused() bindings
-            // on each row button. onMoveCommand was removed because it caused a double-step
-            // bug: both onMoveCommand and the native focus engine responded to the same
-            // D-pad event, advancing focus twice per press.
-            .onExitCommand {
-                menuLog.notice("[moreMenu] onExitCommand fired — dismissing via Menu button")
-                showMoreMenu = false
-            }
-            .onAppear {
-                menuLog.notice("[moreMenu] overlay appeared — native tvOS focus via .focused() bindings")
-            }
-            .onDisappear {
-                menuLog.notice("[moreMenu] overlay disappeared")
-            }
-            #endif
-            .padding(.horizontal, 8)
-            .safeAreaPadding(.horizontal)
-            .padding(.horizontal, moreMenuAdditionalHorizontalPadding)
-            .safeAreaPadding(.bottom)
-            .padding(.bottom, 8)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-        }
-        .ignoresSafeArea()
-        #if os(tvOS)
-        .focusScope(moreMenuNamespace)
-        #endif
-    }
-
-    @ViewBuilder private var moreMenuItems: some View {
-        let currentVideo = displayedVideo
-        VStack(spacing: 0) {
-            // Centered title header
-            VStack(spacing: 2) {
-                Text(currentVideo.title)
-                    .font(.subheadline).fontWeight(.semibold)
-                    .multilineTextAlignment(.center)
-                    .lineLimit(2)
-                if !currentVideo.channelTitle.isEmpty {
-                    Text(currentVideo.channelTitle)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center)
-                        .lineLimit(1)
-                }
-            }
-            .frame(maxWidth: .infinity)
-            .padding(.horizontal, 16)
-            .padding(.vertical, 12)
-            Divider()
-            #if os(tvOS)
-            moreMenuSpeedRow
-            #endif
-            moreMenuLikeDislikeRow
-            moreMenuShareRow
-            #if os(tvOS)
-            moreMenuSleepTimerRow
-            #endif
-            moreMenuQueueShuffleRow
-            moreMenuDownloadRow
-            moreMenuCaptionsRow
-            moreMenuAudioTrackRow
-            moreMenuDescriptionRow
-            moreMenuCommentsRow
-            moreMenuStatsForNerdsRow
-            moreMenuCancelRow
-        }
-        .frame(maxWidth: .infinity)
-        .font(.subheadline)
-    }
-
-    private var moreMenuMaxHeight: CGFloat {
-        #if os(iOS)
-        verticalSizeClass == .compact ? 320 : 440
-        #else
-        520
-        #endif
-    }
-
-    private var moreMenuAdditionalHorizontalPadding: CGFloat {
-        #if os(iOS)
-        vm.isLandscape ? 36 : 0
-        #else
-        0
-        #endif
-    }
-
     var moreMenuPortraitWidth: CGFloat {
-        #if os(iOS)
         min(UIScreen.main.bounds.width, UIScreen.main.bounds.height) * 0.8
-        #else
-        .infinity
-        #endif
     }
 
     // MARK: - Description overlay
@@ -318,10 +154,6 @@ extension PlayerView {
             }
             .background(.regularMaterial)
             .clipShape(RoundedRectangle(cornerRadius: 16))
-            #if os(tvOS)
-            .focusScope(descriptionOverlayNamespace)
-            .onExitCommand { showDescriptionSheet = false }
-            #endif
             .padding(.horizontal, 8)
             .safeAreaPadding(.horizontal)
             .padding(.bottom, 8)
@@ -355,394 +187,16 @@ extension PlayerView {
 
     // MARK: - Comments overlay
 
-    var commentsOverlay: some View {
-        #if os(tvOS)
-        CommentsOverlayView(
-            comments: vm.comments.comments,
-            isLoading: vm.comments.isLoading,
-            onDismiss: { showCommentsSheet = false },
-            focusNamespace: commentsOverlayNamespace
-        )
-        #else
-        CommentsOverlayView(
-            comments: vm.comments.comments,
-            isLoading: vm.comments.isLoading,
-            onDismiss: { showCommentsSheet = false }
-        )
-        #endif
-    }
-
     // MARK: - Comments loading
-
-    func loadComments() {
-        let videoId = (displayedVideo).id
-        vm.comments.load(videoId: videoId)
-    }
 
     // MARK: - More menu rows
     //
     // Each row is a @ViewBuilder var so its type tree is a separate compiled function,
     // reducing moreMenuOverlay from one ~10.5 KB symbol to many ~1 KB symbols.
 
-    @ViewBuilder private var moreMenuSpeedRow: some View {
-        Button {
-            iPocketTubeHaptics.shared.perform(.primaryAction)
-            menuLog.notice("[moreMenu] Speed row tapped — closing moreMenu, opening speedPicker")
-            showMoreMenu = false
-            showSpeedPicker = true
-        } label: {
-            HStack {
-                Label("Скорость воспроизведения", systemImage: "speedometer")
-                Spacer()
-                Text(store.settings.playbackSpeed == 1.0 ? "Normal"
-                     : "\(store.settings.playbackSpeed, specifier: "%.2g")×")
-                    .foregroundStyle(.secondary)
-            }
-            .padding()
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .iPocketTubeEDRPressEffect(
-            enabled: store.settings.experimentalEDRPressGlowEnabled,
-            cornerRadius: 12
-        )
-        .foregroundStyle(.primary)
-        .accessibilityIdentifier("player.moreMenu.speedRow")
-        #if os(tvOS)
-        .background(moreMenuFocusedRow == .speed ? Color.gray.opacity(0.35) : .clear)
-        .clipShape(RoundedRectangle(cornerRadius: 10))
-        .focused($moreMenuFocusedRow, equals: .speed)
-        .prefersDefaultFocus(in: moreMenuNamespace)
-        #endif
-        Divider()
-    }
-
     var shouldShowAudioTrackInMoreMenu: Bool {
-        #if os(tvOS)
-        vm.availableAudioTracks.count > 1
-        #else
         vm.availableAudioTracks.count > 1 && !vm.controlsVisible
-        #endif
     }
 
-    @ViewBuilder private var moreMenuLikeDislikeRow: some View {
-        if authService.isSignedIn {
-            HStack(spacing: 0) {
-                Button {
-                    iPocketTubeHaptics.shared.perform(.primaryAction)
-                    vm.like()
-                    showMoreMenu = false
-                } label: {
-                    Label(
-                        vm.likeStatus == .like ? "Liked" : "Like",
-                        systemImage: vm.likeStatus == .like
-                            ? "\(AppSymbol.thumbsUp).fill" : AppSymbol.thumbsUp
-                    )
-                    .frame(maxWidth: .infinity)
-                    .padding()
-                    .foregroundStyle(vm.likeStatus == .like ? Color.accentColor : .primary)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("player.moreMenu.likeRow")
-                #if os(tvOS)
-                .background(moreMenuFocusedRow == .like ? Color.gray.opacity(0.35) : .clear)
-                .clipShape(RoundedRectangle(cornerRadius: 10))
-                .focused($moreMenuFocusedRow, equals: .like)
-                #endif
-                Divider().frame(height: 44)
-                Button {
-                    iPocketTubeHaptics.shared.perform(.primaryAction)
-                    vm.dislike()
-                    showMoreMenu = false
-                } label: {
-                    Label(
-                        vm.likeStatus == .dislike ? "Disliked" : "Dislike",
-                        systemImage: vm.likeStatus == .dislike
-                            ? "\(AppSymbol.thumbsDown).fill" : AppSymbol.thumbsDown
-                    )
-                    .frame(maxWidth: .infinity)
-                    .padding()
-                    .foregroundStyle(vm.likeStatus == .dislike ? Color.accentColor : .primary)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("player.moreMenu.dislikeRow")
-                #if os(tvOS)
-                .background(moreMenuFocusedRow == .dislike ? Color.gray.opacity(0.35) : .clear)
-                .clipShape(RoundedRectangle(cornerRadius: 10))
-                .focused($moreMenuFocusedRow, equals: .dislike)
-                #endif
-            }
-            Divider()
-        }
-    }
-
-    @ViewBuilder private var moreMenuShareRow: some View {
-        #if os(iOS)
-        Button {
-            iPocketTubeHaptics.shared.perform(.share)
-            showMoreMenu = false
-            if let url = URL(string: "https://www.youtube.com/watch?v=\((displayedVideo).id)") {
-                presentShareSheet(url: url)
-            }
-        } label: {
-            Label("Поделиться", systemImage: AppSymbol.share)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding()
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .foregroundStyle(.primary)
-        Divider()
-        #endif
-    }
-
-    @ViewBuilder private var moreMenuSleepTimerRow: some View {
-        Button {
-            iPocketTubeHaptics.shared.perform(.primaryAction)
-            menuLog.notice("[moreMenu] Sleep Timer row tapped — closing moreMenu, opening sleepTimerPicker")
-            showMoreMenu = false
-            showSleepTimerPicker = true
-        } label: {
-            HStack {
-                Label("Таймер сна", systemImage: "moon.zzz")
-                Spacer()
-                if let mins = vm.sleepTimerMinutes {
-                    Text("\(mins) min")
-                        .foregroundStyle(.secondary)
-                } else {
-                    Text("Выкл.")
-                        .foregroundStyle(.secondary)
-                }
-            }
-            .padding()
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .foregroundStyle(.primary)
-        .accessibilityIdentifier("player.moreMenu.sleepTimerRow")
-        #if os(tvOS)
-        .background(moreMenuFocusedRow == .sleepTimer ? Color.gray.opacity(0.35) : .clear)
-        .clipShape(RoundedRectangle(cornerRadius: 10))
-        .focused($moreMenuFocusedRow, equals: .sleepTimer)
-        #endif
-        Divider()
-    }
-
-    @ViewBuilder private var moreMenuQueueShuffleRow: some View {
-        if (displayedVideo).playlistId == CurrentQueueStore.playlistID {
-            Button {
-                iPocketTubeHaptics.shared.perform(.settingsToggle)
-                menuLog.notice("[moreMenu] Queue Shuffle row tapped — toggling queueShuffleEnabled: \(store.settings.queueShuffleEnabled) → \(!store.settings.queueShuffleEnabled)")
-                store.settings.queueShuffleEnabled.toggle()
-                showMoreMenu = false
-            } label: {
-                HStack {
-                    Label(
-                        store.settings.queueShuffleEnabled
-                            ? String(localized: "Shuffle Queue (On)", bundle: .module)
-                            : String(localized: "Shuffle Queue", bundle: .module),
-                        systemImage: "shuffle"
-                    )
-                    Spacer()
-                    if store.settings.queueShuffleEnabled {
-                        Image(systemName: AppSymbol.checkmark)
-                            .foregroundStyle(Color.accentColor)
-                    }
-                }
-                .padding()
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .foregroundStyle(.primary)
-            .accessibilityIdentifier("player.moreMenu.queueShuffleRow")
-            #if os(tvOS)
-            .background(moreMenuFocusedRow == .queueShuffle ? Color.gray.opacity(0.35) : .clear)
-            .clipShape(RoundedRectangle(cornerRadius: 10))
-            .focused($moreMenuFocusedRow, equals: .queueShuffle)
-            #endif
-            Divider()
-        }
-    }
-
-    @ViewBuilder private var moreMenuDownloadRow: some View {
-        #if !os(tvOS)
-        Button {
-            iPocketTubeHaptics.shared.perform(.primaryAction)
-            showMoreMenu = false
-            SavedStreamService.shared.download(displayedVideo) { vm.toastMessage = $0.message }
-        } label: {
-            Label("Сохранить офлайн", systemImage: AppSymbol.download)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding()
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .foregroundStyle(.primary)
-        .accessibilityIdentifier("player.moreMenu.downloadButton")
-        .iPocketTubeEDRPressEffect(
-            enabled: store.settings.experimentalEDRPressGlowEnabled,
-            cornerRadius: 12
-        )
-        Divider()
-        #endif
-    }
-
-    @ViewBuilder private var moreMenuCaptionsRow: some View {
-        if !vm.availableCaptions.isEmpty {
-            Button {
-                iPocketTubeHaptics.shared.perform(.primaryAction)
-                showMoreMenu = false
-                showCaptionPicker = true
-            } label: {
-                HStack {
-                    Label("Субтитры", systemImage: "captions.bubble")
-                    Spacer()
-                    Text(vm.selectedCaption.map {
-                        $0.isAutoGenerated ? "\($0.name) (auto)" : $0.name
-                    } ?? "Off")
-                    .foregroundStyle(.secondary)
-                }
-                .padding()
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .foregroundStyle(.primary)
-            .accessibilityIdentifier("player.moreMenu.captionsRow")
-            #if os(tvOS)
-            .background(moreMenuFocusedRow == .captions ? Color.gray.opacity(0.35) : .clear)
-            .clipShape(RoundedRectangle(cornerRadius: 10))
-            .focused($moreMenuFocusedRow, equals: .captions)
-            #endif
-            Divider()
-        }
-    }
-
-    @ViewBuilder private var moreMenuAudioTrackRow: some View {
-        if shouldShowAudioTrackInMoreMenu {
-            Button {
-                iPocketTubeHaptics.shared.perform(.primaryAction)
-                showMoreMenu = false
-                showAudioTrackPicker = true
-            } label: {
-                HStack {
-                    Label("Аудиодорожка", systemImage: "waveform")
-                    Spacer()
-                    Text(vm.selectedAudioTrack.map {
-                        $0.isOriginal ? "\($0.name) (Original)" : $0.name
-                    } ?? "Auto")
-                    .foregroundStyle(.secondary)
-                }
-                .padding()
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .foregroundStyle(.primary)
-            .accessibilityIdentifier("player.moreMenu.audioTrackRow")
-            #if os(tvOS)
-            .background(moreMenuFocusedRow == .audioTrack ? Color.gray.opacity(0.35) : .clear)
-            .clipShape(RoundedRectangle(cornerRadius: 10))
-            .focused($moreMenuFocusedRow, equals: .audioTrack)
-            #endif
-            Divider()
-        }
-    }
-
-    @ViewBuilder private var moreMenuDescriptionRow: some View {
-        let currentVideo = displayedVideo
-        if !(currentVideo.description ?? "").isEmpty {
-            Button {
-                iPocketTubeHaptics.shared.perform(.primaryAction)
-                showMoreMenu = false
-                showDescriptionSheet = true
-            } label: {
-                Label("Описание", systemImage: "text.alignleft")
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding()
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .foregroundStyle(.primary)
-            .accessibilityIdentifier("player.moreMenu.descriptionRow")
-            #if os(tvOS)
-            .background(moreMenuFocusedRow == .description ? Color.gray.opacity(0.35) : .clear)
-            .clipShape(RoundedRectangle(cornerRadius: 10))
-            .focused($moreMenuFocusedRow, equals: .description)
-            #endif
-            Divider()
-        }
-    }
-
-    @ViewBuilder private var moreMenuCommentsRow: some View {
-        Button {
-            iPocketTubeHaptics.shared.perform(.primaryAction)
-            showMoreMenu = false
-            showCommentsSheet = true
-            loadComments()
-        } label: {
-            Label("Комментарии", systemImage: "bubble.left.and.bubble.right")
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding()
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .foregroundStyle(.primary)
-        .accessibilityIdentifier("player.moreMenu.commentsRow")
-        #if os(tvOS)
-        .background(moreMenuFocusedRow == .comments ? Color.gray.opacity(0.35) : .clear)
-        .clipShape(RoundedRectangle(cornerRadius: 10))
-        .focused($moreMenuFocusedRow, equals: .comments)
-        #endif
-        Divider()
-    }
-
-    @ViewBuilder private var moreMenuStatsForNerdsRow: some View {
-        Button {
-            iPocketTubeHaptics.shared.perform(.settingsToggle)
-            vm.toggleStatsForNerds()
-            showMoreMenu = false
-        } label: {
-            HStack {
-                Label("Статистика для сисадминов", systemImage: "chart.bar.xaxis")
-                Spacer()
-                if vm.statsForNerdsVisible {
-                    Image(systemName: "checkmark")
-                        .foregroundStyle(Color.accentColor)
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding()
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .foregroundStyle(.primary)
-        .accessibilityIdentifier("player.moreMenu.statsForNerds")
-        #if os(tvOS)
-        .background(moreMenuFocusedRow == .cancel ? Color.gray.opacity(0.35) : .clear)
-        .clipShape(RoundedRectangle(cornerRadius: 10))
-        #endif
-        Divider()
-    }
-
-    @ViewBuilder private var moreMenuCancelRow: some View {
-        Button {
-            iPocketTubeHaptics.shared.perform(.primaryAction)
-            showMoreMenu = false
-        } label: {
-            Text("Отмена")
-                .frame(maxWidth: .infinity)
-                .padding()
-                .fontWeight(.semibold)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .foregroundStyle(.primary)
-        .accessibilityIdentifier("player.moreMenu.cancel")
-        #if os(tvOS)
-        .background(moreMenuFocusedRow == .cancel ? Color.gray.opacity(0.35) : .clear)
-        .clipShape(RoundedRectangle(cornerRadius: 10))
-        .focused($moreMenuFocusedRow, equals: .cancel)
-        #endif
-    }
 }
+#endif

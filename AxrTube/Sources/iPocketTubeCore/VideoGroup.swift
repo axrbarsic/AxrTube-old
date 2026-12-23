@@ -122,20 +122,6 @@ public struct BrowseSection: Identifiable, Hashable, Sendable {
 
 // MARK: - SearchResult
 
-public struct SearchResult: Identifiable, Sendable {
-    public let id: UUID
-    public var videos: [Video]
-    public var query: String
-    public var nextPageToken: String?
-
-    public init(id: UUID = UUID(), videos: [Video] = [], query: String, nextPageToken: String? = nil) {
-        self.id = id
-        self.videos = videos
-        self.query = query
-        self.nextPageToken = nextPageToken
-    }
-}
-
 // MARK: - Channel
 
 public struct Channel: Identifiable, Hashable, Codable, Sendable {

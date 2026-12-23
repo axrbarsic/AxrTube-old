@@ -289,5 +289,4 @@ struct YTScrubber: View {
         }
     }
 }
-
 #endif

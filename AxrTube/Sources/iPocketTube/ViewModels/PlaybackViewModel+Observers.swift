@@ -163,15 +163,6 @@ extension PlaybackViewModel {
                     self.route.record("rate.unauthorized.blocked", "interruptionOrUserPauseWins")
                     return
                 }
-                #if os(iOS)
-                if LocalDubbingAudioOwnershipPolicy.shouldSuppressSourceRate(
-                    localPlaybackIsActive: self.localDubbingManager.isPlaying,
-                    sourceRate: newRate
-                ) {
-                    self.engine.pause()
-                    return
-                }
-                #endif
                 // Ignore rate changes that we ourselves triggered (load/pause/resume/stop)
                 // by only acting when the player goes silent unexpectedly while we
                 // believed it was playing.

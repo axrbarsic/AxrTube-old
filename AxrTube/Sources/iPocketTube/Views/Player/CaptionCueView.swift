@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 
 // MARK: - CaptionCueView
@@ -27,3 +28,4 @@ public struct CaptionCueView: View {
             .accessibilityIdentifier("player.captionCue")
     }
 }
+#endif

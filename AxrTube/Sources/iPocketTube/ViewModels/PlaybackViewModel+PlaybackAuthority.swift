@@ -99,12 +99,6 @@ extension PlaybackViewModel {
             engine.pause()
             return false
         }
-        #if os(iOS)
-        guard !localDubbingManager.isPlaying else {
-            engine.pause()
-            return false
-        }
-        #endif
         // Remote pause remains authoritative during its short classification
         // window, while we wait to distinguish it from a true interruption.
         guard !route.isClassifyingPause,

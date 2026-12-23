@@ -39,7 +39,6 @@ The test build is designed to restore the position if a local video actually res
 
 - Target: **iOS 26 or later**. Swift 6.2; the test build was checked with Xcode 27.3.
 - Open `AxrTube.xcworkspace` and select the `iPocketTube` scheme. Use your own Apple signing setup when installing on an iPhone.
-- A clean build on a new Mac is not yet confirmed: one ONNX Runtime dependency failed to download during verification.
 
 ## License and contact
 

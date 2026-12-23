@@ -102,8 +102,6 @@ public enum TranscriptLanguageEvidence: Equatable, Sendable {
 }
 
 public enum RussianTranscriptPolicy {
-    public static let targetLanguageCode = "ru"
-    public static let sourceEnglishLanguageCode = "en"
     public static let lookaheadSeconds: TimeInterval = 120
     public static let batchSize = 8
     public static let cacheSchemaVersion = 3

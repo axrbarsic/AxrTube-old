@@ -7,7 +7,6 @@ import XCTest
 // Note: The enum body uses iOS-only XCUIElement APIs (tap, swipe, coordinate),
 // so the entire declaration is excluded from the tvOS build.
 
-#if !os(tvOS)
 enum UITestHelpers {
 
     // MARK: - Tab navigation
@@ -79,7 +78,6 @@ enum UITestHelpers {
         return app.staticTexts["player.titleLabel"].firstMatch.waitForExistence(timeout: timeout)
     }
 
-    #if os(iOS)
     /// Reveals and returns the real overlay control. Portrait video occupies
     /// the upper 16:9 region, so a tap at screen centre would hit comments.
     static func revealWatchControl(_ id: String, in app: XCUIApplication) -> XCUIElement {
@@ -94,7 +92,6 @@ enum UITestHelpers {
         }
         return button
     }
-    #endif
 
     // MARK: - Scroll helpers
 
@@ -142,7 +139,6 @@ enum UITestHelpers {
                        "shorts.errorBanner appeared — PlaybackViewModel.error was set for the Short")
     }
 }
-#endif // !os(tvOS)
 
 // MARK: - XCTestCase diagnostic helpers
 

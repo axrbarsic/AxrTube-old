@@ -9,12 +9,7 @@ private let landscapeLog = Logger(subsystem: "com.void.ipockettube.app", categor
 // MARK: - Full-screen player requests
 
 struct PlayerCoverRequest {
-    enum ID: Equatable {
-        case native(UUID)
-        case embedded(ObjectIdentifier)
-    }
-
-    let id: ID
+    let id: UUID
     let video: Video
 }
 
@@ -22,28 +17,16 @@ struct PlayerCoverRequest {
 protocol FullScreenPlayerDismissible: AnyObject {
     var dismissPlayerAction: (() -> Void)? { get set }
     var playerCoverRequest: PlayerCoverRequest? { get }
-    func playerCoverDidDismiss(_ id: PlayerCoverRequest.ID)
+    func playerCoverDidDismiss(_ id: UUID)
 }
 
 extension PlayerStateStore: FullScreenPlayerDismissible {
     var playerCoverRequest: PlayerCoverRequest? {
         guard let fullScreenRequestID, let currentVideo else { return nil }
-        return PlayerCoverRequest(id: .native(fullScreenRequestID), video: currentVideo)
+        return PlayerCoverRequest(id: fullScreenRequestID, video: currentVideo)
     }
 
-    func playerCoverDidDismiss(_ id: PlayerCoverRequest.ID) {
-        guard id == playerCoverRequest?.id else { return }
-        minimize()
-    }
-}
-
-extension TOSPlayerStateStore: FullScreenPlayerDismissible {
-    var playerCoverRequest: PlayerCoverRequest? {
-        guard presentation == .fullScreen, let vm, let currentVideo else { return nil }
-        return PlayerCoverRequest(id: .embedded(ObjectIdentifier(vm)), video: currentVideo)
-    }
-
-    func playerCoverDidDismiss(_ id: PlayerCoverRequest.ID) {
+    func playerCoverDidDismiss(_ id: UUID) {
         guard id == playerCoverRequest?.id else { return }
         minimize()
     }
@@ -101,7 +84,6 @@ private struct LandscapePresenter: UIViewControllerRepresentable {
     @Environment(AuthService.self) private var authService
     @Environment(PlayerStateStore.self) private var playerState
     @Environment(PlayerRouter.self) private var playerRouter
-    @Environment(TOSPlayerStateStore.self) private var tosState
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -134,7 +116,6 @@ private struct LandscapePresenter: UIViewControllerRepresentable {
         let capturedAuth = authService
         let capturedPlayerState = playerState
         let capturedPlayerRouter = playerRouter
-        let capturedTosState = tosState
         coordinator.contentBuilder = { [content] request in
             AnyView(
                 AppearanceRoot(store: capturedStore) { content(request) }
@@ -142,7 +123,6 @@ private struct LandscapePresenter: UIViewControllerRepresentable {
                     .environment(capturedAuth)
                     .environment(capturedPlayerState)
                     .environment(capturedPlayerRouter)
-                    .environment(capturedTosState)
             )
         }
         if request != nil || coordinator.hostedVC != nil {
@@ -161,7 +141,7 @@ private struct LandscapePresenter: UIViewControllerRepresentable {
             didSet { hostedVC?.overrideUserInterfaceStyle = interfaceStyle }
         }
 
-        private var hostedRequestID: PlayerCoverRequest.ID?
+        private var hostedRequestID: UUID?
         private var transition: Transition?
         private var dismissRequested = false
         private var syncScheduled = false

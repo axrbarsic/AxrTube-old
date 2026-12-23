@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 import AVFoundation
 import iPocketTubeCore
@@ -88,28 +89,6 @@ struct StatsForNerdsOverlay: View {
 
 // MARK: - RelatedVideosView
 
-struct RelatedVideosView: View {
-    let videos: [Video]
-    let onSelect: (Video) -> Void
-
-    var body: some View {
-        ScrollView {
-            LazyVStack(spacing: 8) {
-                ForEach(videos) { video in
-                    #if os(iOS)
-                    YTVideoCard(video: video, onSelect: { onSelect(video) })
-                    #else
-                    VideoCardView(video: video, compact: true, onSelect: {
-                        onSelect(video)
-                    })
-                        .padding(.horizontal)
-                    #endif
-                }
-            }
-        }
-    }
-}
-
 // MARK: - CommentRowView
 
 struct CommentRowView: View {
@@ -164,7 +143,6 @@ struct CommentRowView: View {
 /// Positions YouTube end-screen cards absolutely within the player bounds.
 /// Cards are shown only during their `startMs…endMs` window and dismissed when
 /// the controls overlay is visible (consistent with official YouTube behaviour).
-#if !os(tvOS)
 struct EndCardOverlay: View {
     let cards: [EndCard]
     let currentTime: TimeInterval
@@ -246,7 +224,6 @@ struct EndCardButton: View {
         .accessibilityLabel("End card: \(card.title)")
     }
 }
-#endif
 
 // MARK: - AppSettings.VideoGravityMode → AVLayerVideoGravity mapping
 
@@ -258,7 +235,6 @@ extension AppSettings.VideoGravityMode {
 
 // MARK: - AirPlayRoutePickerView
 
-#if canImport(UIKit)
 import UIKit
 import AVKit
 

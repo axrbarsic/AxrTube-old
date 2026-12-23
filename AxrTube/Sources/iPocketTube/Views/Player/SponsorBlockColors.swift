@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 import iPocketTubeCore
 
@@ -37,3 +38,4 @@ extension SponsorSegment.Category {
         }
     }
 }
+#endif

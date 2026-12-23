@@ -121,7 +121,7 @@ struct AppearanceThemeTests {
 
     @Test("Both palettes meet text and selected-control contrast")
     func semanticContrast() {
-        for palette in [iPocketTubeThemePalette.light, .dark] {
+        for palette in [iPocketTubeThemePalette.youTubeLight, .youTubeDark] {
             #expect(palette.primaryText.contrastRatio(with: palette.background) >= 7.0)
             #expect(palette.secondaryText.contrastRatio(with: palette.background) >= 4.5)
             #expect(palette.accentForeground.contrastRatio(with: palette.accent) >= 4.5)
@@ -135,14 +135,12 @@ struct AppearanceThemeTests {
         #expect(matrix.primaryText.green - matrix.primaryText.blue > 0.2)
         #expect(matrix.primaryText.contrastRatio(with: matrix.panelElevated) >= 7.0)
         #expect(matrix.secondaryText.contrastRatio(with: matrix.panelElevated) >= 4.5)
-        #expect(matrix.background == iPocketTubeThemePalette.dark.background)
-        #expect(matrix.accent == iPocketTubeThemePalette.dark.accent)
     }
 
     @Test("Light and dark palettes are independent semantic surfaces")
     func palettesAreDistinct() {
-        #expect(iPocketTubeThemePalette.light.background != iPocketTubeThemePalette.dark.background)
-        #expect(iPocketTubeThemePalette.light.panel != iPocketTubeThemePalette.dark.panel)
-        #expect(iPocketTubeThemePalette.light.accent != iPocketTubeThemePalette.dark.accent)
+        #expect(iPocketTubeThemePalette.youTubeLight.background != iPocketTubeThemePalette.youTubeDark.background)
+        #expect(iPocketTubeThemePalette.youTubeLight.panel != iPocketTubeThemePalette.youTubeDark.panel)
+        #expect(iPocketTubeThemePalette.youTubeLight.accent != iPocketTubeThemePalette.youTubeDark.accent)
     }
 }

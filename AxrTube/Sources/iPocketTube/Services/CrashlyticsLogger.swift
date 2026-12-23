@@ -64,16 +64,6 @@ struct CrashlyticsLogger: Sendable {
         diagnosticLogger.debug("intended_video_id=\(id, privacy: .public) title=\(title.prefix(120), privacy: .public)")
     }
 
-    /// Records a user-triggered diagnostic non-fatal event in Crashlytics.
-    /// All breadcrumbs accumulated during the session are attached to this event,
-    /// giving a detailed picture of the app flow leading up to the user's report.
-    /// The `report_id` custom key matches the ID shown in the Stats for Nerds
-    /// debug overlay (two-finger tap in the player) so reports can be correlated
-    /// with user-provided IDs from support conversations.
-    static func sendDiagnosticReport() {
-        diagnosticLogger.notice("User-requested diagnostic report id=\(sessionReportID, privacy: .public)")
-    }
-
     /// Records a non-fatal Crashlytics event when time-to-first-frame exceeds 4 seconds.
     /// Surfaces in the Firebase console under domain `iPocketTube.SlowLoad` (code 4001),
     /// tagged with the stream type and elapsed ms so we can correlate slow-load rate

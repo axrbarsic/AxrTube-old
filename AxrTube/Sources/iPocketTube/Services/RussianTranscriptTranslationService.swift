@@ -25,19 +25,6 @@ public final class RussianTranscriptTranslationService: RussianTranscriptTransla
         workQueue?.reprioritize(playbackTime: playbackTime)
     }
 
-    public func refreshRuntimeAvailability() async -> String {
-        let source = Locale.Language(identifier: "en")
-        let target = Locale.Language(identifier: "ru")
-        let status = await languageAvailability.status(from: source, to: target)
-        runtimeAvailability = switch status {
-        case .installed: "installed"
-        case .supported: "supported-not-installed"
-        case .unsupported: "unsupported"
-        @unknown default: "unknown"
-        }
-        return runtimeAvailability
-    }
-
     public func translate(
         request: RussianTranscriptRequest,
         progress: @escaping @Sendable (RussianTranscriptTranslationUpdate) -> Void

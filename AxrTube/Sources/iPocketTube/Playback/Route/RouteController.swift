@@ -49,11 +49,7 @@ final class RouteController {
 
     /// iOS выбирает приёмник раньше, чем AVPlayer передаст ему элемент.
     var isExternal: Bool {
-        #if os(tvOS)
-        player.isExternalPlaybackActive
-        #else
         player.isExternalPlaybackActive || hasAirPlayAudio
-        #endif
     }
 
     func handle(_ event: AudioSystemEvent) {

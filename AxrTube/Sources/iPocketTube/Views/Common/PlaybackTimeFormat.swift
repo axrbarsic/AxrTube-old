@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 
 func formatPlaybackTime(_ seconds: TimeInterval) -> String {
@@ -9,3 +10,4 @@ func formatPlaybackTime(_ seconds: TimeInterval) -> String {
     if hours > 0 { return String(format: "%d:%02d:%02d", hours, minutes, remaining) }
     return String(format: "%d:%02d", minutes, remaining)
 }
+#endif

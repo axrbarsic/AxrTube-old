@@ -291,14 +291,6 @@ public actor InnerTubeAPI {
         tubeLog.notice("Applied auth snapshot generation=\(snapshot.generation, privacy: .public) phase=\(snapshot.phase.rawValue, privacy: .public)")
     }
 
-    /// Applies a cookie recovered by the playback web view only while the same
-    /// versioned signed-in session is still current. It cannot create a session
-    /// or cross a later sign-out boundary.
-    public func applySupplementalSAPISID(_ value: String, authGeneration: UInt64) {
-        guard authSnapshotGeneration == authGeneration, authToken != nil else { return }
-        sapisid = value
-    }
-
     /// Capture the bearer on the API actor, not in a caller that could race
     /// sign-out or an account change between enqueueing and sending.
     func watchLaterBearer(expectedAuthGeneration: UInt64) throws -> String {
@@ -317,10 +309,6 @@ public actor InnerTubeAPI {
             sapisid: sapisid
         )
     }
-
-    /// Returns whether the SAPISID cookie is currently set.
-    /// Used by callers in other modules to avoid redundant recovery attempts.
-    public var hasSAPISID: Bool { sapisid != nil }
 
     // MARK: - Visitor data
 

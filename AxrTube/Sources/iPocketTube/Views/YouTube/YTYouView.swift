@@ -56,7 +56,7 @@ struct YTYouView: View {
                     PlaylistView(playlistId: CurrentQueueStore.playlistID, playlistTitle: "Очередь", api: api, catalogContext: .mediaLibrary)
                 case .downloads: YTDownloadsView()
                 case .rssFeeds: RSSFeedsView().navigationTitle("RSS")
-                case .settings: SettingsView()
+                case .settings: YTSettingsView()
                 }
             }
             .toolbar(.visible, for: .navigationBar)

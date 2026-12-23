@@ -17,9 +17,6 @@ extension PlaybackViewModel: RouteHost {
     }
 
     func takesOverUserPlay() -> Bool {
-        #if os(iOS)
-        localDubbingManager.stopPlayback()
-        #endif
         return resumeCombatIfIdle(userInitiated: true)
     }
 

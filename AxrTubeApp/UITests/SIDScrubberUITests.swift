@@ -20,7 +20,6 @@ final class SIDScrubberUITests: XCTestCase {
             "--uitesting",
             "--uitesting-reset-settings",
             "--uitesting-disable-sponsorblock",
-            "--uitesting-disable-tos-player-on-ios",
             "--uitesting-deeplink-video=\(Self.videoID)"
         ]
         app.launch()

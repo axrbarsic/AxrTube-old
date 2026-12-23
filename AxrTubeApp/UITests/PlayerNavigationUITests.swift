@@ -31,7 +31,7 @@ final class PlayerLiveSwipeUITests: XCTestCase {
         // refactor and uses a different accessibility-ID namespace (tosPlayer.*).
         // These tests assert on AVPlayer-pipeline IDs (player.titleLabel, player.nextBtn),
         // so disable TOS — navigation is otherwise unbypassed/real.
-        app.launchArguments = ["--uitesting-disable-tos-player-on-ios"]
+        app.launchArguments = []
         app.launch()
     }
 
@@ -291,7 +291,6 @@ final class PlayerLiveSwipeUITests: XCTestCase {
         //     so player.nextBtn is immediately accessible without relying on tap delivery.
         app.terminate()
         app.launchArguments = ["--uitesting",
-                               "--uitesting-disable-tos-player-on-ios",
                                "--uitesting-deeplink-video=dQw4w9WgXcQ",
                                "--uitesting-disable-sponsorblock",
                                "--uitesting-inject-related-video-ids=9bZkp7q19f0,MCv4EyEFgVg,pPvd8UxmCGY",

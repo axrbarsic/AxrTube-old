@@ -7,7 +7,6 @@ let package = Package(
     platforms: [
         .iOS(.v26),
         .macOS(.v14),
-        .tvOS(.v17),
     ],
     products: [
         // Cross-platform core: models + InnerTube/SponsorBlock services (Foundation only).
@@ -15,50 +14,24 @@ let package = Package(
             name: "iPocketTubeCore",
             targets: ["iPocketTubeCore"]
         ),
-        // SwiftUI UI layer (iOS/iPadOS/macOS).
+        // Экраны и службы приложения для iPhone и iPad. macOS нужен только для запуска тестов.
         .library(name: "iPocketTube", targets: ["iPocketTube"]),
     ],
-    dependencies: [
-        .package(
-            url: "https://github.com/FluidInference/FluidAudio.git",
-            exact: "0.15.5"
-        ),
-        .package(
-            url: "https://github.com/microsoft/onnxruntime-swift-package-manager.git",
-            from: "1.16.0"
-        ),
-    ],
     targets: [
-        // MARK: Core – iOS, macOS (Foundation only)
+        // MARK: Core (Foundation only)
         .target(
             name: "iPocketTubeCore",
             dependencies: [],
             path: "Sources/iPocketTubeCore",
             swiftSettings: [.swiftLanguageMode(.v6)]
         ),
-        // MARK: UI – iOS/iPadOS/macOS (SwiftUI)
+        // MARK: UI (SwiftUI)
         .target(
             name: "iPocketTube",
-            dependencies: [
-                "iPocketTubeCore",
-                .product(
-                    name: "FluidAudio",
-                    package: "FluidAudio",
-                    condition: .when(platforms: [.iOS])
-                ),
-                .product(
-                    name: "onnxruntime",
-                    package: "onnxruntime-swift-package-manager",
-                    condition: .when(platforms: [.iOS])
-                ),
-            ],
+            dependencies: ["iPocketTubeCore"],
             path: "Sources/iPocketTube",
-            exclude: [
-                "translate_strings.py",
-            ],
             resources: [
                 .process("Localizable.xcstrings"),
-                .process("Resources/AppIconPreviews"),
             ],
             swiftSettings: [.swiftLanguageMode(.v6)]
         ),

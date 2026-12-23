@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 import iPocketTubeCore
 
@@ -32,9 +33,7 @@ struct ManageRSSFeedsView: View {
                 }
             }
             .navigationTitle("Manage RSS Feeds")
-#if !os(macOS) && !os(tvOS)
             .navigationBarTitleDisplayMode(.inline)
-#endif
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") {
@@ -94,3 +93,4 @@ struct ManageRSSFeedsView: View {
         isLoading = false
     }
 }
+#endif

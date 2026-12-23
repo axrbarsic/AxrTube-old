@@ -39,7 +39,6 @@ La compilación de prueba busca recuperar la posición si un vídeo local realme
 
 - Versión de destino: **iOS 26 o posterior**. Swift 6.2; se verificó la compilación de prueba con Xcode 27.3.
 - Abre `AxrTube.xcworkspace` y selecciona el esquema `iPocketTube`. Usa tu propia configuración de firma de Apple para instalarla en un iPhone.
-- Todavía no se ha confirmado una compilación limpia en un Mac nuevo: no se pudo descargar una dependencia de ONNX Runtime durante la comprobación.
 
 ## Licencia y contacto
 

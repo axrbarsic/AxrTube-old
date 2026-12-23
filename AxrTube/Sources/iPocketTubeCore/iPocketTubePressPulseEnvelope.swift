@@ -6,7 +6,6 @@ public enum iPocketTubePressPulseEnvelope {
     public static let riseDuration: TimeInterval = 0.045
     public static let peakEnd: TimeInterval = 0.105
     public static let fadeDuration: TimeInterval = 0.72
-    public static let totalDuration: TimeInterval = peakEnd + fadeDuration
 
     public static func heat(elapsed: TimeInterval, reduceMotion: Bool = false) -> Double {
         guard elapsed > 0 else { return 0 }

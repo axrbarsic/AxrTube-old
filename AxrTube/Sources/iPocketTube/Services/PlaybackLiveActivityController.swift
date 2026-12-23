@@ -29,25 +29,6 @@ final class LiveActivityArbitrationCenter {
 
     private init() {}
 
-    func registerDownload(
-        itemID: String,
-        handler: @escaping DownloadHandler
-    ) async -> (lease: LiveActivityArbitrationLease, shouldPresent: Bool) {
-        let registration = policy.beginDownload(itemID: itemID)
-        let preemptedHandler = registration.preemptedDownload.flatMap {
-            downloadHandlers.removeValue(forKey: $0)
-        }
-        downloadHandlers[registration.lease] = handler
-        if let preemptedDownload = registration.preemptedDownload,
-           let preemptedHandler {
-            await preemptedHandler(.suppress(preemptedDownload))
-        }
-        return (
-            registration.lease,
-            registration.shouldPresent && allowsDownloadPresentation(registration.lease)
-        )
-    }
-
     func finishDownload(_ lease: LiveActivityArbitrationLease) {
         _ = policy.finishDownload(lease)
         downloadHandlers.removeValue(forKey: lease)
@@ -66,12 +47,6 @@ final class LiveActivityArbitrationCenter {
         guard let restoredDownload = policy.releasePlayback(lease),
               let handler = downloadHandlers[restoredDownload] else { return }
         await handler(.restore(restoredDownload))
-    }
-
-    func allowsDownloadPresentation(_ lease: LiveActivityArbitrationLease) -> Bool {
-        policy.downloadLease == lease
-            && policy.playbackLease == nil
-            && policy.isDownloadPresented
     }
 
     func resetAfterLaunch() async {

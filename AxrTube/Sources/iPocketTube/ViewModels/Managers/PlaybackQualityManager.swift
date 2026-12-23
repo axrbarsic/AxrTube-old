@@ -86,14 +86,6 @@ final class PlaybackQualityManager {
     // Delegated to HLSManifestCache.shared (iPocketTubeCore). Survives reset() so
     // revisited videos skip the manifest fetch. See HLSManifestCache for TTL / capacity.
 
-    static func cachedHLSVariants(for videoId: String) -> [Int: URL]? {
-        HLSManifestCache.shared.variants(for: videoId)
-    }
-
-    static func cacheHLSVariants(_ variants: [Int: URL], for videoId: String) {
-        HLSManifestCache.shared.store(variants, for: videoId)
-    }
-
     // MARK: - Dependencies
 
     @ObservationIgnored weak var delegate: (any QualityDelegate)?
@@ -265,20 +257,6 @@ final class PlaybackQualityManager {
             playerLog.notice("Quality → Auto via HLS master (ABR unconstrained: .zero / 0)")
         }
         install(item, at: time, quality: quality, generation: transition)
-    }
-
-    /// Sets `selectedFormat` to the best available format for the current quality preference,
-    /// without returning a URL. Call this when the master HLS URL is already being used and
-    /// only the `selectedFormat` state needs to reflect the preference (e.g. fallback paths
-    /// that keep the master URL for EXT-X-MEDIA audio rendition reasons).
-    func setSelectedFormatForCurrentPreference() {
-        guard let settings = delegate?.settings,
-              settings.preferredQuality != .auto,
-              let maxH = settings.preferredQuality.maxHeight else {
-            selectedFormat = nil
-            return
-        }
-        selectedFormat = availableFormats.first { $0.height <= maxH }
     }
 
     /// Fetches the HLS master manifest and returns a map of stream height → variant playlist URL.

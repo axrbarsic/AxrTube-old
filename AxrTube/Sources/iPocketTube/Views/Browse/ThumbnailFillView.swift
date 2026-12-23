@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 import iPocketTubeCore
 
@@ -5,15 +6,11 @@ extension Image {
     /// An iPhone Matrix style for loaded static video art only. Keeping it on
     /// Image leaves originals, placeholders, avatars and live player layers unfiltered.
     @ViewBuilder func iPocketTubeVideoPreviewAppearance() -> some View {
-        #if os(iOS)
         if YTTheme.isMatrix {
             saturation(0).contrast(1.06).colorMultiply(YTTheme.matrixThumbnailTint)
         } else {
             self
         }
-        #else
-        self
-        #endif
     }
 }
 
@@ -24,7 +21,6 @@ extension Image {
 // from `RemoteImageLoader`: a shared in-memory + disk cache whose downloads
 // survive a cell scrolling away, so a card never sticks on a spinner.
 
-#if canImport(UIKit)
 import UIKit
 
 struct ThumbnailFillView: View {
@@ -188,43 +184,4 @@ final class RemoteImageLoader: @unchecked Sendable {
         return nil
     }
 }
-
-#else
-
-struct ThumbnailFillView: View {
-    let primaryURL: URL?
-    var fallbackURLs: [URL] = []
-
-    @State private var fallbackIndex: Int = -1
-
-    private var activeURL: URL? {
-        if fallbackIndex < 0 { return primaryURL }
-        guard fallbackIndex < fallbackURLs.count else { return nil }
-        return fallbackURLs[fallbackIndex]
-    }
-
-    var body: some View {
-        GeometryReader { geo in
-            GatedAsyncImage(url: activeURL) { phase in
-                switch phase {
-                case .success(let img):
-                    img.resizable()
-                        .scaledToFill()
-                        .frame(width: geo.size.width, height: geo.size.height)
-                        .clipped()
-                case .failure:
-                    let next = fallbackIndex < 0 ? 0 : fallbackIndex + 1
-                    Color.secondary.opacity(0.15)
-                        .onAppear {
-                            if next < fallbackURLs.count { fallbackIndex = next }
-                        }
-                default:
-                    Color.secondary.opacity(0.15)
-                }
-            }
-        }
-        .task(id: primaryURL) { fallbackIndex = -1 }
-    }
-}
-
 #endif

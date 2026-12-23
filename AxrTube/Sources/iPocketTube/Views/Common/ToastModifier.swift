@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 
 // MARK: - ToastModifier
@@ -61,3 +62,4 @@ extension View {
         modifier(ToastModifier(message: message, duration: duration, bottomPadding: bottomPadding))
     }
 }
+#endif

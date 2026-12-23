@@ -157,16 +157,6 @@ final class SavedStreamService {
         keepOnPhone(video, audioOnly: wantsAudioOnlyDownload, onResult: onResult)
     }
 
-    /// Пункт меню карточки: итог виден всплывающей строкой.
-    func downloadFromCard(_ video: Video) {
-        download(video) { [weak self] in self?.notice = $0.message }
-    }
-
-    /// Освобождает телефон. «Смотреть позже» на YouTube не меняется.
-    func removeAllLocal() {
-        for entry in library.entries { removeLocal(entry.videoId) }
-    }
-
     private func keepOnPhone(_ video: Video, audioOnly: Bool, onResult: ((LocalSaveResult) -> Void)?) {
         let id = video.id
         pendingAutoDelete[id] = nil // an explicit re-save must survive old cleanup

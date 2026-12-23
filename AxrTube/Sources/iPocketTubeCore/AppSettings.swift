@@ -182,9 +182,6 @@ public struct AppSettings: Codable {
     /// `nil` means captions are off. Set implicitly when the user picks a caption track in the player.
     /// Applied automatically to each new video on load.
     public var preferredCaptionLanguage: String?
-    /// Automatically creates an on-device transcript from the already saved audio
-    /// when YouTube does not provide timed captions.
-    public var autoGenerateLocalTranscripts: Bool
 
     // MARK: DeArrow
     public var deArrowEnabled: Bool
@@ -216,7 +213,6 @@ public struct AppSettings: Codable {
     /// When `true`, restricts adaptive video format selection to H.264 (`avc1`) only.
     /// Mirrors Android's `limitVideoCodec("avc1")` opt-in for devices with VP9/AV1
     /// decoder issues. Defaults to `false` (all codecs allowed).
-    public var preferH264: Bool
 
     // MARK: iCloud sync
     /// When `true`, local user data (subscriptions, RSS feeds, video state, queue) is
@@ -224,22 +220,12 @@ public struct AppSettings: Codable {
     public var iCloudSyncEnabled: Bool
 
     // MARK: Experimental (macOS / iOS)
-    /// When `true` on macOS, the YouTube IFrame-based TOS-compliant player is used
-    /// instead of the AVPlayer-based pipeline. Ads will play. Quality control is unavailable.
-    /// Opt-in experiment — has no effect on tvOS.
-    public var useTOSPlayerOnMac: Bool
     /// Enables local EDR-capable press pulses on selected dark-mode controls.
     /// Unsupported displays and Simulator use a restrained SDR outline fallback.
     public var experimentalEDRPressGlowEnabled: Bool
     /// Legacy persisted playback Live Activity experiment. Production policy
     /// disables every value so playback has one system Now Playing surface.
     public var dynamicIslandMode: PlaybackLiveActivityMode
-
-    // Note: there is no user-facing `useTOSPlayerOnIOS` setting. iOS uses the
-    // native AVPlayer pipeline by default because WKWebView media is suspended by
-    // iOS when the device locks and therefore cannot satisfy background-audio or
-    // Lock Screen control requirements. The TOS player remains available to its
-    // targeted UI tests through SettingsStore.useTOSPlayerOnIOS.
 
     // MARK: Schema version
     /// Persisted schema version. Version 2 enables background playback by default.
@@ -432,20 +418,13 @@ public struct AppSettings: Codable {
         blockedChannels                = [:]
         preferredAudioLanguage = nil
         preferredCaptionLanguage = nil
-        autoGenerateLocalTranscripts = false
         deArrowEnabled       = false
         audioOnlyMode        = false
         offlineAutoSaveMode  = .off
         offlineStorageLimitMB = 4096
         downloadsWiFiOnly     = false
         lowBandwidthAudioMode = false
-        preferH264           = false
         iCloudSyncEnabled    = false
-        #if os(macOS)
-        useTOSPlayerOnMac    = true
-        #else
-        useTOSPlayerOnMac    = false
-        #endif
         experimentalEDRPressGlowEnabled = true
         dynamicIslandMode     = .off
         settingsVersion      = 6
@@ -516,16 +495,13 @@ extension AppSettings {
         case blockedChannels
         case preferredAudioLanguage
         case preferredCaptionLanguage
-        case autoGenerateLocalTranscripts
         case deArrowEnabled
         case audioOnlyMode
         case offlineAutoSaveMode
         case offlineStorageLimitMB
         case downloadsWiFiOnly
         case lowBandwidthAudioMode
-        case preferH264
         case iCloudSyncEnabled
-        case useTOSPlayerOnMac
         case experimentalEDRPressGlowEnabled
         case dynamicIslandMode
     }
@@ -582,7 +558,6 @@ extension AppSettings {
         blockedChannels              = c.safeDecode([String: String].self,  forKey: .blockedChannels,              default: d.blockedChannels)
         preferredAudioLanguage       = c.safeDecode(String?.self,           forKey: .preferredAudioLanguage,       default: d.preferredAudioLanguage)
         preferredCaptionLanguage     = c.safeDecode(String?.self,           forKey: .preferredCaptionLanguage,     default: d.preferredCaptionLanguage)
-        autoGenerateLocalTranscripts = c.safeDecode(Bool.self,              forKey: .autoGenerateLocalTranscripts, default: d.autoGenerateLocalTranscripts)
         deArrowEnabled               = c.safeDecode(Bool.self,              forKey: .deArrowEnabled,               default: d.deArrowEnabled)
         audioOnlyMode                = migrateAudioOnly ? false : legacyAudioOnly
         watchLaterAutoDownload       = c.safeDecode(Bool.self, forKey: .watchLaterAutoDownload, default: d.watchLaterAutoDownload)
@@ -591,9 +566,7 @@ extension AppSettings {
         offlineStorageLimitMB        = c.safeDecode(Int.self,               forKey: .offlineStorageLimitMB,        default: d.offlineStorageLimitMB)
         downloadsWiFiOnly            = c.safeDecode(Bool.self,              forKey: .downloadsWiFiOnly,            default: d.downloadsWiFiOnly)
         lowBandwidthAudioMode         = c.safeDecode(Bool.self,              forKey: .lowBandwidthAudioMode,         default: d.lowBandwidthAudioMode)
-        preferH264                   = c.safeDecode(Bool.self,              forKey: .preferH264,                   default: d.preferH264)
         iCloudSyncEnabled            = c.safeDecode(Bool.self,              forKey: .iCloudSyncEnabled,            default: d.iCloudSyncEnabled)
-        useTOSPlayerOnMac            = c.safeDecode(Bool.self,              forKey: .useTOSPlayerOnMac,            default: d.useTOSPlayerOnMac)
         experimentalEDRPressGlowEnabled = c.safeDecode(Bool.self,           forKey: .experimentalEDRPressGlowEnabled, default: d.experimentalEDRPressGlowEnabled)
         dynamicIslandMode             = c.safeDecode(PlaybackLiveActivityMode.self, forKey: .dynamicIslandMode, default: d.dynamicIslandMode)
     }

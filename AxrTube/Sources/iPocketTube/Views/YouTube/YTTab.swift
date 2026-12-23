@@ -67,7 +67,7 @@ struct YTTabRoot: View {
             SearchView(onClose: { showSearch = false })
         }
         .navigationDestination(isPresented: $showSettings) {
-            SettingsView()
+            YTSettingsView()
         }
         .navigationDestination(item: $channel) { dest in
             ChannelView(channelId: dest.channelId, catalogContext: .standard)

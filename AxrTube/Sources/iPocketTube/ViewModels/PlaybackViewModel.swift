@@ -28,7 +28,6 @@ public final class PlaybackViewModel {
     let audioManager: AudioTrackManager
     let qualityManager: PlaybackQualityManager
     #if os(iOS)
-    let localDubbingManager: LocalDubbingManager
     public let russianTranscriptTranslation: RussianTranscriptTranslationService
     #endif
 
@@ -425,11 +424,6 @@ public final class PlaybackViewModel {
                 try await transcriptBookService.prepare(request)
             }
         )
-        let localDubbing = LocalDubbingManager(service: LocalDubbingService(
-            transcriptLoader: { _, _ in
-                throw LocalTranscriptFailure.onDeviceRecognitionUnavailable
-            }
-        ))
         #else
         let cam = CaptionsManager()
         #endif
@@ -438,7 +432,6 @@ public final class PlaybackViewModel {
         self.sponsorBlockManager = sbm
         self.captionsManager = cam
         #if os(iOS)
-        self.localDubbingManager = localDubbing
         self.russianTranscriptTranslation = russianTranscriptTranslation
         #endif
         self.qualityManager = aqm
@@ -471,11 +464,6 @@ public final class PlaybackViewModel {
         sbm.player = player
         aqm.delegate = self
         atm.delegate = self
-        #if os(iOS)
-        localDubbing.configureAudioOwnership { [weak self] in
-            self?.route.userPause(reason: "Local Russian dubbing owns audio")
-        }
-        #endif
 
         // Auto-enable Stats for Nerds during UI test runs so tests don't need to
         // navigate the more menu manually. Activated by `--uitesting-stats-for-nerds`.

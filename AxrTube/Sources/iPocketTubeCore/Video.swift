@@ -53,8 +53,6 @@ public struct Video: Identifiable, Hashable, Codable, Sendable {
     /// Media representation for a local file. Used to render the thumbnail for
     /// audio-only M4A items without changing the user's global Audio Only setting.
     public var localMediaKind: OfflineMediaKind? = nil
-    /// `true` when this video refers to a local downloaded file rather than a remote stream.
-    public var isDownloaded: Bool { localFileURL != nil }
 
     private enum CodingKeys: String, CodingKey {
         case id, title, channelTitle, channelId, description, thumbnailURL, duration
@@ -168,9 +166,4 @@ public extension Video {
         [sdThumbnailURL, highQualityThumbnailURL, mqThumbnailURL].compactMap { $0 }
     }
 
-    /// Portrait (9:16) thumbnail used for Shorts cards.
-    /// YouTube generates `oardefault.jpg` (360×640) for every Short.
-    var portraitThumbnailURL: URL? {
-        URL(string: "https://i.ytimg.com/vi/\(id)/oardefault.jpg")
-    }
 }

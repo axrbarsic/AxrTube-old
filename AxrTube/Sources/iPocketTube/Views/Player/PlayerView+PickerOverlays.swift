@@ -1,9 +1,8 @@
+#if os(iOS)
 import SwiftUI
 import AVKit
 import iPocketTubeCore
-#if canImport(UIKit)
 import UIKit
-#endif
 
 private let pickerLog = CrashlyticsLogger(category: "PlayerMenu")
 
@@ -66,9 +65,6 @@ extension PlayerView {
                             .padding(.vertical, 12)
                         }
                         .buttonStyle(.plain)
-                        #if os(tvOS)
-                        .prefersDefaultFocus(in: qualityPickerNamespace)
-                        #endif
                         Divider()
                         ForEach(vm.availableFormats) { fmt in
                             Button {
@@ -114,22 +110,11 @@ extension PlayerView {
                     }
                 }
                 .frame(maxHeight: 320)
-                #if os(tvOS)
-                .prefersDefaultFocus(in: qualityPickerNamespace)
-                .focused($qualityPickerFocused)
-                #endif
             }
             .frame(maxWidth: moreMenuPortraitWidth)
             .background(.regularMaterial)
             .clipShape(RoundedRectangle(cornerRadius: 16))
             .accessibilityIdentifier("player.qualityPicker")
-            #if os(tvOS)
-            .focusScope(qualityPickerNamespace)
-            .onExitCommand {
-                pickerLog.notice("[qualityPicker] onExitCommand fired — dismissing")
-                showQualityPicker = false
-            }
-            #endif
             .padding(.horizontal, 8)
             .padding(.bottom, 8)
         }
@@ -182,22 +167,11 @@ extension PlayerView {
                     }
                 }
                 .frame(maxHeight: 320)
-                #if os(tvOS)
-                .prefersDefaultFocus(in: speedPickerNamespace)
-                .focused($speedPickerFocused)
-                #endif
             }
             .frame(maxWidth: moreMenuPortraitWidth)
             .background(.regularMaterial)
             .clipShape(RoundedRectangle(cornerRadius: 16))
             .accessibilityIdentifier("player.speedPicker")
-            #if os(tvOS)
-            .focusScope(speedPickerNamespace)
-            .onExitCommand {
-                pickerLog.notice("[speedPicker] onExitCommand fired — dismissing")
-                showSpeedPicker = false
-            }
-            #endif
             .padding(.horizontal, 8)
             .padding(.bottom, 8)
         }
@@ -242,10 +216,6 @@ extension PlayerView {
                         .padding(.vertical, 12)
                     }
                     .buttonStyle(.plain)
-                    #if os(tvOS)
-                    .prefersDefaultFocus(in: sleepTimerNamespace)
-                    .focused($sleepTimerPickerFocused)
-                    #endif
                     Divider()
                     ForEach(PlaybackViewModel.sleepTimerOptions, id: \.self) { mins in
                         Button {
@@ -276,13 +246,6 @@ extension PlayerView {
             .background(.regularMaterial)
             .clipShape(RoundedRectangle(cornerRadius: 16))
             .accessibilityIdentifier("player.sleepTimerPicker")
-            #if os(tvOS)
-            .focusScope(sleepTimerNamespace)
-            .onExitCommand {
-                pickerLog.notice("[sleepTimerPicker] onExitCommand fired — dismissing")
-                showSleepTimerPicker = false
-            }
-            #endif
             .padding(.horizontal, 8)
             .padding(.bottom, 8)
         }
@@ -329,9 +292,6 @@ extension PlayerView {
                             .padding(.vertical, 12)
                         }
                         .buttonStyle(.plain)
-                        #if os(tvOS)
-                        .prefersDefaultFocus(in: captionPickerNamespace)
-                        #endif
                         Divider()
                         ForEach(vm.availableCaptions) { track in
                             Button {
@@ -370,10 +330,6 @@ extension PlayerView {
             .background(.regularMaterial)
             .clipShape(RoundedRectangle(cornerRadius: 16))
             .accessibilityIdentifier("player.captionPicker")
-            #if os(tvOS)
-            .focusScope(captionPickerNamespace)
-            .onExitCommand { showCaptionPicker = false }
-            #endif
             .padding(.horizontal, 8)
             .padding(.bottom, 8)
         }
@@ -420,9 +376,6 @@ extension PlayerView {
                             .padding(.vertical, 12)
                         }
                         .buttonStyle(.plain)
-                        #if os(tvOS)
-                        .prefersDefaultFocus(in: audioTrackPickerNamespace)
-                        #endif
                         Divider()
                         ForEach(vm.availableAudioTracks) { track in
                             Button {
@@ -462,10 +415,6 @@ extension PlayerView {
             .clipShape(RoundedRectangle(cornerRadius: 16))
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("player.audioTrackPicker")
-            #if os(tvOS)
-            .focusScope(audioTrackPickerNamespace)
-            .onExitCommand { showAudioTrackPicker = false }
-            #endif
             .padding(.horizontal, 8)
             .padding(.bottom, 8)
         }
@@ -474,7 +423,6 @@ extension PlayerView {
 
     // MARK: - Share sheet
 
-    #if os(iOS)
     func presentShareSheet(url: URL) {
         let wasPlaying = vm.isPlaying
         vm.suspend()
@@ -499,5 +447,5 @@ extension PlayerView {
         }
         top.present(vc, animated: true)
     }
-    #endif
 }
+#endif

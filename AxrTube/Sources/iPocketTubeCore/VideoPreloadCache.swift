@@ -241,13 +241,6 @@ public actor VideoPreloadCache {
         drainQueue()
     }
 
-    /// Cancels any in-flight prefetch for `videoId` and removes it from the queue.
-    public func cancelPrefetch(for videoId: String) {
-        prefetchQueue.removeAll { $0.videoId == videoId }
-        prefetchTasks[videoId]?.cancel()
-        prefetchTasks.removeValue(forKey: videoId)
-    }
-
     // MARK: - Private: worker pool drain
 
     /// Updates the tracked network path and re-evaluates the worker pool.

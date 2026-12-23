@@ -19,30 +19,14 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v5
 
-      - name: Check SwiftPM and workspace dependency pins agree
-        run: |
-          python3 - <<'PY'
-          import json
-          from pathlib import Path
-          def pins(path):
-              records = json.loads(Path(path).read_text())["pins"]
-              return sorted(records, key=lambda item: item["identity"])
-          if pins("AxrTube/Package.resolved") != pins("AxrTube.xcworkspace/xcshareddata/swiftpm/Package.resolved"):
-              raise SystemExit("Dependency pins differ between SwiftPM and the app workspace")
-          PY
-
       - name: Check Swift file sizes
         run: python3 Tools/check_file_size.py
 
       - name: Check architecture rules
         run: python3 Tools/check_architecture.py
 
-      - name: Targeted product tests
-        run: >-
-          swift test
-          --package-path AxrTube
-          --force-resolved-versions
-          --filter 'AdFreePlaybackPolicyTests|AppIconStyleTests|AppSettingsMigrationTests|BackgroundPlaybackPolicyTests|BravePlaylistMimeTypeDetectorTests|DownloadCoordinatorTests|DownloadStoreTests|OfflineRangeJournalTests|OfflineSelfRepairTests|OscilloscopeSettingsTests|PhoneCallInterruptionFlagTests|PinnedChannelStoreTests|PlaybackAuthorityTests|PlaybackItemTimelineTests|PlaybackLiveActivityTests|PlaylistDownloadPolicyTests|TranscriptBookTests|VideoCardInteractionPolicyTests|OfflineRecoveryRegressionTests|PlaybackTransportLifecycleTests|PlayerOpeningSessionTests|VoiceSearchSessionTests|YouTubeHomeRefreshRegressionTests|YouTubeFixtureTests'
+      - name: Tests
+        run: swift test --package-path AxrTube
 
       - name: iOS Simulator build
         run: >-
@@ -50,7 +34,6 @@ jobs:
           -workspace AxrTube.xcworkspace
           -scheme iPocketTube
           -configuration Debug
-          -onlyUsePackageVersionsFromResolvedFile
           -destination 'generic/platform=iOS Simulator'
           CODE_SIGNING_ALLOWED=NO
           build

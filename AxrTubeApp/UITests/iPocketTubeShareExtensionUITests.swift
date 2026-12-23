@@ -56,7 +56,7 @@ final class iPocketTubeShareExtensionUITests: XCTestCase {
         // player.backButton). TOS (IFrame/WKWebView) is the default iOS player as of the
         // PlayerRouter refactor and uses a different ID namespace (tosPlayer.*), so
         // disable it to keep exercising the AVPlayer-based deep-link/pending-video paths.
-        app.launchArguments = ["--uitesting-disable-tos-player-on-ios"] + extraArgs
+        app.launchArguments = extraArgs
         app.launch()
     }
 

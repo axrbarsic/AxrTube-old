@@ -31,7 +31,6 @@ public struct LiveAudioScopeWindow: Equatable, Sendable {
 
 public enum LiveAudioScopePolicy {
     public static let analysisDuration: TimeInterval = 3
-    public static let displayDuration: TimeInterval = 2
     public static let bucketDuration: TimeInterval = 1
     public static let silenceFloor: Float = 0.0015
 
@@ -90,24 +89,6 @@ public enum LiveAudioScopePolicy {
         isPlaying ? incoming : current
     }
 
-    public static func visibleSamples(
-        from samples: [Float],
-        window: LiveAudioScopeWindow,
-        currentTime: TimeInterval,
-        barCount: Int = 56
-    ) -> [Float] {
-        guard !samples.isEmpty, window.duration > 0, barCount > 0 else { return [] }
-        let sampleStep = window.duration / Double(samples.count)
-        let displayStart = currentTime - displayDuration / 2
-        return (0..<barCount).map { index in
-            let time = displayStart + Double(index) * displayDuration / Double(max(1, barCount - 1))
-            let rawIndex = (time - window.start) / sampleStep
-            let lower = min(max(Int(floor(rawIndex)), 0), samples.count - 1)
-            let upper = min(lower + 1, samples.count - 1)
-            let fraction = Float(min(max(rawIndex - Double(lower), 0), 1))
-            return samples[lower] + (samples[upper] - samples[lower]) * fraction
-        }
-    }
 }
 
 public struct AudioScopeRenderIdentity: Equatable, Hashable, Sendable {

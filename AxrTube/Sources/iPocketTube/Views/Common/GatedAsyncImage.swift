@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 
 /// `AsyncImage`, который в боевом режиме ничего не скачивает и показывает заглушку.
@@ -26,3 +27,4 @@ struct GatedAsyncImage<Content: View>: View {
         AsyncImage(url: store?.settings.combatMode == true ? nil : url, content: content)
     }
 }
+#endif

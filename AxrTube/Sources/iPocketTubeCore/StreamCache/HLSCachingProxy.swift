@@ -250,8 +250,6 @@ public actor HLSCachingProxy {
 
     /// Video whose session is downloading right now.
     public var activeVideoID: String? { session?.video }
-    /// The running session streams audio only.
-    public var isAudioOnlySession: Bool { session?.audioOnly ?? false }
 
     public func isProxied(_ url: URL?) -> Bool {
         guard let url, url.host == "127.0.0.1", let id = session?.id else { return false }

@@ -170,7 +170,6 @@ struct AppSettingsMigrationTests {
         #expect(settings.sponsorBlockMinSegmentDuration == 2.5)
         #expect(settings.deArrowEnabled == true)
         #expect(settings.audioOnlyMode == true)
-        #expect(settings.preferH264 == true)
         #expect(settings.iCloudSyncEnabled == true)
 
         // Missing field must decode to 0 (the pre-migration sentinel)

@@ -28,12 +28,6 @@ public final class SettingsStore {
         }
     }
 
-    /// Whether the YouTube IFrame-based TOS-compliant player is used instead of the
-    /// AVPlayer-based pipeline on iOS. The native pipeline is the production default:
-    /// unlike WKWebView it can keep an audio session alive while the device is locked,
-    /// publish Now Playing metadata, and receive Lock Screen commands. The property is
-    /// intentionally non-persisted and remains available for targeted TOS UI tests.
-    public var useTOSPlayerOnIOS: Bool = false
 
     private static let key = "smarttube_app_settings"
     private static let appGroup = "group.com.alexlane.smarttube.local"
@@ -121,13 +115,6 @@ public final class SettingsStore {
         }
         if arguments.contains("--uitesting-hide-shorts") {
             self.settings.hideShorts = true
-        }
-        if arguments.contains("--uitesting-enable-tos-player-on-ios") {
-            self.useTOSPlayerOnIOS = true
-        }
-        // Kept for compatibility with existing AVPlayer-specific UI suites.
-        if arguments.contains("--uitesting-disable-tos-player-on-ios") {
-            self.useTOSPlayerOnIOS = false
         }
         persistSharedAppearance()
         publishTrafficMode()

@@ -75,12 +75,6 @@ public actor RSSFeedStore {
         persist()
     }
 
-    /// Updates the title for a feed by ID.
-    public func updateTitle(_ id: UUID, title: String) {
-        feeds[id]?.title = title
-        persist()
-    }
-
     // MARK: - Persistence
 
     private func persist() {

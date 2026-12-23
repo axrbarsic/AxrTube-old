@@ -25,15 +25,4 @@ struct AdFreePlaybackPolicyTests {
                 requestedVideoID: "main", pageVideoID: "main", contentVideoID: "main"))
         }
     }
-
-    #if canImport(WebKit)
-    @Test @MainActor func hiddenResolverCannotAutoplayOrBecomePictureInPicture() {
-        let configuration = WKWebViewConfiguration()
-        ResolverWebViewPolicy.configure(configuration)
-        #expect(configuration.mediaTypesRequiringUserActionForPlayback == .all)
-        #if os(iOS)
-        #expect(!configuration.allowsPictureInPictureMediaPlayback)
-        #endif
-    }
-    #endif
 }

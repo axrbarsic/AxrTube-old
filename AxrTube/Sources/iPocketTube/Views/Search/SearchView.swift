@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 import iPocketTubeCore
 
@@ -10,11 +11,9 @@ public struct SearchView: View {
     @Environment(SearchViewModel.self) private var vm
     @Environment(\.innerTubeAPI) private var api
     @Environment(SettingsStore.self) private var store
-    @State private var selectedVideo: Video?
     @State private var channelDestination: ChannelDestination?
     @State private var showFilterSheet = false
     @FocusState private var isSearchFocused: Bool
-    #if os(iOS)
     @Environment(PlayerRouter.self) private var playerRouter
     @State private var showVoiceSearch = false
     @State private var resultChannels: [Channel] = []
@@ -22,7 +21,6 @@ public struct SearchView: View {
     @State private var channelSearchFailed = false
     @State private var selectedPlaylist: Video?
     @State private var shortsLaunch: ShortsLaunch?
-    #endif
 
     /// Set when search is presented over a tab (YouTube style): shows a back button.
     var onClose: (() -> Void)? = nil
@@ -35,61 +33,31 @@ public struct SearchView: View {
 
     public var body: some View {
         VStack(spacing: 0) {
-            #if !os(iOS)
-            compactSearchTitle
-            #endif
             searchBar
             if !vm.query.isEmpty {
                 filterChipsRow
             }
             Group {
-                #if os(tvOS)
-                if vm.hasActiveSearch {
-                    resultsView
-                } else {
-                    suggestionsListView
-                }
-                #else
                 if isSearchFocused {
                     suggestionsListView
                 } else if vm.hasActiveSearch {
                     resultsView
                 } else {
-                    #if os(iOS)
                     // YouTube shows recent searches and suggestions, not a feed.
                     suggestionsListView
-                    #else
-                    discoveryView
-                    #endif
                 }
-                #endif
             }
         }
         .iPocketTubeScreenSurface()
-        #if os(tvOS)
         .toolbar(.hidden, for: .navigationBar)
-        .navigationDestination(item: $selectedVideo) { video in
-            PlayerView(video: video, api: api)
-        }
-        #elseif os(iOS)
-        .toolbar(.hidden, for: .navigationBar)
-        #endif
         .navigationDestination(item: $channelDestination) { dest in
             ChannelView(channelId: dest.channelId, catalogContext: .search)
         }
-        #if !os(iOS)
-        // iOS: the selected tab root (YTTabRoot) owns channel navigation.
-        .onReceive(NotificationCenter.default.publisher(for: .openChannel)) { note in
-            guard let channelId = note.userInfo?["channelId"] as? String, !channelId.isEmpty else { return }
-            channelDestination = ChannelDestination(channelId: channelId)
-        }
-        #endif
         .sheet(isPresented: $showFilterSheet) {
             SearchFilterSheet(current: vm.filter) { newFilter in
                 vm.applyFilter(newFilter)
             }
         }
-        #if os(iOS)
         .sheet(isPresented: $showVoiceSearch) {
             YTVoiceSearchSheet { text in
                 vm.query = text
@@ -112,7 +80,6 @@ public struct SearchView: View {
             guard let requestedQuery else { return }
             await loadChannels(for: requestedQuery)
         }
-        #endif
         .task(id: vm.query) { await vm.updateSuggestions(for: vm.query) }
         .onChange(of: isSearchFocused) { _, focused in
             if focused { Task { await vm.updateSuggestions(for: vm.query) } }
@@ -128,28 +95,15 @@ public struct SearchView: View {
                vm.hasActiveSearch {
                 vm.resetToDiscovery()
             }
-            #if os(iOS)
             if onClose != nil, !vm.hasActiveSearch { isSearchFocused = true }
-            #endif
         }
     }
 
     // MARK: - Search bar
 
-    private var compactSearchTitle: some View {
-        Text("AxrTube")
-            .font(.system(.title2, design: .rounded, weight: .heavy))
-            .foregroundStyle(iPocketTubeVisualTokens.primaryText)
-            .frame(maxWidth: .infinity, minHeight: 40, alignment: .leading)
-            .padding(.horizontal, iPocketTubeVisualTokens.horizontalPadding)
-            .accessibilityAddTraits(.isHeader)
-            .accessibilityIdentifier("search.compactTitle")
-    }
-
     private var searchBar: some View {
         @Bindable var vm = vm
         return HStack(spacing: 8) {
-            #if os(iOS)
             if let onClose {
                 Button(action: onClose) {
                     Image(systemName: "chevron.left")
@@ -159,7 +113,6 @@ public struct SearchView: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel("Назад")
             }
-            #endif
             Image(systemName: AppSymbol.search)
                 .foregroundStyle(.secondary)
             TextField("Введите запрос", text: $vm.query)
@@ -167,9 +120,7 @@ public struct SearchView: View {
                 .submitLabel(.search)
                 .autocorrectionDisabled()
                 .accessibilityIdentifier("search.bar")
-                #if os(iOS)
                 .textInputAutocapitalization(.never)
-                #endif
                 .onSubmit {
                     iPocketTubeHaptics.shared.perform(.searchSubmit)
                     vm.search()
@@ -187,7 +138,6 @@ public struct SearchView: View {
                 .frame(width: 44, height: 44)
                 .accessibilityIdentifier("search.clearButton")
             }
-            #if os(iOS)
             // YouTube: microphone beside the field; history lives in suggestions.
             Button {
                 iPocketTubeHaptics.shared.perform(.primaryAction)
@@ -201,35 +151,6 @@ public struct SearchView: View {
             .buttonStyle(.plain)
             .accessibilityLabel("Голосовой поиск")
             .accessibilityIdentifier("search.voiceButton")
-            #else
-            Menu {
-                if vm.history.isEmpty {
-                    Text("Недавних запросов нет")
-                } else {
-                    ForEach(vm.history.prefix(10)) { entry in
-                        Button {
-                            iPocketTubeHaptics.shared.perform(.searchHistorySelection)
-                            vm.query = entry.query
-                            vm.search()
-                            isSearchFocused = false
-                        } label: {
-                            Label(entry.query, systemImage: "clock")
-                        }
-                    }
-                    Divider()
-                    Button("Очистить историю", role: .destructive) {
-                        iPocketTubeHaptics.shared.perform(.searchHistoryDelete)
-                        vm.clearHistory()
-                    }
-                }
-            } label: {
-                Image(systemName: "clock.arrow.circlepath")
-                    .foregroundStyle(vm.history.isEmpty ? iPocketTubeVisualTokens.secondaryText : iPocketTubeVisualTokens.mintSoft)
-                    .frame(width: 44, height: 44)
-            }
-            .accessibilityLabel("Recent Searches")
-            .accessibilityIdentifier("search.historyMenu")
-            #endif
             Button {
                 iPocketTubeHaptics.shared.perform(.filterPresentation)
                 showFilterSheet = true
@@ -250,17 +171,6 @@ public struct SearchView: View {
         .iPocketTubeGlassSurface(cornerRadius: 16, interactive: true)
         .padding(.horizontal, iPocketTubeVisualTokens.horizontalPadding)
         .padding(.bottom, 4)
-    }
-
-    // MARK: - Discovery
-
-    private var discoveryView: some View {
-        // The former Home discovery feed now lives under the primary search
-        // field, so discovery has one owner and one tab. Recent queries moved
-        // into the clock menu beside the field and no longer consume height.
-        HomeView(api: api)
-            .id(vm.discoveryGeneration)
-            .accessibilityIdentifier("search.discoveryFeed")
     }
 
     // MARK: - Active filter chips
@@ -313,7 +223,6 @@ public struct SearchView: View {
         .filter { !store.settings.hideVideoPremieres || !$0.isUpcoming }
     }
 
-    #if os(iOS)
     private var channelQuery: String? { vm.filter.isDefault ? vm.activeQuery : nil }
 
     private func loadChannels(for query: String) async {
@@ -386,58 +295,6 @@ public struct SearchView: View {
             playerRouter.open(video: video, api: api)
         }
     }
-    #else
-    private var resultsView: some View {
-        let displayResults = visibleSearchResults
-        return ScrollView {
-            if vm.isLoading && vm.results.isEmpty {
-                ProgressView().frame(maxWidth: .infinity).padding()
-            }
-            VideoGridSection(
-                videos: displayResults,
-                onSelect: { video in
-                    iPocketTubeHaptics.shared.perform(.contentSelection)
-                    let captured = displayResults
-                    Task { @MainActor in
-                        await CurrentQueueStore.shared.replaceAll(with: captured)
-                        let startIdx = captured.firstIndex(where: { $0.id == video.id }) ?? 0
-                        let toPlay = await CurrentQueueStore.shared.videoAt(index: startIdx) ?? video
-                        #if os(iOS)
-                        playerRouter.open(video: toPlay, api: api)
-                        #else
-                        selectedVideo = toPlay
-                        #endif
-                    }
-                },
-                loadMore: vm.loadMore,
-                catalogContext: .search
-            )
-            if vm.isLoading && !vm.results.isEmpty {
-                ProgressView().frame(maxWidth: .infinity).padding()
-            } else if vm.error != nil {
-                VStack {
-                    Text("Не удалось загрузить результаты")
-                    Button("Повторить") { Task { await vm.refreshSearch() } }
-                }
-                .padding()
-            } else if vm.canLoadMore && !vm.isLoading {
-                Button("Загрузить ещё", action: vm.loadMore)
-                    .padding()
-                    .accessibilityIdentifier("search.loadMore")
-            } else if displayResults.isEmpty && !vm.isLoading {
-                noResultsView
-            }
-        }
-        .refreshable { await vm.refreshSearch() }
-        .accessibilityIdentifier("search.results")
-        #if os(iOS)
-        .scrollDismissesKeyboard(.immediately)
-        .contentShape(Rectangle())
-        .onTapGesture { isSearchFocused = false }
-        #endif
-    }
-
-    #endif
 
     // MARK: - Suggestions list (history + recommended/live)
 
@@ -461,7 +318,6 @@ public struct SearchView: View {
                                 Text(entry.query)
                                     .foregroundStyle(.primary)
                                 Spacer()
-                                #if os(iOS)
                                 Button {
                                     iPocketTubeHaptics.shared.perform(.searchHistoryDelete)
                                     vm.removeHistoryEntry(entry.query)
@@ -472,7 +328,6 @@ public struct SearchView: View {
                                 }
                                 .buttonStyle(.plain)
                                 .accessibilityLabel("Remove \(entry.query) from history")
-                                #endif
                             }
                             .contentShape(Rectangle())
                         }
@@ -537,20 +392,6 @@ public struct SearchView: View {
         .onTapGesture { isSearchFocused = false }
     }
 
-    private var placeholderView: some View {
-        VStack(spacing: 16) {
-            Image(systemName: AppSymbol.search)
-                .font(.system(size: 60))
-                .foregroundStyle(.secondary)
-            Text("Поиск видео, каналов и плейлистов")
-                .font(.headline)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .padding()
-    }
-
     private var noResultsView: some View {
         VStack(spacing: 16) {
             Image(systemName: AppSymbol.questionCircle)
@@ -562,10 +403,8 @@ public struct SearchView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .padding()
-        #if os(iOS)
         .contentShape(Rectangle())
         .onTapGesture { isSearchFocused = false }
-        #endif
     }
 }
 
@@ -663,9 +502,7 @@ struct SearchFilterSheet: View {
                 }
             }
             .navigationTitle("Фильтры поиска")
-            #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
-            #endif
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Отмена") {
@@ -680,7 +517,6 @@ struct SearchFilterSheet: View {
                         dismiss()
                     }
                 }
-                #if os(iOS)
                 ToolbarItem(placement: .bottomBar) {
                     Button("Сбросить") {
                         iPocketTubeHaptics.shared.perform(.settingsReset)
@@ -688,10 +524,10 @@ struct SearchFilterSheet: View {
                     }
                         .disabled(draft.isDefault)
                 }
-                #endif
             }
         }
         .presentationDetents([.medium, .large])
         .accessibilityIdentifier("search.filterSheet")
     }
 }
+#endif

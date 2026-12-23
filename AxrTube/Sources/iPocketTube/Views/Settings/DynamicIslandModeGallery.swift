@@ -1,4 +1,5 @@
-#if DEBUG && os(iOS)
+#if os(iOS)
+#if DEBUG
 import SwiftUI
 import iPocketTubeCore
 
@@ -94,4 +95,5 @@ public struct DynamicIslandModeGallery: View {
         .background(background, in: RoundedRectangle(cornerRadius: 12))
     }
 }
+#endif
 #endif

@@ -16,7 +16,7 @@ public actor CurrentQueueStore: UserDefaultsBackedStore {
 
     // MARK: - Storage
 
-    static let defaultsKey = "st_current_queue"
+    package static let defaultsKey = "st_current_queue"
     private static let maxCount = 500
 
     /// The synthetic playlist ID used to tag queued videos. Declared `nonisolated`
@@ -26,14 +26,12 @@ public actor CurrentQueueStore: UserDefaultsBackedStore {
     // MARK: - State
 
     public private(set) var videos: [Video] = []
-    let defaults: UserDefaults
-    private let syncsToCloud: Bool
+    package let defaults: UserDefaults
 
     // MARK: - Init
 
     private init() {
         self.defaults = .standard
-        self.syncsToCloud = true
         if let loaded = Self.loadFrom(.standard) { videos = loaded }
     }
 
@@ -42,7 +40,6 @@ public actor CurrentQueueStore: UserDefaultsBackedStore {
     /// UserDefaults state — mirrors VideoStateStore(suiteName:).
     init(suiteName: String) {
         self.defaults = UserDefaults(suiteName: suiteName) ?? .standard
-        self.syncsToCloud = false
         if let loaded = Self.loadFrom(self.defaults) { videos = loaded }
     }
 
@@ -149,12 +146,6 @@ public actor CurrentQueueStore: UserDefaultsBackedStore {
 
     // MARK: - UserDefaultsBackedStore
 
-    func encodedValue() -> [Video] { videos }
-    func decodeValue(_ decoded: [Video]) { videos = decoded }
-
-    func afterPersist() {
-        guard syncsToCloud else { return }
-        let value = videos
-        Task { await iCloudSyncManager.shared.push(.currentQueue, value) }
-    }
+    package func encodedValue() -> [Video] { videos }
+    package func decodeValue(_ decoded: [Video]) { videos = decoded }
 }

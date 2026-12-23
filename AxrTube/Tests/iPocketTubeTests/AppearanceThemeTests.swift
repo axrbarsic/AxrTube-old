@@ -1,6 +1,10 @@
 import Foundation
 import SwiftUI
 import Testing
+@testable import AxrModels
+@testable import AxrNetwork
+@testable import AxrStreaming
+@testable import AxrYouTube
 @testable import iPocketTubeCore
 @testable import iPocketTube
 

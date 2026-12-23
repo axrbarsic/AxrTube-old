@@ -1,6 +1,10 @@
 import AVFoundation
 import Foundation
 import Testing
+@testable import AxrModels
+@testable import AxrNetwork
+@testable import AxrStreaming
+@testable import AxrYouTube
 @testable import iPocketTubeCore
 
 /// Перенос загрузок прежней версии: ни один файл не пропадает, даже если перенос прерван.

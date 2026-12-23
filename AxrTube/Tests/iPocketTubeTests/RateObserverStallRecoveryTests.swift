@@ -1,6 +1,10 @@
 import AVFoundation
 import Testing
 @testable import iPocketTube
+@testable import AxrModels
+@testable import AxrNetwork
+@testable import AxrStreaming
+@testable import AxrYouTube
 @testable import iPocketTubeCore
 
 @Suite("Stall recovery policy and watcher ownership")

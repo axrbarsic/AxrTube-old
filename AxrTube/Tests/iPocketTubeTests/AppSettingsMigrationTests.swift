@@ -1,5 +1,9 @@
 import Foundation
 import Testing
+@testable import AxrModels
+@testable import AxrNetwork
+@testable import AxrStreaming
+@testable import AxrYouTube
 @testable import iPocketTubeCore
 @testable import iPocketTube
 
@@ -170,7 +174,6 @@ struct AppSettingsMigrationTests {
         #expect(settings.sponsorBlockMinSegmentDuration == 2.5)
         #expect(settings.deArrowEnabled == true)
         #expect(settings.audioOnlyMode == true)
-        #expect(settings.iCloudSyncEnabled == true)
 
         // Missing field must decode to 0 (the pre-migration sentinel)
         #expect(settings.settingsVersion == 0, "Old JSON without settingsVersion should decode as 0 (migration sentinel), not fail")
@@ -251,7 +254,6 @@ struct AppSettingsMigrationTests {
         original.historyState = .disabled
         original.sponsorBlockEnabled = false
         original.deArrowEnabled = true
-        original.iCloudSyncEnabled = true
         original.compactSearchCards = false
         original.compactMediaLibraryCards = true
         original.lowBandwidthAudioMode = true
@@ -274,7 +276,6 @@ struct AppSettingsMigrationTests {
         #expect(decoded.historyState == original.historyState)
         #expect(decoded.sponsorBlockEnabled == original.sponsorBlockEnabled)
         #expect(decoded.deArrowEnabled == original.deArrowEnabled)
-        #expect(decoded.iCloudSyncEnabled == original.iCloudSyncEnabled)
         #expect(decoded.compactSearchCards == original.compactSearchCards)
         #expect(decoded.compactMediaLibraryCards == original.compactMediaLibraryCards)
         #expect(decoded.lowBandwidthAudioMode == original.lowBandwidthAudioMode)

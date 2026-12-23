@@ -2,6 +2,10 @@ import AVFoundation
 import Foundation
 import Testing
 @testable import iPocketTube
+@testable import AxrModels
+@testable import AxrNetwork
+@testable import AxrStreaming
+@testable import AxrYouTube
 @testable import iPocketTubeCore
 
 @Suite("Installed item timeline") @MainActor

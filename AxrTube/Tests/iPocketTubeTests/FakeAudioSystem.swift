@@ -1,6 +1,10 @@
 import AVFoundation
 import Foundation
 @testable import iPocketTube
+@testable import AxrModels
+@testable import AxrNetwork
+@testable import AxrStreaming
+@testable import AxrYouTube
 @testable import iPocketTubeCore
 
 /// Звуковая система, которой управляет тест: приёмник, прерывания, отказы.

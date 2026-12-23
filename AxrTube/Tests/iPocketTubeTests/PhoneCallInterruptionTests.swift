@@ -2,6 +2,10 @@ import Foundation
 import Testing
 import AVFoundation
 @testable import iPocketTube
+@testable import AxrModels
+@testable import AxrNetwork
+@testable import AxrStreaming
+@testable import AxrYouTube
 @testable import iPocketTubeCore
 
 // MARK: - PhoneCallInterruptionTests

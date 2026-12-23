@@ -9,7 +9,7 @@ let package = Package(
         .macOS(.v14),
     ],
     products: [
-        // Cross-platform core: models + InnerTube/SponsorBlock services (Foundation only).
+        // Ядро без экранов: вместе с ним видны и слои под ним.
         .library(
             name: "iPocketTubeCore",
             targets: ["iPocketTubeCore"]
@@ -18,11 +18,30 @@ let package = Package(
         .library(name: "iPocketTube", targets: ["iPocketTube"]),
     ],
     targets: [
-        // MARK: Core (Foundation only)
+        // MARK: Слои, снизу вверх. Каждый видит только нижние.
+        .target(
+            name: "AxrModels",
+            dependencies: [],
+            swiftSettings: [.swiftLanguageMode(.v6)]
+        ),
+        .target(
+            name: "AxrNetwork",
+            dependencies: ["AxrModels"],
+            swiftSettings: [.swiftLanguageMode(.v6)]
+        ),
+        .target(
+            name: "AxrYouTube",
+            dependencies: ["AxrNetwork"],
+            swiftSettings: [.swiftLanguageMode(.v6)]
+        ),
+        .target(
+            name: "AxrStreaming",
+            dependencies: ["AxrYouTube"],
+            swiftSettings: [.swiftLanguageMode(.v6)]
+        ),
         .target(
             name: "iPocketTubeCore",
-            dependencies: [],
-            path: "Sources/iPocketTubeCore",
+            dependencies: ["AxrStreaming"],
             swiftSettings: [.swiftLanguageMode(.v6)]
         ),
         // MARK: UI (SwiftUI)
@@ -38,7 +57,7 @@ let package = Package(
         // MARK: Tests
         .testTarget(
             name: "iPocketTubeTests",
-            dependencies: ["iPocketTubeCore", "iPocketTube"],
+            dependencies: ["AxrModels", "AxrNetwork", "AxrYouTube", "AxrStreaming", "iPocketTubeCore", "iPocketTube"],
             path: "Tests/iPocketTubeTests",
             resources: [
                 .copy("Fixtures/progressive-audio.m4a"),

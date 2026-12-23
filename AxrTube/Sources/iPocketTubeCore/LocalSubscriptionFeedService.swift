@@ -1,7 +1,5 @@
 import Foundation
 
-enum LocalSubscriptionFeedIssue: Error, Equatable { case unavailable, invalidFeed }
-
 struct LocalSubscriptionRefreshFailure: LocalizedError {
     let failedChannels: Int
     var errorDescription: String? { "Не удалось обновить каналов: \(failedChannels). Попробуйте ещё раз." }

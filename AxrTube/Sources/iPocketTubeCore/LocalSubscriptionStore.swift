@@ -17,18 +17,16 @@ public actor LocalSubscriptionStore: UserDefaultsBackedStore {
 
     // MARK: - Storage key
 
-    static let defaultsKey = "st_local_subscriptions"
+    package static let defaultsKey = "st_local_subscriptions"
 
     // MARK: - State
 
     private var channels: [String: LocalChannel] = [:]
-    let defaults: UserDefaults
-    private let syncsToCloud: Bool
+    package let defaults: UserDefaults
 
     // MARK: - Init
 
     private init() {
-        self.syncsToCloud = true
         self.defaults = .standard
         if let loaded = Self.loadFrom(.standard) { channels = loaded }
     }
@@ -37,7 +35,6 @@ public actor LocalSubscriptionStore: UserDefaultsBackedStore {
     /// Pass a unique `suiteName` string to get a fully isolated store with no
     /// shared UserDefaults state — mirrors VideoStateStore(suiteName:).
     init(suiteName: String) {
-        self.syncsToCloud = false
         guard let suite = UserDefaults(suiteName: suiteName) else { preconditionFailure("Invalid test suite") }
         self.defaults = suite
         if let loaded = Self.loadFrom(self.defaults) { channels = loaded }
@@ -92,12 +89,6 @@ public actor LocalSubscriptionStore: UserDefaultsBackedStore {
 
     // MARK: - UserDefaultsBackedStore
 
-    func encodedValue() -> [String: LocalChannel] { channels }
-    func decodeValue(_ decoded: [String: LocalChannel]) { channels = decoded }
-
-    func afterPersist() {
-        guard syncsToCloud else { return }
-        let value = channels
-        Task { await iCloudSyncManager.shared.push(.subscriptions, value) }
-    }
+    package func encodedValue() -> [String: LocalChannel] { channels }
+    package func decodeValue(_ decoded: [String: LocalChannel]) { channels = decoded }
 }

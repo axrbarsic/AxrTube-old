@@ -17,11 +17,11 @@ public actor SearchHistoryStore: UserDefaultsBackedStore {
 
     // MARK: - Private
 
-    static let defaultsKey = "st_search_history"
+    package static let defaultsKey = "st_search_history"
     private static let maxEntries = 50
 
     private var entries: [SearchHistoryEntry] = []
-    let defaults: UserDefaults
+    package let defaults: UserDefaults
 
     private init() {
         self.defaults = .standard
@@ -69,6 +69,6 @@ public actor SearchHistoryStore: UserDefaultsBackedStore {
 
     // MARK: - UserDefaultsBackedStore
 
-    func encodedValue() -> [SearchHistoryEntry] { entries }
-    func decodeValue(_ decoded: [SearchHistoryEntry]) { entries = decoded }
+    package func encodedValue() -> [SearchHistoryEntry] { entries }
+    package func decodeValue(_ decoded: [SearchHistoryEntry]) { entries = decoded }
 }

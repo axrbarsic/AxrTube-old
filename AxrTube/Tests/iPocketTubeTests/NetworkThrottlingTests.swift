@@ -1,6 +1,10 @@
 import Foundation
 import Network
 import Testing
+@testable import AxrModels
+@testable import AxrNetwork
+@testable import AxrStreaming
+@testable import AxrYouTube
 @testable import iPocketTubeCore
 
 // MARK: - NetworkThrottlingTests

@@ -36,7 +36,6 @@ public final class SettingsStore {
 
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private let sharedDefaults: UserDefaults?
-    @ObservationIgnored private let setICloudSync: (Bool) -> Void
 
     static func migrateToCurrentSchema(_ stored: AppSettings) -> (settings: AppSettings, changed: Bool) {
         var migrated = stored
@@ -81,20 +80,17 @@ public final class SettingsStore {
         self.init(
             defaults: .standard,
             sharedDefaults: UserDefaults(suiteName: Self.appGroup),
-            arguments: ProcessInfo.processInfo.arguments,
-            setICloudSync: { iCloudSyncManager.shared.syncEnabled = $0 }
+            arguments: ProcessInfo.processInfo.arguments
         )
     }
 
     init(
         defaults: UserDefaults,
         sharedDefaults: UserDefaults? = nil,
-        arguments: [String] = [],
-        setICloudSync: @escaping (Bool) -> Void = { _ in }
+        arguments: [String] = []
     ) {
         self.defaults = defaults
         self.sharedDefaults = sharedDefaults
-        self.setICloudSync = setICloudSync
         if let data = defaults.data(forKey: Self.key),
            let decoded = try? JSONDecoder().decode(AppSettings.self, from: data) {
             let migration = Self.migrateToCurrentSchema(decoded)
@@ -134,7 +130,6 @@ public final class SettingsStore {
             defaults.set(data, forKey: Self.key)
         }
         persistSharedAppearance()
-        setICloudSync(settings.iCloudSyncEnabled)
     }
 
     private func persistSharedAppearance() {

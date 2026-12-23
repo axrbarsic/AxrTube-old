@@ -1,6 +1,10 @@
 import AVFoundation
 import Foundation
 import Testing
+@testable import AxrModels
+@testable import AxrNetwork
+@testable import AxrStreaming
+@testable import AxrYouTube
 @testable import iPocketTubeCore
 
 @Suite("Amplitude from cached HLS segments")

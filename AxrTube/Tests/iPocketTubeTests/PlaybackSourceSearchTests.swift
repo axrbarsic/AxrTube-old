@@ -2,6 +2,10 @@ import AVFoundation
 import Foundation
 import Testing
 @testable import iPocketTube
+@testable import AxrModels
+@testable import AxrNetwork
+@testable import AxrStreaming
+@testable import AxrYouTube
 @testable import iPocketTubeCore
 
 /// Плеер целиком: отказ источника, продолжение с того же места и конец поиска.

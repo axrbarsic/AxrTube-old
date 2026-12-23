@@ -1,5 +1,9 @@
 import Foundation
 import os
+@testable import AxrModels
+@testable import AxrNetwork
+@testable import AxrStreaming
+@testable import AxrYouTube
 @testable import iPocketTubeCore
 
 /// Воспроизводит записанные ответы YouTube. Каждый экземпляр изолирован

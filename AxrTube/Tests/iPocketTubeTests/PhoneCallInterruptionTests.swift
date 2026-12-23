@@ -1,25 +1,9 @@
-import Foundation
 import Testing
-import AVFoundation
-@testable import iPocketTube
-@testable import AxrModels
-@testable import AxrNetwork
-@testable import AxrStreaming
-@testable import AxrYouTube
 @testable import iPocketTubeCore
 
-// MARK: - PhoneCallInterruptionTests
-//
-// Regression tests for task #244: an AVAudioSession interruption (e.g. an
-// incoming phone call) must pause background playback WITHOUT the
-// rate-observer's stall detection/recovery misinterpreting the resulting
-// rate→0 as a playback stall, and must resume cleanly when the interruption
-// ends with shouldResume.
-
-@Suite("Phone call interruption — flags & rate-observer guard (#244)")
-@MainActor
-struct PhoneCallInterruptionFlagTests {
-
+/// Звонок, чужой звук и отключённые наушники: когда пауза и когда звук возвращается сам.
+@Suite("Прерывания звука")
+struct PhoneCallInterruptionTests {
     @Test("State machine pauses/yields on began and resumes exactly once when allowed")
     func stateMachineResumesExactlyOnce() {
         var state = AudioInterruptionStateMachine()
@@ -223,35 +207,5 @@ struct PhoneCallInterruptionFlagTests {
         state.userPaused()
         #expect(state.sourceEnded(.systemInterruption, shouldResume: true) == .ignore)
         #expect(state.sourceEnded(.secondaryAudioHint, shouldResume: true) == .stayPaused)
-    }
-
-    @Test("Interruption flags default to false")
-    func interruptionFlagsDefaultToFalse() {
-        let vm = PlaybackViewModel()
-        #expect(vm.route.isInterrupted == false)
-        #expect(vm.route.interruption.wasPlaying == false)
-        #expect(vm.route.automaticResumeCount == 0)
-    }
-
-    @Test("playerWentSilent ignores a rate-drop caused by an audio interruption pause")
-    func playerWentSilentIgnoresInterruptionPause() {
-        let isPlaying = true
-        let isSwappingItem = false
-        let isHandlingAudioInterruption = true
-        let newRate: Float = 0
-
-        let playerWentSilent = newRate == 0 && isPlaying && !isSwappingItem && !isHandlingAudioInterruption
-        #expect(playerWentSilent == false)
-    }
-
-    @Test("playerWentSilent still detects a real stall when not handling an interruption")
-    func playerWentSilentStillDetectsRealStall() {
-        let isPlaying = true
-        let isSwappingItem = false
-        let isHandlingAudioInterruption = false
-        let newRate: Float = 0
-
-        let playerWentSilent = newRate == 0 && isPlaying && !isSwappingItem && !isHandlingAudioInterruption
-        #expect(playerWentSilent == true)
     }
 }

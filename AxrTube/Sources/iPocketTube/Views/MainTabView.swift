@@ -47,9 +47,7 @@ struct MainTabView: View {
         .environment(search)
         .environment(followed)
         .translationTask(transcripts.configuration) { await transcripts.prepareTranslation(using: $0) }
-        .landscapePlayerCover(request: playerState.playerCoverRequest, dismissStore: playerState) { request in
-            PlayerView(video: request.video, requestID: request.id)
-        }
+        .background { PlayerCover().frame(width: 0, height: 0) }
     }
 
     /// Flat, equally spaced YouTube tab bar (not system glass tabs).

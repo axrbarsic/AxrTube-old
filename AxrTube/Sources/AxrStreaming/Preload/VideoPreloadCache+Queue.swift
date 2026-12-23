@@ -30,7 +30,7 @@ extension VideoPreloadCache {
 
     /// Подготовить ролик в фоне. Повторный вызов только поднимает его в очереди.
     public func prefetch(_ id: String, categories: Set<SponsorSegment.Category>, priority: PrefetchPriority = .visible) {
-        guard !DebugFlags.cachingDisabled, PlaybackPolicy.current.allows(.preload),
+        guard PlaybackPolicy.current.allows(.preload),
               !Self.isPlaylist(id), !hasFreshPlayer(id), running[id] == nil else { return }
         if let index = waiting.firstIndex(where: { $0.id == id }) {
             guard waiting[index].priority < priority else { return }

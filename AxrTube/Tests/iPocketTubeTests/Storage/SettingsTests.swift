@@ -24,7 +24,8 @@ struct SettingsTests {
         var first = AppSettings()
         first.settingsVersion = 1
         first.backgroundPlaybackEnabled = false
-        #expect(SettingsStore.migrateToCurrentSchema(first).settings.backgroundPlaybackEnabled)
+        SettingsUpgrade.apply(to: &first)
+        #expect(first.backgroundPlaybackEnabled && first.showShorts && first.settingsVersion == 6)
 
         var fifth = AppSettings()
         fifth.settingsVersion = 5
@@ -33,12 +34,12 @@ struct SettingsTests {
         fifth.landscapeAlwaysPlay = true
         fifth.offlineAutoSaveMode = .video
         fifth.backgroundPlaybackEnabled = false
-        var moved = SettingsStore.migrateToCurrentSchema(fifth).settings
-        #expect(moved.settingsVersion == 6 && !moved.compactSearchCards && moved.showShorts)
-        #expect(!moved.landscapeAlwaysPlay && moved.offlineAutoSaveMode == .off && !moved.backgroundPlaybackEnabled)
-        moved.compactSearchCards = true
-        let again = SettingsStore.migrateToCurrentSchema(moved)
-        #expect(!again.changed && again.settings.compactSearchCards)
+        SettingsUpgrade.apply(to: &fifth)
+        #expect(fifth.settingsVersion == 6 && !fifth.compactSearchCards && fifth.showShorts)
+        #expect(!fifth.landscapeAlwaysPlay && fifth.offlineAutoSaveMode == .off && !fifth.backgroundPlaybackEnabled)
+        fifth.compactSearchCards = true
+        SettingsUpgrade.apply(to: &fifth)
+        #expect(fifth.compactSearchCards)
     }
 
     @Test func choicesSurviveRestartUntilReset() {

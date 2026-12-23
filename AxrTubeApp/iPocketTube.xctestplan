@@ -1,26 +1,8 @@
 {
   "configurations" : [
-    {
-      "id" : "A1B2C3D4-E5F6-7890-ABCD-EF1234567890",
-      "name" : "Test Scheme Action",
-      "options" : {
-
-      }
-    }
+    { "id" : "5B0B7E0C-6C1D-4D0C-9E0B-2F6F2E6E0A11", "name" : "AxrTube", "options" : { "language" : "ru" } }
   ],
-  "defaultOptions" : {
-    "attachmentLifetime" : "keepAlways",
-    "commandLineArguments" : [
-      {
-        "argument" : "--uitesting-stats-for-nerds",
-        "enabled" : true
-      }
-    ],
-    "preferredScreenCaptureFormat" : "screenshot",
-    "screenshotPolicy" : "always",
-    "uiTestingScreenshotsLifetime" : "keepAlways",
-    "userAttachmentLifetime" : "keepAlways"
-  },
+  "defaultOptions" : { "testTimeoutsEnabled" : true },
   "testTargets" : [
     {
       "target" : {

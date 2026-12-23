@@ -83,30 +83,17 @@ public final class RussianTranscriptTranslationService: RussianTranscriptTransla
             progress(.translated(cues: cachedCues, stage: .translatingCurrentFragment))
         }
 
-        if ProcessInfo.processInfo.arguments.contains("--uitesting-russian-transcript-double") {
-            runtimeAvailability = "deterministic-simulator-double"
-            try await translateDeterministically(
-                request: request,
-                translations: &translations,
-                startedAt: startedAt,
-                firstRussianLatency: &firstRussianLatency,
-                cacheHit: cacheHit,
-                resumeCount: resumeCount,
-                progress: progress
-            )
-        } else {
-            let session = try await translationSession(progress: progress)
-            try await translateUsingApple(
-                request: request,
-                session: session,
-                translations: &translations,
-                startedAt: startedAt,
-                firstRussianLatency: &firstRussianLatency,
-                cacheHit: cacheHit,
-                resumeCount: resumeCount,
-                progress: progress
-            )
-        }
+        let session = try await translationSession(progress: progress)
+        try await translateUsingApple(
+            request: request,
+            session: session,
+            translations: &translations,
+            startedAt: startedAt,
+            firstRussianLatency: &firstRussianLatency,
+            cacheHit: cacheHit,
+            resumeCount: resumeCount,
+            progress: progress
+        )
 
         let result = RussianTranscriptPolicy.translatedCues(
             source: request.sourceCues,
@@ -272,53 +259,6 @@ public final class RussianTranscriptTranslationService: RussianTranscriptTransla
             throw CancellationError()
         } catch {
             throw map(error)
-        }
-    }
-
-    private func translateDeterministically(
-        request: RussianTranscriptRequest,
-        translations: inout [Int: String],
-        startedAt: Date,
-        firstRussianLatency: inout TimeInterval?,
-        cacheHit: RussianTranscriptCacheHit,
-        resumeCount: Int,
-        progress: @escaping @Sendable (RussianTranscriptTranslationUpdate) -> Void
-    ) async throws {
-        while var queue = workQueue, !queue.isEmpty {
-            try Task.checkCancellation()
-            let batch = queue.nextBatch(size: currentBatchSize)
-            let playbackTime = queue.playbackTime
-            workQueue = queue
-            guard !batch.isEmpty else { break }
-            let stage = RussianTranscriptPolicy.stage(
-                for: batch,
-                cues: request.sourceCues,
-                playbackTime: playbackTime
-            )
-            progress(.stage(stage))
-            for index in batch.reversed() {
-                try await Task.sleep(for: .milliseconds(6))
-                translations[index] = "Переведённая реплика \(index + 1)"
-                if firstRussianLatency == nil {
-                    firstRussianLatency = Date().timeIntervalSince(startedAt)
-                }
-                try await cache.store(
-                    request: request,
-                    translationsByIndex: translations,
-                    completed: false,
-                    resumeCount: resumeCount
-                )
-                publishProgress(
-                    request: request,
-                    translations: translations,
-                    playbackTime: playbackTime,
-                    stage: stage,
-                    firstRussianLatency: firstRussianLatency,
-                    cacheHit: cacheHit,
-                    resumeCount: resumeCount,
-                    progress: progress
-                )
-            }
         }
     }
 

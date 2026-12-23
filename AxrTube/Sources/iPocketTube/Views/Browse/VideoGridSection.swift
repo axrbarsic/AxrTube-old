@@ -2,30 +2,25 @@
 import SwiftUI
 import iPocketTubeCore
 
-// MARK: - VideoGridSection
-
+/// Ролики одним столбцом: крупные карточки или строки, как выбрано в настройках.
 struct VideoGridSection: View {
     let videos: [Video]
     let onSelect: (Video) -> Void
-    var loadMore: (() -> Void)? = nil
-    var catalogContext: VideoCardCatalogContext = .standard
+    var loadMore: () -> Void = {}
+    var catalogContext = VideoCardCatalogContext.standard
+    @Environment(SettingsStore.self) private var settings
 
-    @Environment(SettingsStore.self) private var store
+    private var style: YTVideoCard.Style {
+        let isCompact = settings.settings.compactSearchCards
+        return VideoCardLayoutPolicy.variant(for: catalogContext, compactCards: isCompact) == .compact ? .row : .large
+    }
 
     var body: some View {
-        let compact = VideoCardLayoutPolicy.variant(
-            for: catalogContext,
-            compactCards: store.settings.compactSearchCards
-        ) == .compact
-        // YouTube iOS layout: full-width cards (or thumbnail rows when compact
-        // search cards are enabled); tapping opens the watch page directly.
+        let last = videos.last?.id
         LazyVStack(spacing: 0) {
             ForEach(videos) { video in
-                YTVideoCard(video: video, style: compact ? .row : .large, onSelect: { onSelect(video) })
-                    .accessibilityValue(video.isShort ? "short" : "")
-                    .onAppear {
-                        if video.id == videos.last?.id { loadMore?() }
-                    }
+                YTVideoCard(video: video, style: style) { onSelect(video) }
+                    .onAppear { if video.id == last { loadMore() } }
             }
         }
     }

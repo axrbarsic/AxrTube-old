@@ -12,41 +12,19 @@
 		494A17316084B602873D7C05 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = AE55B486AFD7F51FEF1874FF /* Assets.xcassets */; };
 		673C1D012F7F20340021583B /* Launch Screen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 673C1D002F7F20340021583B /* Launch Screen.storyboard */; platformFilter = ios; };
 		67A5E80B2FB3932400C53D61 /* iPocketTubeSafariExtension.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 67A5E7F32FB3932400C53D61 /* iPocketTubeSafariExtension.appex */; platformFilter = ios; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
-		67B1B1732FA5384E0059D847 /* VideoPlaybackRegressionUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 67B1B1722FA5384E0059D847 /* VideoPlaybackRegressionUITests.swift */; };
-		67E2B0B22FADFE59005F70E6 /* PlayerDoubleTapUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 67E2B0B12FADFE59005F70E6 /* PlayerDoubleTapUITests.swift */; };
-		7AECD855592A4E3EA60955D6 /* FallbackVideoPlaybackUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 29446E9C8CE04B2FBCDD8A2E /* FallbackVideoPlaybackUITests.swift */; };
 		AA01000000000000000000A4 /* ShareViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA01000000000000000000A1 /* ShareViewController.swift */; };
 		AA0100000000000000006F04 /* ShareModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0100000000000000006F01 /* ShareModel.swift */; };
 		AA01000000000000000000A5 /* iPocketTubeCore in Frameworks */ = {isa = PBXBuildFile; productRef = AA01000000000000000000B1 /* iPocketTubeCore */; };
 		AA01000000000000000000A6 /* iPocketTubeShareExtension.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = AA01000000000000000000A3 /* iPocketTubeShareExtension.appex */; platformFilter = ios; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		AA01000000000000000000D2 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = AA01000000000000000000D1 /* PrivacyInfo.xcprivacy */; };
 		AA02000000000000000000B2 /* SiriShortcuts.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA02000000000000000000B1 /* SiriShortcuts.swift */; };
-		AA02000000000000000001B2 /* SiriShortcutsUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA02000000000000000001B1 /* SiriShortcutsUITests.swift */; };
-		AA11000000000000000001A2 /* UITestHelpers.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA11000000000000000001A1 /* UITestHelpers.swift */; };
-		AA11000000000000000002A2 /* SettingsUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA11000000000000000002A1 /* SettingsUITests.swift */; };
-		AA11000000000000000004A2 /* HomeInteractionsUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA11000000000000000004A1 /* HomeInteractionsUITests.swift */; };
-		AA11000000000000000007A2 /* ChannelViewUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA11000000000000000007A1 /* ChannelViewUITests.swift */; };
-		AA11000000000000000009A2 /* PlayerControlsUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA11000000000000000009A1 /* PlayerControlsUITests.swift */; };
-		AA1100000000000000000EA2 /* AudioOnlyModeUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA1100000000000000000EA1 /* AudioOnlyModeUITests.swift */; };
-		AA1100000000000000001C02 /* QuickAccessRowUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA1100000000000000001C01 /* QuickAccessRowUITests.swift */; };
-		AA1100000000000000001E02 /* ScrubberUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA1100000000000000001E01 /* ScrubberUITests.swift */; };
-		AA1100000000000000001F02 /* HLSResolutionUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA1100000000000000001F01 /* HLSResolutionUITests.swift */; };
-		AA11000000000000000023A2 /* NextVideoPrefetchUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA11000000000000000023A1 /* NextVideoPrefetchUITests.swift */; };
-		AA11000000000000000024A2 /* VideoPlaybackBenchmarkUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA11000000000000000024A1 /* VideoPlaybackBenchmarkUITests.swift */; };
-		AA1500000000000000002002 /* SIDPlaybackStallingUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA1500000000000000002001 /* SIDPlaybackStallingUITests.swift */; };
-		AA1800000000000000002002 /* StreamMethodProbeUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA1800000000000000002001 /* StreamMethodProbeUITests.swift */; };
+		AA11000000000000000002A2 /* NavigationUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA11000000000000000002A1 /* NavigationUITests.swift */; };
 		AB01CD23EF456789AB01CD23 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB01CD23EF456789AB01CD24 /* AppDelegate.swift */; };
-		AP000000000000000000001B /* AirPlayUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AP000000000000000000001A /* AirPlayUITests.swift */; };
-		C1D2E3F4A5B6C7D8E9F0A1B2 /* PlayerNavigationUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2C3D4E5F6A7B8C9D0E1F2A3 /* PlayerNavigationUITests.swift */; };
-		CC4400000000000000004402 /* VideoCacheUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CC4400000000000000004401 /* VideoCacheUITests.swift */; };
+		C1D2E3F4A5B6C7D8E9F0A1B2 /* PlaybackUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2C3D4E5F6A7B8C9D0E1F2A3 /* PlaybackUITests.swift */; };
 		CD550C82FB83F1B06A867F3F /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 161D597B9340722805A04592 /* Foundation.framework */; };
 		D9B2E782B8D7E9E750193022 /* iPocketTubeDownloadWidget.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 79E77E6DD18B12CA7A5341D0 /* iPocketTubeDownloadWidget.appex */; platformFilter = ios; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		DD2551477B9F9B6D89AE6FCB /* AppEntry.swift in Sources */ = {isa = PBXBuildFile; fileRef = 29356C9641042E3DA5F16175 /* AppEntry.swift */; };
 		F1CDC40190BFE18C52E5AD1B /* iPocketTubeCore in Frameworks */ = {isa = PBXBuildFile; productRef = 4D96747315A9E066D09F1F4E /* iPocketTubeCore */; };
-		RS000000000000000000001B /* RSSFeedsUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = RS000000000000000000001A /* RSSFeedsUITests.swift */; };
-		SE000000000000000000001B /* iPocketTubeShareExtensionUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = SE000000000000000000001A /* iPocketTubeShareExtensionUITests.swift */; };
-		SE000000000000000000002B /* iPocketTubeShareExtensionE2EUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = SE000000000000000000002A /* iPocketTubeShareExtensionE2EUITests.swift */; };
-		0CFB9D11EA3C947600000002 /* SIDScrubberUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0CFB9D11EA3C947600000001 /* SIDScrubberUITests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -99,12 +77,9 @@
 /* Begin PBXFileReference section */
 		161D597B9340722805A04592 /* Foundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Foundation.framework; path = Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS18.0.sdk/System/Library/Frameworks/Foundation.framework; sourceTree = DEVELOPER_DIR; };
 		29356C9641042E3DA5F16175 /* AppEntry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppEntry.swift; sourceTree = "<group>"; };
-		29446E9C8CE04B2FBCDD8A2E /* FallbackVideoPlaybackUITests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = FallbackVideoPlaybackUITests.swift; sourceTree = "<group>"; };
 		46FAE8C7AB41057B392DF731 /* PlaybackWidgets.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PlaybackWidgets.swift; sourceTree = "<group>"; };
 		673C1D002F7F20340021583B /* Launch Screen.storyboard */ = {isa = PBXFileReference; lastKnownFileType = file.storyboard; path = "Launch Screen.storyboard"; sourceTree = "<group>"; };
 		67A5E7F32FB3932400C53D61 /* iPocketTubeSafariExtension.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = iPocketTubeSafariExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; };
-		67B1B1722FA5384E0059D847 /* VideoPlaybackRegressionUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VideoPlaybackRegressionUITests.swift; sourceTree = "<group>"; };
-		67E2B0B12FADFE59005F70E6 /* PlayerDoubleTapUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlayerDoubleTapUITests.swift; sourceTree = "<group>"; };
 		6ACA5CEA633CF065619F786C /* iPocketTube.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = iPocketTube.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		79E77E6DD18B12CA7A5341D0 /* iPocketTubeDownloadWidget.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = iPocketTubeDownloadWidget.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		AA01000000000000000000A1 /* ShareViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShareViewController.swift; sourceTree = "<group>"; };
@@ -115,32 +90,13 @@
 		AA01000000000000000000C2 /* iPocketTubeShareExtension.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = iPocketTubeShareExtension.entitlements; sourceTree = "<group>"; };
 		AA01000000000000000000D1 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		AA02000000000000000000B1 /* SiriShortcuts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SiriShortcuts.swift; sourceTree = "<group>"; };
-		AA02000000000000000001B1 /* SiriShortcutsUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SiriShortcutsUITests.swift; sourceTree = "<group>"; };
-		AA11000000000000000001A1 /* UITestHelpers.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UITestHelpers.swift; sourceTree = "<group>"; };
-		AA11000000000000000002A1 /* SettingsUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsUITests.swift; sourceTree = "<group>"; };
-		AA11000000000000000004A1 /* HomeInteractionsUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeInteractionsUITests.swift; sourceTree = "<group>"; };
-		AA11000000000000000007A1 /* ChannelViewUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChannelViewUITests.swift; sourceTree = "<group>"; };
-		AA11000000000000000009A1 /* PlayerControlsUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlayerControlsUITests.swift; sourceTree = "<group>"; };
-		AA1100000000000000000EA1 /* AudioOnlyModeUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioOnlyModeUITests.swift; sourceTree = "<group>"; };
-		AA1100000000000000001C01 /* QuickAccessRowUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuickAccessRowUITests.swift; sourceTree = "<group>"; };
-		AA1100000000000000001E01 /* ScrubberUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScrubberUITests.swift; sourceTree = "<group>"; };
-		AA1100000000000000001F01 /* HLSResolutionUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HLSResolutionUITests.swift; sourceTree = "<group>"; };
-		AA11000000000000000023A1 /* NextVideoPrefetchUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NextVideoPrefetchUITests.swift; sourceTree = "<group>"; };
-		AA11000000000000000024A1 /* VideoPlaybackBenchmarkUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VideoPlaybackBenchmarkUITests.swift; sourceTree = "<group>"; };
-		AA1500000000000000002001 /* SIDPlaybackStallingUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SIDPlaybackStallingUITests.swift; sourceTree = "<group>"; };
-		AA1800000000000000002001 /* StreamMethodProbeUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StreamMethodProbeUITests.swift; sourceTree = "<group>"; };
+		AA11000000000000000002A1 /* NavigationUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NavigationUITests.swift; sourceTree = "<group>"; };
 		AB01CD23EF456789AB01CD24 /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
 		AE55B486AFD7F51FEF1874FF /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
-		AP000000000000000000001A /* AirPlayUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AirPlayUITests.swift; sourceTree = "<group>"; };
-		B2C3D4E5F6A7B8C9D0E1F2A3 /* PlayerNavigationUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlayerNavigationUITests.swift; sourceTree = "<group>"; };
+		B2C3D4E5F6A7B8C9D0E1F2A3 /* PlaybackUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaybackUITests.swift; sourceTree = "<group>"; };
 		B7482B081D440A26079AA9BC /* iPocketTube */ = {isa = PBXFileReference; lastKnownFileType = folder; name = iPocketTube; path = ../AxrTube; sourceTree = SOURCE_ROOT; };
 		CA34C2AD8A70726C11C5F851 /* Info.plist */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
-		CC4400000000000000004401 /* VideoCacheUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VideoCacheUITests.swift; sourceTree = "<group>"; };
 		DA3810E40296738F4C5E0B95 /* iPocketTubeUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = iPocketTubeUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
-		RS000000000000000000001A /* RSSFeedsUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RSSFeedsUITests.swift; sourceTree = "<group>"; };
-		SE000000000000000000001A /* iPocketTubeShareExtensionUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = iPocketTubeShareExtensionUITests.swift; sourceTree = "<group>"; };
-		SE000000000000000000002A /* iPocketTubeShareExtensionE2EUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = iPocketTubeShareExtensionE2EUITests.swift; sourceTree = "<group>"; };
-		0CFB9D11EA3C947600000001 /* SIDScrubberUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SIDScrubberUITests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
@@ -218,30 +174,8 @@
 		30B4BA37D4FD93516937E9D9 /* UITests */ = {
 			isa = PBXGroup;
 			children = (
-				AA11000000000000000001A1 /* UITestHelpers.swift */,
-				AA02000000000000000001B1 /* SiriShortcutsUITests.swift */,
-				B2C3D4E5F6A7B8C9D0E1F2A3 /* PlayerNavigationUITests.swift */,
-				67B1B1722FA5384E0059D847 /* VideoPlaybackRegressionUITests.swift */,
-				AA11000000000000000002A1 /* SettingsUITests.swift */,
-				AA11000000000000000004A1 /* HomeInteractionsUITests.swift */,
-				AA11000000000000000007A1 /* ChannelViewUITests.swift */,
-				AA11000000000000000009A1 /* PlayerControlsUITests.swift */,
-				AA11000000000000000023A1 /* NextVideoPrefetchUITests.swift */,
-				AA11000000000000000024A1 /* VideoPlaybackBenchmarkUITests.swift */,
-				AA1100000000000000001E01 /* ScrubberUITests.swift */,
-				AA1100000000000000001F01 /* HLSResolutionUITests.swift */,
-				AA1500000000000000002001 /* SIDPlaybackStallingUITests.swift */,
-				0CFB9D11EA3C947600000001 /* SIDScrubberUITests.swift */,
-				AA1800000000000000002001 /* StreamMethodProbeUITests.swift */,
-				AA1100000000000000000EA1 /* AudioOnlyModeUITests.swift */,
-				67E2B0B12FADFE59005F70E6 /* PlayerDoubleTapUITests.swift */,
-				SE000000000000000000001A /* iPocketTubeShareExtensionUITests.swift */,
-				SE000000000000000000002A /* iPocketTubeShareExtensionE2EUITests.swift */,
-				AP000000000000000000001A /* AirPlayUITests.swift */,
-				RS000000000000000000001A /* RSSFeedsUITests.swift */,
-				CC4400000000000000004401 /* VideoCacheUITests.swift */,
-				29446E9C8CE04B2FBCDD8A2E /* FallbackVideoPlaybackUITests.swift */,
-				AA1100000000000000001C01 /* QuickAccessRowUITests.swift */,
+				B2C3D4E5F6A7B8C9D0E1F2A3 /* PlaybackUITests.swift */,
+				AA11000000000000000002A1 /* NavigationUITests.swift */,
 			);
 			path = UITests;
 			sourceTree = "<group>";
@@ -528,30 +462,8 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				AA11000000000000000001A2 /* UITestHelpers.swift in Sources */,
-				AA02000000000000000001B2 /* SiriShortcutsUITests.swift in Sources */,
-				C1D2E3F4A5B6C7D8E9F0A1B2 /* PlayerNavigationUITests.swift in Sources */,
-				67B1B1732FA5384E0059D847 /* VideoPlaybackRegressionUITests.swift in Sources */,
-				AA11000000000000000002A2 /* SettingsUITests.swift in Sources */,
-				AA11000000000000000004A2 /* HomeInteractionsUITests.swift in Sources */,
-				67E2B0B22FADFE59005F70E6 /* PlayerDoubleTapUITests.swift in Sources */,
-				AA11000000000000000007A2 /* ChannelViewUITests.swift in Sources */,
-				AA11000000000000000009A2 /* PlayerControlsUITests.swift in Sources */,
-				AA11000000000000000023A2 /* NextVideoPrefetchUITests.swift in Sources */,
-				AA11000000000000000024A2 /* VideoPlaybackBenchmarkUITests.swift in Sources */,
-				AA1100000000000000001E02 /* ScrubberUITests.swift in Sources */,
-				AA1100000000000000001F02 /* HLSResolutionUITests.swift in Sources */,
-				AA1500000000000000002002 /* SIDPlaybackStallingUITests.swift in Sources */,
-				0CFB9D11EA3C947600000002 /* SIDScrubberUITests.swift in Sources */,
-				AA1800000000000000002002 /* StreamMethodProbeUITests.swift in Sources */,
-				AA1100000000000000000EA2 /* AudioOnlyModeUITests.swift in Sources */,
-				SE000000000000000000001B /* iPocketTubeShareExtensionUITests.swift in Sources */,
-				SE000000000000000000002B /* iPocketTubeShareExtensionE2EUITests.swift in Sources */,
-				AP000000000000000000001B /* AirPlayUITests.swift in Sources */,
-				RS000000000000000000001B /* RSSFeedsUITests.swift in Sources */,
-				7AECD855592A4E3EA60955D6 /* FallbackVideoPlaybackUITests.swift in Sources */,
-				AA1100000000000000001C02 /* QuickAccessRowUITests.swift in Sources */,
-				CC4400000000000000004402 /* VideoCacheUITests.swift in Sources */,
+				C1D2E3F4A5B6C7D8E9F0A1B2 /* PlaybackUITests.swift in Sources */,
+				AA11000000000000000002A2 /* NavigationUITests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -709,7 +621,7 @@
 				CLANG_WARN_UNREACHABLE_CODE = YES;
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 22;
+				CURRENT_PROJECT_VERSION = 23;
 				DEAD_CODE_STRIPPING = YES;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
@@ -728,7 +640,7 @@
 				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
-				MARKETING_VERSION = 22;
+				MARKETING_VERSION = 23;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;
@@ -1094,7 +1006,7 @@
 				CLANG_WARN_UNREACHABLE_CODE = YES;
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 22;
+				CURRENT_PROJECT_VERSION = 23;
 				DEAD_CODE_STRIPPING = YES;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				ENABLE_NS_ASSERTIONS = NO;
@@ -1107,7 +1019,7 @@
 				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
-				MARKETING_VERSION = 22;
+				MARKETING_VERSION = 23;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				PRODUCT_NAME = "$(TARGET_NAME)";

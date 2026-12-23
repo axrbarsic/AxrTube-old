@@ -80,7 +80,6 @@ public actor VideoPreloadCache {
     // MARK: Чтение
 
     public func prepared(_ id: String) -> PreparedVideo {
-        guard !DebugFlags.cachingDisabled else { return PreparedVideo() }
         use(id)
         change(id) { record in
             record.next = record.next ?? disk.load(NextInfo.self, id, .next).map(Timed.init(old:))

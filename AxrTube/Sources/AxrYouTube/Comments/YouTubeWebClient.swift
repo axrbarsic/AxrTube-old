@@ -21,7 +21,7 @@ public actor YouTubeWebClient {
     /// Persists cookie rotations (Keychain lives in the app target).
     private var persist: (@Sendable (YouTubeWebSession?) -> Void)?
     private let http: TrafficSession
-    private let log = Logger(subsystem: "com.void.ipockettube.app", category: "WebComments")
+    private let log = Logger(subsystem: appSubsystem, category: "WebComments")
 
     public init(configuration: URLSessionConfiguration = .ephemeral) {
         let config = configuration

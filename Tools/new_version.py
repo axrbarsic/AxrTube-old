@@ -12,14 +12,14 @@ import re
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-PROJECT = ROOT / "AxrTubeApp/iPocketTubeApp.xcodeproj/project.pbxproj"
+PROJECT = ROOT / "AxrTubeApp/Config/Shared.xcconfig"
 MONTHS = "января февраля марта апреля мая июня июля августа сентября октября ноября декабря".split()
 UNRELEASED = "## Не выпущено\n"
 
 
 def main():
     project = PROJECT.read_text()
-    builds = {int(n) for n in re.findall(r"CURRENT_PROJECT_VERSION = (\d+);", project)}
+    builds = {int(n) for n in re.findall(r"CURRENT_PROJECT_VERSION = (\d+)", project)}
     if len(builds) != 1:
         sys.exit(f"В проекте разные номера: {sorted(builds)}")
     current = builds.pop()
@@ -35,8 +35,8 @@ def main():
     new = current + 1
     today = datetime.date.today()
     title = f"## Версия {new}, {today.day} {MONTHS[today.month - 1]} {today.year}\n"
-    project = re.sub(r"CURRENT_PROJECT_VERSION = \d+;", f"CURRENT_PROJECT_VERSION = {new};", project)
-    project = re.sub(r"MARKETING_VERSION = [\d.]+;", f"MARKETING_VERSION = {new};", project)
+    project = re.sub(r"CURRENT_PROJECT_VERSION = \d+", f"CURRENT_PROJECT_VERSION = {new}", project)
+    project = re.sub(r"MARKETING_VERSION = [\d.]+", f"MARKETING_VERSION = {new}", project)
     readme = ROOT / "README.md"
     text, found = re.subn(r"<!--версия-->.*?<!--/версия-->", f"<!--версия-->{new}<!--/версия-->", readme.read_text())
     if not found:

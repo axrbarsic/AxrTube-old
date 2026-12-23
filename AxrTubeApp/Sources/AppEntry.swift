@@ -1,6 +1,6 @@
 import SwiftUI
-import iPocketTube
-import iPocketTubeCore
+import AxrTube
+import AxrTubeCore
 
 @main
 struct AxrTubeApp: App {
@@ -36,15 +36,17 @@ struct AxrTubeApp: App {
 /// Общие части приложения: создаются один раз при запуске и живут до закрытия.
 @MainActor
 private final class AppParts {
-    let api = InnerTubeAPI()
-    let account = AuthService()
-    let settings = SettingsStore()
+    let api: InnerTubeAPI
+    let account: AuthService
+    let settings: SettingsStore
     let player: PlayerStateStore
     let router: PlayerRouter
     let inbox: ShareIntentCoordinator
 
     init() {
         PlaybackMetricsMonitor.start()
+        StorageRename.run()
+        (api, account, settings) = (InnerTubeAPI(), AuthService(), SettingsStore())
         player = PlayerStateStore(api: api, settingsStore: settings)
         let router = PlayerRouter(playerState: player, settingsStore: settings)
         self.router = router

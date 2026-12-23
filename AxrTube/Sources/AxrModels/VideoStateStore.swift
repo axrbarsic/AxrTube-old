@@ -36,7 +36,7 @@ public actor VideoStateStore {
     }
 
     public static let shared = VideoStateStore(defaults: .standard, file: URL.applicationSupportDirectory
-        .appending(path: "iPocketTube/playback-positions.json"))
+        .appending(path: "AxrTube/playback-positions.json"))
 
     private static let capacity = 1_000
     private let copy: SavedValue<[String: State]>
@@ -44,7 +44,7 @@ public actor VideoStateStore {
     private var states: [String: State]
 
     private init(defaults: UserDefaults, file: URL?) {
-        let copy = SavedValue<[String: State]>("st_video_states", in: defaults)
+        let copy = SavedValue<[String: State]>("axr_video_states", in: defaults)
         (self.copy, self.file) = (copy, file)
         let main = file.flatMap { try? Data(contentsOf: $0) }
             .flatMap { try? JSONDecoder().decode([String: State].self, from: $0) }

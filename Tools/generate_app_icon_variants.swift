@@ -186,10 +186,10 @@ private let appIconContents = """
 """
 
 let repositoryRoot = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
-let assetCatalog = repositoryRoot.appending(path: "AxrTubeApp/iPocketTubeApp/Assets.xcassets")
+let assetCatalog = repositoryRoot.appending(path: "AxrTubeApp/Resources/Assets.xcassets")
 let primarySourceURL = assetCatalog.appending(path: "AppIcon.appiconset/icon-1024.png")
 let primarySource = try loadImage(at: primarySourceURL)
-let previewDirectory = repositoryRoot.appending(path: "AxrTube/Sources/iPocketTube/Resources/AppIconPreviews")
+let previewDirectory = repositoryRoot.appending(path: "AxrTube/Sources/AxrTube/Resources/AppIconPreviews")
 try FileManager.default.createDirectory(at: previewDirectory, withIntermediateDirectories: true)
 
 for variant in variants {

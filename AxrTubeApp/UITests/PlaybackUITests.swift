@@ -8,7 +8,7 @@ final class PlaybackUITests: XCTestCase {
     override func setUp() async throws {
         continueAfterFailure = false
         app.launch()
-        app.open(URL(string: "ipockettube://video/dQw4w9WgXcQ")!)
+        app.open(URL(string: "axrtube://video/dQw4w9WgXcQ")!)
         XCTAssertTrue(element("watch.title").waitForExistence(timeout: 20), "Страница ролика не открылась")
     }
 

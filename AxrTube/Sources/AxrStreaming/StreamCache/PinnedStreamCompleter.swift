@@ -18,7 +18,7 @@ public actor PinnedStreamCompleter {
     private let proxy: HLSCachingProxy
     private let http: TrafficSession
     private let network: NetworkState
-    private let log = Logger(subsystem: "com.void.ipockettube.app", category: "StreamCache")
+    private let log = Logger(subsystem: appSubsystem, category: "StreamCache")
     private var loop: Task<Void, Never>?
     private var wakeGeneration: UInt = 0
     private var resolver: Resolver?

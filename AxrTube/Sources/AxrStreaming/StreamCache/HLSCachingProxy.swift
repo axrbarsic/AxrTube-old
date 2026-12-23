@@ -60,7 +60,7 @@ public actor HLSCachingProxy {
     }
 
     package let cache: StreamSegmentCache
-    package let log = Logger(subsystem: "com.void.ipockettube.app", category: "StreamCache")
+    package let log = Logger(subsystem: appSubsystem, category: "StreamCache")
     package let http: TrafficSession
     var server: LoopbackHTTPServer?
     private var serverStartTask: Task<UInt16?, Never>?

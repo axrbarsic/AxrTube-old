@@ -1,98 +1,34 @@
-# macOS
+# Система и редакторы
 .DS_Store
-.AppleDouble
-.LSOverride
-._*
+*~
+*.log
+*.tmp
+tmp/
 
-# Xcode
-*.xcuserstate
+# Xcode и Swift Package Manager
 xcuserdata/
+*.xcuserstate
 *.xcscmblueprint
-*~.nib
-*.pbxuser
 DerivedData/
-*.moved-aside
-*.hmap
-*.ipa
-*.dSYM.zip
-*.dSYM
-
-# Swift Package Manager
 .build/
-.swiftpm/xcode/
-*.resolved
-!/AxrTube/Package.resolved
+.swiftpm/
+Package.resolved
+*.ipa
+*.dSYM
+*.dSYM.zip
 
-# CocoaPods
-Pods/
-*.xcworkspace/
-!*.xcworkspace/contents.xcworkspacedata
-
-# Keep the app workspace lock without committing private/local Xcode state.
-!/AxrTube.xcworkspace/
-/AxrTube.xcworkspace/*
-!/AxrTube.xcworkspace/contents.xcworkspacedata
-!/AxrTube.xcworkspace/xcshareddata/
-/AxrTube.xcworkspace/xcshareddata/*
-!/AxrTube.xcworkspace/xcshareddata/swiftpm/
-/AxrTube.xcworkspace/xcshareddata/swiftpm/*
-!/AxrTube.xcworkspace/xcshareddata/swiftpm/Package.resolved
-
-# Fastlane
-fastlane/report.xml
-fastlane/Preview.html
-fastlane/screenshots/**/*.png
-fastlane/test_output
-
-# Environment / secrets
+# Подпись и секреты: только на этом компьютере
+AxrTubeApp/Config/Secrets.xcconfig
+GoogleService-Info.plist
 *.env
 *.p8
 *.p12
 *.mobileprovision
-AuthKey_*.p8
 
-# Private signing config (opt-in; copied manually from a private source)
-iPocketTubeApp/Config/Secrets.xcconfig
-
-# Firebase config (opt-in; copied manually from a private source)
-iPocketTubeApp/iPocketTubeApp/GoogleService-Info.plist
-
-# Simulator
-*.app
-
-# Misc
-.venv/
-*.log
-notes.txt
-out.txt
-out1.txt
-deps.txt
-logcat.txt
-/releases
-/files
-/misc
-/other
-/TODO.txt
-tmp/
-*_bak*
-*_tmp
-*.bak*
-*.tmp
-*.7z
-.DS_Store
-/captures
-.externalNativeBuild
-fabric.properties
-*BAK.java
-hs_err_pid*.log
-
-# Local experiments and tool logs
+# Локальные инструменты и опыты
 .codex-yandex-poc/
 .playwright-cli/
-
-# Local phone build agent state
-Tools/.phone/
-
-# Отдельный репозиторий и локальные данные инструментов
-experiments/
 .freebuff/
+.venv/
+Tools/.phone/
+experiments/

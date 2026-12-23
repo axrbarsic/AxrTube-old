@@ -14,8 +14,9 @@
   controls, Picture in Picture, Audio Only, загрузки и Share Extension.
 - Подпись, Bundle ID, App Groups, entitlements и extensions привести к одному
   согласованному локальному набору для Apple Developer Team Alex.
-- Если Firebase мешает личной сборке, убрать только обязательность Firebase,
-  не ломая основные функции.
+- Личные Team ID и Bundle ID лежат в `AxrTubeApp/Config/Secrets.xcconfig` (в
+  GitHub не попадает). Без этого файла соберётся другое приложение с пустыми
+  данными, поэтому на iPhone Alex такую сборку не ставить.
 - Не коммитить и не публиковать Apple ID, Team ID, UDID, сертификаты, профили,
   секреты и приватные конфиги.
 

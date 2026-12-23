@@ -1,6 +1,6 @@
 import AppIntents
 import UIKit
-import iPocketTubeCore
+import AxrTubeCore
 
 /// Действие для «Команд» и Siri: открыть ролик по ссылке YouTube.
 struct OpenYouTubeVideoIntent: AppIntent {

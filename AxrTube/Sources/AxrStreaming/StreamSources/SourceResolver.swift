@@ -23,7 +23,7 @@ public struct SourceResolver: Sendable {
 
     public typealias Fetch = @Sendable (StreamClient, String) async throws -> PlayerInfo
 
-    private static let log = Logger(subsystem: "com.void.ipockettube.app", category: "SourceResolver")
+    private static let log = Logger(subsystem: appSubsystem, category: "SourceResolver")
     private let fetch: Fetch
     private let probe: StreamProbe
 

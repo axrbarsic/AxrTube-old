@@ -9,6 +9,8 @@ cd "$(dirname "$0")/.."
 config=${AXR_CONFIG:-Debug}
 step() { printf '\n== %s  %s\n' "$(date '+%H:%M:%S')" "$*"; }
 
+[ -f AxrTubeApp/Config/Secrets.xcconfig ] || { echo "СТОП: нет AxrTubeApp/Config/Secrets.xcconfig, поставилось бы другое приложение с пустыми данными."; exit 2; }
+
 step "Диск"
 free_gb=$(df -g / | awk 'NR==2{print $4}')
 echo "Свободно: ${free_gb} ГБ"
@@ -20,7 +22,7 @@ step "Сборка ${config} (без окна Xcode, с пониженным п�
 jobs=$(( $(sysctl -n hw.ncpu) / 2 )); [ "$jobs" -lt 2 ] && jobs=2
 mkdir -p Tools/.phone; buildlog=Tools/.phone/xcodebuild.log
 if ! nice -n 15 xcodebuild \
-  -workspace AxrTube.xcworkspace -scheme iPocketTube -configuration "$config" \
+  -workspace AxrTube.xcworkspace -scheme AxrTube -configuration "$config" \
   -destination 'generic/platform=iOS' -allowProvisioningUpdates -jobs "$jobs" \
   build > "$buildlog" 2>&1; then
   grep -E 'error:|BUILD FAILED' "$buildlog" | head -40
@@ -28,8 +30,8 @@ if ! nice -n 15 xcodebuild \
 fi
 grep -E 'BUILD SUCCEEDED' "$buildlog" | tail -1
 # Xcode's normal DerivedData is reused: no second copy on a nearly full disk.
-exe=$(ls -t "$HOME"/Library/Developer/Xcode/DerivedData/*/Build/Products/"${config}"-iphoneos/iPocketTube.app/iPocketTube 2>/dev/null | head -1)
-app=${exe%/iPocketTube}
+exe=$(ls -t "$HOME"/Library/Developer/Xcode/DerivedData/*/Build/Products/"${config}"-iphoneos/AxrTube.app/AxrTube 2>/dev/null | head -1)
+app=${exe%/AxrTube}
 [ -n "$exe" ] || { echo "СТОП: собранное приложение не найдено."; exit 4; }
 bundle=$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Info.plist")
 echo "Готово: $bundle"

@@ -42,7 +42,7 @@
 | --- | --- | --- |
 | 1.3 | При фильтре «только русские» лента показывает «Здесь пока ничего нет», пока язык ещё проверяется | `YTHomeFeedView.swift`, `feed` |
 | 1.4 | Тот же фильтр: если ни один ролик страницы не одобрен, подгрузка следующей страницы не запускается, лента встаёт | `YTHomeFeedView.swift`, sentinel в `feed` |
-| 1.5 | Проверка языка делает отдельный запрос на каждый ролик и перезапускается при любом изменении списка; карточки появляются по одной и не в порядке сервиса | `iPocketTubeCore/FeedLanguageGate.swift` |
+| 1.5 | Проверка языка делает отдельный запрос на каждый ролик и перезапускается при любом изменении списка; карточки появляются по одной и не в порядке сервиса | `AxrTubeCore/FeedLanguageGate.swift` |
 | 1.6 | «Смотреть позже» показывает «Сохранено» ещё до ответа сервера и при ошибке; в меню карточки ошибки молча проглатываются | `PlayerView+Watch.swift` (`saveToWatchLater`), `YTVideoMenu.swift` |
 | 1.7 | Вкладка Shorts — обычный список карточек, ролик открывается в обычном плеере | `YTTab.swift:65` |
 | 1.8 | Повторный тап по активной вкладке ничего не делает (в YouTube: прокрутка вверх, возврат к корню, обновление) | `RootView.swift`, `pwaTabBar` |
@@ -58,7 +58,7 @@
 | 1.13 | Подсказка мини-плеера «Открыть текущую загрузку» | `MiniPlayerView.swift` |
 | 1.14 | Английские строки в русском интерфейсе: Comments, Description, No comments available, Could not load channel, тексты поиска и настроек (проверить на устройстве) | `PlayerView+Overlays.swift`, `ChannelView.swift`, `SearchView.swift`, `SettingsView.swift` |
 | 1.15 | Настройки открываются из двух мест: верхняя панель каждой вкладки и «Вы» | `YTTopBar.swift`, `YTYouView.swift` |
-| 1.16 | Мёртвый для iPhone код: `HomeView` (745 строк), `LibraryView`, `BrowseView`, `VideoCardView` (1158), RSS, `AppIconPickerView`, `DynamicIslandModeGallery`, `iPocketTubeDarkTheme`, TOS-плеер. Файлы плеера 1000–2600 строк при лимите 400 | `Views/`, `ViewModels/` |
+| 1.16 | Мёртвый для iPhone код: `HomeView` (745 строк), `LibraryView`, `BrowseView`, `VideoCardView` (1158), RSS, `AppIconPickerView`, `DynamicIslandModeGallery`, `AxrDarkTheme`, TOS-плеер. Файлы плеера 1000–2600 строк при лимите 400 | `Views/`, `ViewModels/` |
 
 ## 2. Отличия от YouTube iOS по экранам
 

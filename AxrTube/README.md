@@ -1,27 +1,20 @@
-# AxrTube Core
+# Пакет AxrTube
 
-Swift Package с моделями, YouTube/InnerTube-клиентом, playback/download state machines и SwiftUI-экранами AxrTube. Пользовательское описание проекта и инструкции по установке находятся в [корневом README](../README.md).
+Весь код приложения, кроме запуска и расширений. Слои снизу вверх, каждый видит только нижние:
 
-## Основные узлы
-
-| Область | Реализация |
+| Модуль | Что внутри |
 |---|---|
-| Поиск, рекомендации, подписки, история и каналы | `HomeViewModel`, `BrowseViewModel`, `SearchViewModel`, InnerTube renderers |
-| Дата публикации и стабильная сортировка | `VideoPublicationPolicy`, `VideoPublicationFormatter` |
-| Audio-first и системное Now Playing | `AudioFirstPlaybackCoordinator`, `PlaybackViewModel` |
-| Playback Live Activity и Dynamic Island modes | `PlaybackLiveActivityController`, `PlaybackLiveActivityPolicy` |
-| Progressive playback и HTTP Range cache | `ProgressiveAudioResourceLoader`, `SparseByteRangeCache` |
-| Офлайн-коллекция и durable resume | `DownloadStore`, `VideoDownloadService` |
-| Прерывания и диагностика | `AudioInterruptionStateMachine`, `AudioDiagnosticRingBuffer` |
-| Matrix UI, карточки и навигация | `RootView`, `iPocketTubeDarkTheme`, общие card policies |
-| SponsorBlock и DeArrow | соответствующие сервисы iPocketTubeCore |
+| `AxrModels` | Ролик, канал, настройки, очередь «Поделиться» |
+| `AxrNetwork` | Запросы и учёт трафика |
+| `AxrYouTube` | Клиент YouTube, разбор ответов, субтитры, комментарии |
+| `AxrStreaming` | Источники потока, кэш, сохранённые ролики |
+| `AxrTubeCore` | Ленты, поиск, подписки, стенограммы без экранов |
+| `AxrTube` | Плеер, вход в аккаунт и экраны |
 
-## Проверка пакета
+Проверка:
 
 ```bash
 swift test --package-path AxrTube
 ```
 
-YouTube/InnerTube API не является стабильным публичным контрактом: renderer-форматы и доступность медиапотоков могут изменяться. Код не должен логировать подписанные media URL, cookies, query, токены или account IDs.
-
-Происхождение проекта и attribution описаны в [корневом README](../README.md). Код распространяется по [GPL-3.0](../LICENSE).
+В журнал нельзя писать адреса потоков, куки, токены и номера аккаунтов.

@@ -18,22 +18,24 @@ public actor TokenManager {
 
     /// Имена записей менять нельзя: пропадёт вход у уже установленного приложения.
     private enum Entry: String, CaseIterable {
-        case access = "st_access_token"
-        case refresh = "st_refresh_token"
-        case expiry = "st_token_expiry"
-        case name = "st_account_name"
-        case avatar = "st_avatar_url"
-        case cookie = "st_sapisid"
+        case access = "access_token"
+        case refresh = "refresh_token"
+        case expiry = "token_expiry"
+        case name = "account_name"
+        case avatar = "avatar_url"
+        case cookie = "sapisid"
     }
 
     /// То, что было сохранено к запуску приложения.
     public nonisolated let initialSnapshot: Snapshot
 
+    public static let service = "com.axrtube.auth"
+
     private let store: SecretStore
     private let service: String
     private var newest: UInt64 = 0
 
-    public init(keychainService: String = "com.smarttube.auth") {
+    public init(keychainService: String = service) {
         self.init(keychainService: keychainService, store: .keychain)
     }
 

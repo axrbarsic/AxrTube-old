@@ -3,7 +3,8 @@ import Foundation
 /// One file per user action so the extension can add work while the app is
 /// acknowledging an older item. Neither process rewrites the other's inbox.
 public struct ShareIntentInbox: Sendable {
-    public static let appGroup = "group.com.alexlane.smarttube.local"
+    /// Общая папка приложения и «Поделиться». Имя зависит от подписи, поэтому задаётся при сборке.
+    public static let appGroup = Bundle.main.object(forInfoDictionaryKey: "AxrAppGroup") as? String ?? "group.axrtube"
 
     public enum Kind: String, Codable, Sendable {
         case openVideo, watchLater, enqueueVideo, subscribeRSS

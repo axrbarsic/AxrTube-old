@@ -11,14 +11,14 @@ func json(_ text: String) -> JSON {
 }
 
 @Suite("Карточки роликов") struct CardTests {
-    private func video(_ kind: String, _ card: String) -> Video? {
+    private func parsed(_ kind: String, _ card: String) -> Video? {
         FeedReader.page(json(#"{"contents":[{"\#(kind)":\#(card)}]}"#), title: nil).videos.first
     }
 
     // MARK: Обычные карточки сайта
 
     @Test func classicCard() throws {
-        let video = try #require(video("gridVideoRenderer", #"""
+        let video = try #require(parsed("gridVideoRenderer", #"""
         {"videoId":"abc","title":{"runs":[{"text":"Первая "},{"text":"часть"}]},
          "shortBylineText":{"runs":[{"text":"Канал","navigationEndpoint":{"browseEndpoint":{"browseId":"UC1"}}}]},
          "thumbnailOverlays":[{"thumbnailOverlayTimeStatusRenderer":{"text":{"simpleText":"1:03:33"},"style":"DEFAULT"}}],
@@ -32,13 +32,13 @@ func json(_ text: String) -> JSON {
 
     @Test(arguments: [("1.5K views", 1_500), ("2.3M views", 2_300_000), ("1,234 views", 1_234), ("1,2 тыс. просмотров", 1_200)])
     func views(text: String, number: Int) {
-        #expect(video("videoRenderer", #"{"videoId":"a","viewCountText":{"simpleText":"\#(text)"}}"#)?.viewCount == number)
-        #expect(video("videoRenderer", #"{"videoId":"a","shortViewCountText":{"simpleText":"\#(text)"}}"#)?.viewCount == number)
+        #expect(parsed("videoRenderer", #"{"videoId":"a","viewCountText":{"simpleText":"\#(text)"}}"#)?.viewCount == number)
+        #expect(parsed("videoRenderer", #"{"videoId":"a","shortViewCountText":{"simpleText":"\#(text)"}}"#)?.viewCount == number)
     }
 
     @Test func ageMayBeInAnotherField() {
-        #expect(video("videoRenderer", #"{"videoId":"a","dateText":{"simpleText":"5 days ago"}}"#)?.publishedTimeText == "5 days ago")
-        #expect(video("videoRenderer", #"{"videoId":"a"}"#)?.publishedTimeText == nil)
+        #expect(parsed("videoRenderer", #"{"videoId":"a","dateText":{"simpleText":"5 days ago"}}"#)?.publishedTimeText == "5 days ago")
+        #expect(parsed("videoRenderer", #"{"videoId":"a"}"#)?.publishedTimeText == nil)
     }
 
     /// Метка SHORTS бывает и на длинных роликах, а вертикальная картинка — на любых.
@@ -49,7 +49,7 @@ func json(_ text: String) -> JSON {
          "thumbnail":{"thumbnails":[{"url":"https://i.ytimg.com/a.jpg","width":405,"height":720}]},
          "thumbnailOverlays":[{"thumbnailOverlayTimeStatusRenderer":{"style":"\#(style)"}}]}
         """#
-        #expect(video("videoRenderer", card)?.isShort == isShort)
+        #expect(parsed("videoRenderer", card)?.isShort == isShort)
     }
 
     // MARK: Телевизор
@@ -70,40 +70,40 @@ func json(_ text: String) -> JSON {
         #"{"commandExecutorCommand":{"commands":[]}}"#,
     ])
     func tileActions(action: String) {
-        let found = video("tileRenderer", tile(action: action))
+        let found = parsed("tileRenderer", tile(action: action))
         #expect(found?.id == "tv" && found?.title == "Ролик" && found?.isShort == false)
     }
 
     @Test func tileDetails() {
         let menu = #","onLongPressCommand":{"showMenuCommand":{"subtitle":{"simpleText":"Канал • @kanal"}}}"#
-        let found = video("tileRenderer", tile(menu, lines: [["Канал 24"], ["39K views", "5h ago"]]))
+        let found = parsed("tileRenderer", tile(menu, lines: [["Канал 24"], ["39K views", "5h ago"]]))
         #expect(found?.channelTitle == "Канал 24" && found?.channelId == "@kanal")
         #expect(found?.viewCount == 39_000 && found?.publishedTimeText == "5h ago")
-        let joined = video("tileRenderer", tile(lines: [["Канал"], ["5 views • 2 days ago"]]))
+        let joined = parsed("tileRenderer", tile(lines: [["Канал"], ["5 views • 2 days ago"]]))
         #expect(joined?.viewCount == 5 && joined?.publishedTimeText == "2 days ago")
     }
 
     @Test func tileShorts() {
-        #expect(video("tileRenderer", tile(#","style":"TILE_STYLE_YTLR_SHORTS""#))?.isShort == true)
+        #expect(parsed("tileRenderer", tile(#","style":"TILE_STYLE_YTLR_SHORTS""#))?.isShort == true)
         let nested = #"{"innertubeCommand":{"reelWatchEndpoint":{"videoId":"short"}}}"#
-        #expect(video("tileRenderer", tile(action: nested)).map { $0.isShort && $0.id == "short" } == true)
+        #expect(parsed("tileRenderer", tile(action: nested)).map { $0.isShort && $0.id == "short" } == true)
     }
 
     /// Ролики для спонсоров без подписки не запускаются, поэтому в ленте их быть не должно.
     @Test func membersOnlyTilesAreHidden() {
         let overlay = #","header":{"tileHeaderRenderer":{"thumbnailOverlays":[{"thumbnailOverlayMembershipBadgeRenderer":{}}]}}"#
-        #expect(video("tileRenderer", tile(overlay)) == nil)
-        #expect(video("tileRenderer", tile(lines: [["Канал"], ["members only"]])) == nil)
+        #expect(parsed("tileRenderer", tile(overlay)) == nil)
+        #expect(parsed("tileRenderer", tile(lines: [["Канал"], ["members only"]])) == nil)
         for badge in [#""icon":{"iconType":"MEMBERS_ONLY_BADGE"}"#, #""label":"Member exclusive""#, #""icon":{"iconType":"CHECK"}"#] {
             let card = tile().replacing(#""lines""#, with: #""badges":[{"metadataBadgeRenderer":{\#(badge)}}],"lines""#)
-            #expect((video("tileRenderer", card) != nil) == badge.contains("CHECK"))
+            #expect((parsed("tileRenderer", card) != nil) == badge.contains("CHECK"))
         }
     }
 
     // MARK: Shorts и новые карточки
 
     @Test func reel() {
-        let found = video("reelItemRenderer", #"""
+        let found = parsed("reelItemRenderer", #"""
         {"videoId":"r","headline":{"simpleText":"Короткий"},"viewCountText":{"runs":[{"text":"1.5K"},{"text":" views"}]}}
         """#)
         #expect(found?.title == "Короткий" && found?.isShort == true && found?.viewCount == 1_500)
@@ -119,20 +119,20 @@ func json(_ text: String) -> JSON {
     }
 
     @Test func lockupDetails() {
-        let found = video("lockupViewModel", lockup(["Канал", "12 тыс. просмотров", "3 дня назад"]))
+        let found = parsed("lockupViewModel", lockup(["Канал", "12 тыс. просмотров", "3 дня назад"]))
         #expect(found?.title == "Новый" && found?.channelTitle == "Канал")
         #expect(found?.viewCount == 12_000 && found?.publishedTimeText == "3 дня назад")
         // На странице канала его названия в карточке нет.
-        let own = video("lockupViewModel", lockup(["12 тыс. просмотров"]))
+        let own = parsed("lockupViewModel", lockup(["12 тыс. просмотров"]))
         #expect(own?.channelTitle == "" && own?.viewCount == 12_000)
-        #expect(video("lockupViewModel", lockup(["Канал"], extra: #","x":{"publishedDateText":{"content":"вчера"}}"#))?
+        #expect(parsed("lockupViewModel", lockup(["Канал"], extra: #","x":{"publishedDateText":{"content":"вчера"}}"#))?
             .publishedTimeText == "вчера")
     }
 
     /// В курсах туда же попадает всё описание, и год в нём принимался за число просмотров.
     @Test func longDescriptionIsNotDetails() {
         let text = "Полный курс 2021 года: 40 просмотров хватит, чтобы разобраться во всём с самого начала и до конца"
-        #expect(video("lockupViewModel", lockup([text]))?.viewCount == nil)
+        #expect(parsed("lockupViewModel", lockup([text]))?.viewCount == nil)
     }
 }
 

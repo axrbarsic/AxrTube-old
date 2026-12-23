@@ -9,12 +9,12 @@ import WebKit
 
 @MainActor
 struct CurrentPlaybackTranscriptPanel: View {
-    @Environment(PlayerStateStore.self) private var playerState
+    @Environment(PlayerStateStore.self) var playerState
     @Environment(SettingsStore.self) private var settingsStore
-    @Environment(\.innerTubeAPI) private var api
+    @Environment(\.innerTubeAPI) var api
     let onDismiss: () -> Void
 
-    private var currentVideo: Video? {
+    var currentVideo: Video? {
         playerState.currentVideo
     }
 
@@ -42,46 +42,22 @@ struct SavedVideoTranscriptPanel: View {
     let video: Video
     let api: InnerTubeAPI
     let onDismiss: () -> Void
-    @State private var captions: CaptionsManager
+    @State private var transcript: SavedTranscriptModel
     @State private var retryID = 0
-    private let service: TranscriptBookService
 
     init(video: Video, api: InnerTubeAPI, translation: RussianTranscriptTranslationService,
          onDismiss: @escaping () -> Void) {
         self.video = video
         self.api = api
         self.onDismiss = onDismiss
-        let service = TranscriptBookService()
-        self.service = service
-        _captions = State(initialValue: CaptionsManager(
-            russianTranscriptLoader: { request, progress in
-                try await translation.translate(request: request, progress: progress)
-            },
-            transcriptBookLoader: { request in try await service.prepare(request) }
-        ))
+        _transcript = State(initialValue: SavedTranscriptModel(translation: translation))
     }
 
     var body: some View {
-        PlayerTranscriptPanel(captions: captions, videoTitle: video.title,
+        PlayerTranscriptPanel(captions: transcript.captions, videoTitle: video.title,
                               onSeek: { _ in }, onRetry: { retryID += 1 }, onDismiss: onDismiss)
-            .task(id: retryID) {
-                let identity = captions.beginPlaybackItem(video.id, bookMetadata: TranscriptBookMetadata(
-                    videoID: video.id, title: video.title, channelTitle: video.channelTitle,
-                    duration: video.duration
-                ))
-                if let cached = await service.cachedTranscript(videoID: video.id) {
-                    captions.restoreTranscript(cached, for: identity)
-                    return
-                }
-                do {
-                    let info = try await api.fetchPlayerInfo(videoId: video.id)
-                    try Task.checkCancellation()
-                    captions.applyAvailableCaptions(info.captionTracks, for: identity, preferredLanguage: "ru")
-                } catch {
-                    if !Task.isCancelled { captions.failCaptionMetadata(for: identity) }
-                }
-            }
-            .onDisappear { captions.reset() }
+            .task(id: retryID) { await transcript.load(video, api: api) }
+            .onDisappear { transcript.captions.reset() }
     }
 }
 
@@ -98,7 +74,7 @@ struct PlayerTranscriptPanel: View {
     @State private var exportFailureMessage: String?
     @State private var didCopyTranscript = false
 
-    private var result: TranscriptBookResult? { captions.transcriptBookResult }
+    var result: TranscriptBookResult? { captions.transcriptBookResult }
 
     var body: some View {
         NavigationStack {
@@ -356,166 +332,5 @@ struct PlayerTranscriptPanel: View {
     }
 }
 
-#if DEBUG
-@MainActor
-public struct TranscriptBookSmokeView: View {
-    @State private var captions: CaptionsManager
-    private let languageCode: String
 
-    public init(languageCode: String) {
-        let normalizedLanguage = TranscriptBookPolicy.baseLanguage(languageCode) == "en" ? "en" : "ru"
-        let fixture = Self.fixture(languageCode: normalizedLanguage)
-        let russianFixture = Self.fixture(languageCode: "ru")
-        let service = TranscriptBookService()
-        _captions = State(initialValue: CaptionsManager(
-            cueLoader: { _ in fixture },
-            russianTranscriptLoader: { _, progress in
-                guard normalizedLanguage == "en" else {
-                    throw RussianTranscriptFailure.translationFailed
-                }
-                progress(.stage(.translatingCurrentFragment))
-                progress(.translated(
-                    cues: Array(russianFixture.prefix(8)),
-                    stage: .translatingCurrentFragment
-                ))
-                return RussianTranscriptResult(cues: russianFixture, wasCached: false)
-            },
-            transcriptBookLoader: { request in try await service.prepare(request) }
-        ))
-        self.languageCode = normalizedLanguage
-    }
-
-    public var body: some View {
-        PlayerTranscriptPanel(
-            captions: captions,
-            videoTitle: languageCode == "ru"
-                ? "Как проектировать понятные мобильные приложения"
-                : "How to design understandable mobile applications",
-            onSeek: { _ in },
-            onRetry: { start() },
-            onDismiss: {}
-        )
-        .task { start() }
-    }
-
-    private func start() {
-        let title = languageCode == "ru"
-            ? "Как проектировать понятные мобильные приложения"
-            : "How to design understandable mobile applications"
-        let identity = captions.beginPlaybackItem(
-            "transcript-book-smoke-\(languageCode)",
-            bookMetadata: TranscriptBookMetadata(
-                videoID: "transcript-book-smoke-\(languageCode)",
-                title: title,
-                channelTitle: languageCode == "ru" ? "Разговоры о разработке" : "Product Engineering Talks",
-                duration: 359.5
-            )
-        )
-        let track = CaptionTrack(
-            id: "fixture-\(languageCode)",
-            baseURL: URL(string: "https://fixture.invalid/\(languageCode).vtt")!,
-            name: languageCode == "ru" ? "Русский" : "English",
-            languageCode: languageCode,
-            isAutoGenerated: false
-        )
-        _ = captions.applyAvailableCaptions(
-            [track],
-            for: identity,
-            preferredLanguage: nil
-        )
-    }
-
-    private static func fixture(languageCode: String) -> [CaptionCue] {
-        let russianTopics = [
-            "Первый запуск знакомит человека с назначением продукта",
-            "Навигация показывает доступные разделы и сохраняет контекст",
-            "Карточка ролика выделяет название, автора и дату публикации",
-            "Экран воспроизведения оставляет главные действия под рукой",
-            "Стенограмма превращается в самостоятельный переносимый документ",
-            "Системное меню экспорта открывает привычные приложения и Файлы",
-            "Светлая и тёмная темы используют одну спокойную иерархию",
-            "Проверка на устройстве завершает продуктовый цикл",
-        ]
-        let russianDetails = [
-            "и предлагает понятный следующий шаг без лишних решений.",
-            "поэтому возвращение к задаче не требует повторного поиска.",
-            "что помогает быстро оценить содержание до открытия.",
-            "но вторичные настройки не конкурируют с просмотром.",
-            "с аккуратными разделами, ссылками и временными отметками.",
-            "без отдельного аккаунта, сервера или закрытого формата.",
-            "а системные настройки доступности остаются рабочими.",
-            "когда реальный сценарий подтверждён и результат можно сохранить.",
-            "при этом кэш ускоряет повторное открытие той же книги.",
-        ]
-        let englishTopics = [
-            "The first launch explains the purpose of the product",
-            "Navigation reveals the available sections while preserving context",
-            "Each video card emphasizes the title, author, and publication date",
-            "The playback screen keeps the primary actions within easy reach",
-            "The transcript becomes a complete portable document",
-            "The system share menu opens familiar apps and file destinations",
-            "Light and dark appearances follow the same calm hierarchy",
-            "A device check completes the product development cycle",
-        ]
-        let englishDetails = [
-            "and offers a clear next step without unnecessary decisions.",
-            "so returning to the task never requires another search.",
-            "which helps people evaluate the content before opening it.",
-            "while secondary settings never compete with playback.",
-            "with readable chapters, links, and compact time markers.",
-            "without a separate account, server, or proprietary format.",
-            "and the system accessibility preferences remain effective.",
-            "after the real workflow is confirmed and the result can be saved.",
-            "while the cache makes the same book open immediately next time.",
-        ]
-        return (0..<72).map { index in
-            let topicIndex = index % 8
-            let detailIndex = (index + 2 * (index / 8)) % 9
-            let text = languageCode == "ru"
-                ? "\(russianTopics[topicIndex]) \(russianDetails[detailIndex])"
-                : "\(englishTopics[topicIndex]) \(englishDetails[detailIndex])"
-            return CaptionCue(
-                startTime: Double(index * 5),
-                endTime: Double(index * 5) + 4.5,
-                text: text
-            )
-        }
-    }
-}
-#endif
-
-private extension TranscriptBookFileFormat {
-    var contentType: UTType {
-        switch self {
-        case .markdown: UTType(filenameExtension: "md") ?? .plainText
-        case .html: .html
-        case .pdf: .pdf
-        }
-    }
-}
-
-private struct TranscriptBookFileDocument: FileDocument {
-    static let readableContentTypes: [UTType] = [
-        TranscriptBookFileFormat.markdown.contentType,
-        .html,
-        .pdf,
-    ]
-
-    let data: Data
-
-    init(data: Data) {
-        self.data = data
-    }
-
-    init(configuration: ReadConfiguration) throws {
-        guard let data = configuration.file.regularFileContents else {
-            throw TranscriptBookFailure.exportFailed
-        }
-        self.data = data
-    }
-
-    func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
-        FileWrapper(regularFileWithContents: data)
-    }
-}
 #endif

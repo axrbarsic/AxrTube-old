@@ -65,16 +65,9 @@ struct YTVideoMenu: View {
     }
 
     private func sendNotInterested() {
-        let id = video.id
-        let token = video.notInterestedToken
-        Task {
-            if let token {
-                try? await api.sendFeedback(token: token)
-            } else {
-                try? await api.sendFeedbackForVideo(videoId: id, iconType: "NOT_INTERESTED")
-            }
-            NotificationCenter.default.post(name: .hideVideoFromFeed, object: nil, userInfo: ["videoId": id])
-        }
+        let video = video
+        let feedback = FeedFeedbackService(api: api)
+        Task { await feedback.sendNotInterested(in: video) }
     }
 }
 #endif

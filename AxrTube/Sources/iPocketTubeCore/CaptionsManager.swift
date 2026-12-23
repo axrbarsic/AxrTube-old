@@ -2,93 +2,6 @@ import Foundation
 
 // MARK: - CaptionsManager
 
-public struct CaptionPlaybackIdentity: Equatable, Sendable {
-    public let itemID: String
-    public let generation: UInt64
-
-    public init(itemID: String, generation: UInt64) {
-        self.itemID = itemID
-        self.generation = generation
-    }
-}
-
-public enum CaptionTranscriptState: Equatable, Sendable {
-    case loading
-    case ready
-    case translationPreparing
-    case translationCurrentFragment
-    case translationAhead
-    case translationRemaining
-    case translationRetryable
-    case translationUnsupported
-    case unavailable
-    case failed
-}
-
-public enum CaptionTranscriptPolicy {
-    /// Five updates per second keep active-cue highlighting responsive without
-    /// polling or installing a second playback clock.
-    public static let activeCueObserverInterval: TimeInterval = 0.2
-
-    public static func normalizedCues(_ cues: [CaptionCue]) -> [CaptionCue] {
-        let sorted = cues
-            .filter { $0.startTime.isFinite && $0.endTime.isFinite && $0.endTime > $0.startTime }
-            .map { cue in
-                CaptionCue(
-                    startTime: max(0, cue.startTime),
-                    endTime: max(0, cue.endTime),
-                    text: cue.text
-                        .split(whereSeparator: { $0.isWhitespace })
-                        .joined(separator: " "),
-                    activationTime: cue.activationTime.map {
-                        min(
-                            max(0, cue.endTime),
-                            max(max(0, cue.startTime), $0)
-                        )
-                    }
-                )
-            }
-            .filter { !$0.text.isEmpty }
-            .sorted {
-                if $0.startTime != $1.startTime { return $0.startTime < $1.startTime }
-                if $0.endTime != $1.endTime { return $0.endTime < $1.endTime }
-                return $0.text < $1.text
-            }
-
-        var seen = Set<CueKey>()
-        return sorted.filter { cue in
-            seen.insert(CueKey(cue)).inserted
-        }
-    }
-
-    public static func activeCueIndex(in cues: [CaptionCue], at time: TimeInterval) -> Int? {
-        guard time.isFinite else { return nil }
-        return cues.lastIndex {
-            $0.effectiveActivationTime <= time && $0.endTime > time
-        }
-    }
-
-    public static func seekTarget(for cue: CaptionCue) -> TimeInterval {
-        max(0, cue.startTime)
-    }
-
-    private struct CueKey: Hashable {
-        let startMilliseconds: Int
-        let endMilliseconds: Int
-        let activationMilliseconds: Int?
-        let text: String
-
-        init(_ cue: CaptionCue) {
-            startMilliseconds = Int((cue.startTime * 1_000).rounded())
-            endMilliseconds = Int((cue.endTime * 1_000).rounded())
-            activationMilliseconds = cue.activationTime.map {
-                Int(($0 * 1_000).rounded())
-            }
-            text = cue.text
-        }
-    }
-}
-
 /// Owns caption state: `availableCaptions`, `selectedCaption`, `currentCaptionCue`,
 /// `captionCues`, and `captionFetchTask`. Fully self-contained — no delegate needed.
 @MainActor
@@ -110,33 +23,33 @@ public final class CaptionsManager {
     public var availableCaptions: [CaptionTrack] = []
     public var selectedCaption: CaptionTrack? = nil
     public var currentCaptionCue: CaptionCue? = nil
-    public private(set) var transcriptState: CaptionTranscriptState = .loading
-    public private(set) var transcriptSource: TranscriptSource?
-    public private(set) var russianTranscriptTelemetry: RussianTranscriptTelemetry?
+    public internal(set) var transcriptState: CaptionTranscriptState = .loading
+    public internal(set) var transcriptSource: TranscriptSource?
+    public internal(set) var russianTranscriptTelemetry: RussianTranscriptTelemetry?
     public var captionCues: [CaptionCue] = []
-    public private(set) var transcriptBookState: TranscriptBookState = .collecting
-    public private(set) var transcriptBookResult: TranscriptBookResult?
+    public internal(set) var transcriptBookState: TranscriptBookState = .collecting
+    public internal(set) var transcriptBookResult: TranscriptBookResult?
 
     // Not observed (task handle, not UI state)
     @ObservationIgnored public var captionFetchTask: Task<Void, Never>? = nil
-    @ObservationIgnored public private(set) var russianTranslationTask: Task<Void, Never>? = nil
-    @ObservationIgnored public private(set) var transcriptBookTask: Task<Void, Never>? = nil
+    @ObservationIgnored public internal(set) var russianTranslationTask: Task<Void, Never>? = nil
+    @ObservationIgnored public internal(set) var transcriptBookTask: Task<Void, Never>? = nil
 
     public private(set) var activePlaybackIdentity: CaptionPlaybackIdentity?
 
     private let cueLoader: CueLoader
-    private let russianTranscriptLoader: RussianTranscriptLoader?
+    let russianTranscriptLoader: RussianTranscriptLoader?
     private let russianTranscriptPriorityUpdater: RussianTranscriptPriorityUpdater?
-    private let transcriptBookLoader: TranscriptBookLoader?
+    let transcriptBookLoader: TranscriptBookLoader?
     private var playbackGeneration: UInt64 = 0
-    private var selectionGeneration: UInt64 = 0
-    private var russianTranslationGeneration: UInt64 = 0
-    private var transcriptBookGeneration: UInt64 = 0
-    private var loadedTrackID: String?
-    private var sourceTrackLanguageCode = ""
-    private var sourceCues: [CaptionCue] = []
-    private var lastTranslationPriorityTime: TimeInterval = 0
-    private var transcriptBookMetadata: TranscriptBookMetadata?
+    var selectionGeneration: UInt64 = 0
+    var russianTranslationGeneration: UInt64 = 0
+    var transcriptBookGeneration: UInt64 = 0
+    var loadedTrackID: String?
+    var sourceTrackLanguageCode = ""
+    var sourceCues: [CaptionCue] = []
+    var lastTranslationPriorityTime: TimeInterval = 0
+    var transcriptBookMetadata: TranscriptBookMetadata?
 
     // MARK: - Init
 
@@ -418,209 +331,7 @@ public final class CaptionsManager {
         }
     }
 
-    public func rebuildTranscriptBook() {
-        guard let identity = activePlaybackIdentity else { return }
-        let usesRussianTranslation = transcriptSource == .appleTranslation
-            && !captionCues.isEmpty
-        let bookCues = usesRussianTranslation ? captionCues : sourceCues
-        guard !bookCues.isEmpty else { return }
-        startTranscriptBookBuild(
-            cues: bookCues,
-            languageCode: usesRussianTranslation ? "ru" : sourceTrackLanguageCode,
-            playbackIdentity: identity,
-            expectedSelectionGeneration: selectionGeneration,
-            forceRebuild: true
-        )
-    }
-
-    private func startTranscriptBookBuild(
-        cues: [CaptionCue],
-        languageCode: String,
-        playbackIdentity: CaptionPlaybackIdentity?,
-        expectedSelectionGeneration: UInt64,
-        forceRebuild: Bool
-    ) {
-        transcriptBookGeneration &+= 1
-        transcriptBookTask?.cancel()
-        transcriptBookTask = nil
-        transcriptBookResult = nil
-        transcriptBookState = .collecting
-        guard let identity = playbackIdentity,
-              activePlaybackIdentity == identity,
-              let metadata = transcriptBookMetadata,
-              let trackID = loadedTrackID ?? selectedCaption?.id,
-              let transcriptBookLoader else {
-            transcriptBookState = .failed
-            return
-        }
-        let expectedBookGeneration = transcriptBookGeneration
-        let request = TranscriptBookRequest(
-            metadata: metadata,
-            captionTrackID: trackID,
-            languageCode: languageCode,
-            cues: cues,
-            forceRebuild: forceRebuild
-        )
-        transcriptBookTask = Task { [weak self] in
-            guard let self else { return }
-            do {
-                let result = try await transcriptBookLoader(request)
-                guard !Task.isCancelled,
-                      self.activePlaybackIdentity == identity,
-                      self.selectionGeneration == expectedSelectionGeneration,
-                      self.transcriptBookGeneration == expectedBookGeneration else { return }
-                self.transcriptBookResult = result
-                self.transcriptBookState = .ready
-                self.transcriptBookTask = nil
-            } catch is CancellationError {
-                guard self.activePlaybackIdentity == identity,
-                      self.transcriptBookGeneration == expectedBookGeneration else { return }
-                self.transcriptBookTask = nil
-            } catch let failure as TranscriptBookFailure {
-                guard self.activePlaybackIdentity == identity,
-                      self.selectionGeneration == expectedSelectionGeneration,
-                      self.transcriptBookGeneration == expectedBookGeneration else { return }
-                self.transcriptBookResult = nil
-                self.transcriptBookState = failure == .noCaptions ? .unavailable : .failed
-                self.transcriptBookTask = nil
-            } catch {
-                guard self.activePlaybackIdentity == identity,
-                      self.selectionGeneration == expectedSelectionGeneration,
-                      self.transcriptBookGeneration == expectedBookGeneration else { return }
-                self.transcriptBookResult = nil
-                self.transcriptBookState = .failed
-                self.transcriptBookTask = nil
-            }
-        }
-    }
-
-    private func startRussianTranslation(
-        currentTime: TimeInterval,
-        playbackIdentity: CaptionPlaybackIdentity?,
-        expectedSelectionGeneration: UInt64
-    ) {
-        russianTranslationGeneration &+= 1
-        russianTranslationTask?.cancel()
-        russianTranslationTask = nil
-        captionCues = []
-        currentCaptionCue = nil
-        transcriptBookResult = nil
-        transcriptBookState = .collecting
-        lastTranslationPriorityTime = currentTime
-
-        guard let identity = playbackIdentity,
-              activePlaybackIdentity == identity,
-              let russianTranscriptLoader else {
-            transcriptState = .translationUnsupported
-            transcriptBookState = .failed
-            return
-        }
-
-        transcriptSource = .appleTranslation
-        transcriptState = .translationPreparing
-        let expectedTranslationGeneration = russianTranslationGeneration
-        let request = RussianTranscriptRequest(
-            videoID: identity.itemID,
-            sourceTrackID: loadedTrackID ?? selectedCaption?.id ?? "unknown-track",
-            sourceCues: sourceCues,
-            sourceLanguageCode: "en",
-            sourceHash: RussianTranscriptPolicy.sourceHash(cues: sourceCues),
-            playbackTime: currentTime
-        )
-        russianTranslationTask = Task { [weak self] in
-            guard let self else { return }
-            do {
-                let result = try await russianTranscriptLoader(request) { [weak self] update in
-                    Task { @MainActor [weak self] in
-                        guard let self,
-                              !Task.isCancelled,
-                              self.activePlaybackIdentity == identity,
-                              self.selectionGeneration == expectedSelectionGeneration,
-                              self.russianTranslationGeneration == expectedTranslationGeneration else { return }
-                        self.applyRussianTranslationUpdate(update, currentTime: self.lastTranslationPriorityTime)
-                    }
-                }
-                guard !Task.isCancelled,
-                      self.activePlaybackIdentity == identity,
-                      self.selectionGeneration == expectedSelectionGeneration,
-                      self.russianTranslationGeneration == expectedTranslationGeneration else { return }
-                // A progress callback may already be queued on MainActor. Invalidate
-                // it before publishing the terminal result so a late partial batch
-                // can never replace the completed Russian transcript.
-                self.russianTranslationGeneration &+= 1
-                guard RussianTranscriptPolicy.languageEvidence(in: result.cues) != .english else {
-                    self.captionCues = []
-                    self.currentCaptionCue = nil
-                    self.transcriptState = .failed
-                    self.russianTranslationTask = nil
-                    return
-                }
-                self.captionCues = result.cues
-                self.transcriptSource = .appleTranslation
-                self.transcriptState = result.cues.isEmpty ? .unavailable : .ready
-                self.updateCaptionCue(for: self.lastTranslationPriorityTime)
-                self.russianTranslationTask = nil
-                if result.cues.isEmpty {
-                    self.transcriptBookState = .unavailable
-                } else {
-                    self.startTranscriptBookBuild(
-                        cues: result.cues,
-                        languageCode: "ru",
-                        playbackIdentity: identity,
-                        expectedSelectionGeneration: expectedSelectionGeneration,
-                        forceRebuild: false
-                    )
-                }
-            } catch is CancellationError {
-                guard self.activePlaybackIdentity == identity,
-                      self.russianTranslationGeneration == expectedTranslationGeneration else { return }
-                self.russianTranslationGeneration &+= 1
-                self.russianTranslationTask = nil
-            } catch let failure as RussianTranscriptFailure {
-                guard self.activePlaybackIdentity == identity,
-                      self.russianTranslationGeneration == expectedTranslationGeneration else { return }
-                self.russianTranslationGeneration &+= 1
-                self.captionCues = []
-                self.currentCaptionCue = nil
-                self.transcriptState = switch failure {
-                case .preparationDeclinedOrOffline: .translationRetryable
-                case .unsupportedLanguagePair: .translationUnsupported
-                case .translationFailed: .failed
-                }
-                self.transcriptBookState = .failed
-                self.russianTranslationTask = nil
-            } catch {
-                guard self.activePlaybackIdentity == identity,
-                      self.russianTranslationGeneration == expectedTranslationGeneration else { return }
-                self.russianTranslationGeneration &+= 1
-                self.captionCues = []
-                self.currentCaptionCue = nil
-                self.transcriptState = .failed
-                self.transcriptBookState = .failed
-                self.russianTranslationTask = nil
-            }
-        }
-    }
-
-    private func applyRussianTranslationUpdate(
-        _ update: RussianTranscriptTranslationUpdate,
-        currentTime: TimeInterval
-    ) {
-        switch update {
-        case .stage(let stage):
-            transcriptState = transcriptState(for: stage)
-        case .translated(let cues, let stage):
-            guard RussianTranscriptPolicy.languageEvidence(in: cues) != .english else { return }
-            captionCues = CaptionTranscriptPolicy.normalizedCues(cues)
-            transcriptSource = .appleTranslation
-            transcriptState = transcriptState(for: stage)
-            updateCaptionCue(for: currentTime)
-        case .telemetry(let telemetry):
-            russianTranscriptTelemetry = telemetry
-        }
-    }
-
-    private func transcriptState(
+    func transcriptState(
         for stage: RussianTranscriptTranslationStage
     ) -> CaptionTranscriptState {
         switch stage {
@@ -629,16 +340,6 @@ public final class CaptionsManager {
         case .translatingAhead: .translationAhead
         case .translatingRemaining: .translationRemaining
         }
-    }
-
-    public func retryRussianTranslation() {
-        guard !sourceCues.isEmpty,
-              let identity = activePlaybackIdentity else { return }
-        startRussianTranslation(
-            currentTime: lastTranslationPriorityTime,
-            playbackIdentity: identity,
-            expectedSelectionGeneration: selectionGeneration
-        )
     }
 
     /// Updates `currentCaptionCue` for the given playback position.
@@ -654,15 +355,5 @@ public final class CaptionsManager {
             return
         }
         currentCaptionCue = captionCues[index]
-    }
-
-    private var isTranslationActive: Bool {
-        switch transcriptState {
-        case .translationPreparing, .translationCurrentFragment, .translationAhead,
-             .translationRemaining:
-            true
-        default:
-            false
-        }
     }
 }

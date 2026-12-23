@@ -40,7 +40,7 @@ extension PlaybackViewModel {
 /// transport is showing the target. Only corroborating item-clock reads commit.
 struct AirPlaySeekVerification {
     enum Step: Equatable { case wait, issue, confirmed, timedOut }
-    private(set) var attempts = 0
+    var attempts = 0
     private var lastIssue: Duration?
     private var firstNear: Duration?
     static let deadline = Duration.seconds(15)

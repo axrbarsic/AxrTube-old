@@ -8,17 +8,15 @@ import iPocketTubeCore
 // Mirrors the Android `SearchTagsActivity`.
 
 public struct SearchView: View {
-    @Environment(SearchViewModel.self) private var vm
+    @Environment(SearchViewModel.self) var vm
     @Environment(\.innerTubeAPI) private var api
-    @Environment(SettingsStore.self) private var store
+    @Environment(SettingsStore.self) var store
     @State private var channelDestination: ChannelDestination?
     @State private var showFilterSheet = false
-    @FocusState private var isSearchFocused: Bool
+    @FocusState var isSearchFocused: Bool
     @Environment(PlayerRouter.self) private var playerRouter
     @State private var showVoiceSearch = false
-    @State private var resultChannels: [Channel] = []
-    @State private var loadedChannelQuery: String?
-    @State private var channelSearchFailed = false
+    @State private var channelSearch = ChannelSearchModel()
     @State private var selectedPlaylist: Video?
     @State private var shortsLaunch: ShortsLaunch?
 
@@ -73,12 +71,8 @@ public struct SearchView: View {
                 .ignoresSafeArea()
         }
         .task(id: channelQuery) {
-            let requestedQuery = channelQuery
-            loadedChannelQuery = nil
-            resultChannels = []
-            channelSearchFailed = false
-            guard let requestedQuery else { return }
-            await loadChannels(for: requestedQuery)
+            channelSearch.reset()
+            if let query = channelQuery { await channelSearch.load(query, api: api) }
         }
         .task(id: vm.query) { await vm.updateSuggestions(for: vm.query) }
         .onChange(of: isSearchFocused) { _, focused in
@@ -225,25 +219,12 @@ public struct SearchView: View {
 
     private var channelQuery: String? { vm.filter.isDefault ? vm.activeQuery : nil }
 
-    private func loadChannels(for query: String) async {
-        do {
-            let channels = try await api.searchChannels(query: query)
-            guard !Task.isCancelled, channelQuery == query else { return }
-            resultChannels = channels
-            channelSearchFailed = false
-        } catch {
-            guard !Task.isCancelled, channelQuery == query else { return }
-            channelSearchFailed = true
-        }
-        loadedChannelQuery = query
-    }
-
     /// YouTube results: matching channels first, then videos in service order.
     /// A tap plays that video only; autoplay continues with recommendations.
     private var resultsView: some View {
         let displayResults = visibleSearchResults
-        let channels = channelQuery != nil && channelQuery == loadedChannelQuery ? resultChannels : []
-        let isSearchingChannels = channelQuery != nil && channelQuery != loadedChannelQuery
+        let channels = channelSearch.channels(for: channelQuery)
+        let isSearchingChannels = channelSearch.isSearching(channelQuery)
         return ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
                 ForEach(channels) { channel in
@@ -259,7 +240,7 @@ public struct SearchView: View {
                     ForEach(0..<3, id: \.self) { _ in YTVideoCardSkeleton() }
                 } else if vm.isLoading || isSearchingChannels {
                     ProgressView().frame(maxWidth: .infinity).padding()
-                } else if vm.error != nil || (channelSearchFailed && displayResults.isEmpty) {
+                } else if vm.error != nil || (channelSearch.hasFailed && displayResults.isEmpty) {
                     YTFeedMessage(title: "Не удалось загрузить результаты", actionTitle: "Повторить") {
                         Task { await refreshResults() }
                     }
@@ -282,7 +263,7 @@ public struct SearchView: View {
 
     private func refreshResults() async {
         await vm.refreshSearch()
-        if let query = channelQuery { await loadChannels(for: query) }
+        if let query = channelQuery { await channelSearch.load(query, api: api) }
     }
 
     private func selectResult(_ video: Video, in results: [Video]) {
@@ -295,239 +276,6 @@ public struct SearchView: View {
             playerRouter.open(video: video, api: api)
         }
     }
-
-    // MARK: - Suggestions list (history + recommended/live)
-
-    private var suggestionsListView: some View {
-        let suggestionsHeader = vm.query.isEmpty ? "Recommended" : "Suggestions"
-        return List {
-            // History section — only shown when there are matching entries
-            if !vm.filteredHistory.isEmpty {
-                Section(header: Text("Недавние").font(.caption).foregroundStyle(.secondary)) {
-                    ForEach(vm.filteredHistory) { entry in
-                        Button {
-                            iPocketTubeHaptics.shared.perform(.searchHistorySelection)
-                            vm.query = entry.query
-                            vm.search()
-                            isSearchFocused = false
-                        } label: {
-                            HStack(spacing: 12) {
-                                Image(systemName: "clock")
-                                    .foregroundStyle(.secondary)
-                                    .frame(width: 20)
-                                Text(entry.query)
-                                    .foregroundStyle(.primary)
-                                Spacer()
-                                Button {
-                                    iPocketTubeHaptics.shared.perform(.searchHistoryDelete)
-                                    vm.removeHistoryEntry(entry.query)
-                                } label: {
-                                    Image(systemName: AppSymbol.xmark)
-                                        .foregroundStyle(.secondary)
-                                        .font(.caption)
-                                }
-                                .buttonStyle(.plain)
-                                .accessibilityLabel("Remove \(entry.query) from history")
-                            }
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityIdentifier("search.history.\(entry.query)")
-                    }
-                    Button(role: .destructive) {
-                        iPocketTubeHaptics.shared.perform(.searchHistoryDelete)
-                        vm.clearHistory()
-                    } label: {
-                        Text("Очистить историю")
-                            .font(.subheadline)
-                            .frame(maxWidth: .infinity)
-                    }
-                    .accessibilityIdentifier("search.history.clearAll")
-                }
-            }
-
-            // Suggestions are supplied by YouTube for the active query. There
-            // is deliberately no fabricated English fallback.
-            if !vm.suggestions.isEmpty {
-                Section(header: Text(LocalizedStringKey(suggestionsHeader), bundle: .module).font(.caption).foregroundStyle(.secondary)) {
-                    ForEach(vm.suggestions, id: \.self) { suggestion in
-                    Button {
-                        iPocketTubeHaptics.shared.perform(.searchSuggestionSelection)
-                        vm.query = suggestion
-                        vm.search()
-                        isSearchFocused = false
-                    } label: {
-                        HStack(spacing: 12) {
-                            Image(systemName: AppSymbol.search)
-                                .foregroundStyle(.secondary)
-                                .frame(width: 20)
-                            Text(suggestion)
-                                .foregroundStyle(.primary)
-                            Spacer()
-                            Button {
-                                iPocketTubeHaptics.shared.perform(.searchSuggestionSelection)
-                                vm.query = suggestion
-                            } label: {
-                                Image(systemName: "arrow.up.left")
-                                    .foregroundStyle(.secondary)
-                                    .font(.caption)
-                            }
-                            .buttonStyle(.plain)
-                        }
-                        .contentShape(Rectangle())
-                    }
-                        .buttonStyle(.plain)
-                    }
-                }
-            }
-        }
-        .scrollContentBackground(.hidden)
-        .listStyle(.plain)
-        .accessibilityIdentifier("search.suggestionsContainer")
-        // Tapping empty list space (outside a row) must dismiss the keyboard.
-        // Task #202: the resultsView and noResultsView already had this gesture
-        // but suggestionsListView (shown while keyboard is open) was missing it.
-        // .contentShape(Rectangle()) makes the transparent empty space tappable.
-        .contentShape(Rectangle())
-        .onTapGesture { isSearchFocused = false }
-    }
-
-    private var noResultsView: some View {
-        VStack(spacing: 16) {
-            Image(systemName: AppSymbol.questionCircle)
-                .font(.system(size: 60))
-                .foregroundStyle(.secondary)
-            Text("Ничего не найдено: \(vm.activeQuery ?? vm.query)")
-                .font(.headline)
-                .foregroundStyle(.secondary)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .padding()
-        .contentShape(Rectangle())
-        .onTapGesture { isSearchFocused = false }
-    }
 }
 
-// MARK: - FilterChip
-
-private struct FilterChip: View {
-    let label: LocalizedStringKey
-    let onRemove: () -> Void
-
-    var body: some View {
-        HStack(spacing: 4) {
-            Text(label)
-                .font(.caption)
-            Button(action: onRemove) {
-                Image(systemName: AppSymbol.xmark)
-                    .font(.caption2)
-            }
-        }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 5)
-        .background(.tint.opacity(0.15), in: Capsule())
-        .foregroundStyle(.tint)
-    }
-}
-
-// MARK: - SearchFilterSheet
-
-struct SearchFilterSheet: View {
-    @Environment(SettingsStore.self) private var store
-    let current: SearchFilter
-    let onApply: (SearchFilter) -> Void
-
-    @State private var draft: SearchFilter
-    @Environment(\.dismiss) private var dismiss
-
-    init(current: SearchFilter, onApply: @escaping (SearchFilter) -> Void) {
-        self.current = current
-        self.onApply = onApply
-        _draft = State(initialValue: current)
-    }
-
-    var body: some View {
-        NavigationStack {
-            Form {
-                Section("Сортировать по") {
-                    Picker("Сортировка", selection: $draft.sortOrder) {
-                        ForEach(SearchFilter.SortOrder.allCases, id: \.self) { order in
-                            Text(LocalizedStringKey(order.label)).tag(order)
-                        }
-                    }
-                    .pickerStyle(.inline)
-                    .labelsHidden()
-                    .onChange(of: draft.sortOrder) { _, _ in
-                        iPocketTubeHaptics.shared.perform(.filterChange)
-                    }
-                }
-
-                Section("Дата публикации") {
-                    Picker("Дата публикации", selection: $draft.uploadDate) {
-                        ForEach(SearchFilter.UploadDate.allCases, id: \.self) { date in
-                            Text(LocalizedStringKey(date.label)).tag(date)
-                        }
-                    }
-                    .pickerStyle(.inline)
-                    .labelsHidden()
-                    .onChange(of: draft.uploadDate) { _, _ in
-                        iPocketTubeHaptics.shared.perform(.filterChange)
-                    }
-                }
-
-                Section(String(localized: "search.filter.type", bundle: .module)) {
-                    Picker(String(localized: "search.filter.type", bundle: .module), selection: $draft.type) {
-                        ForEach(SearchFilter.VideoType.allCases, id: \.self) { type in
-                            Text(LocalizedStringKey(type.label)).tag(type)
-                        }
-                    }
-                    .pickerStyle(.inline)
-                    .labelsHidden()
-                    .onChange(of: draft.type) { _, _ in
-                        iPocketTubeHaptics.shared.perform(.filterChange)
-                    }
-                }
-
-                Section("Длительность") {
-                    Picker("Длительность", selection: $draft.duration) {
-                        ForEach(SearchFilter.Duration.allCases, id: \.self) { dur in
-                            Text(LocalizedStringKey(dur.label)).tag(dur)
-                        }
-                    }
-                    .pickerStyle(.inline)
-                    .labelsHidden()
-                    .onChange(of: draft.duration) { _, _ in
-                        iPocketTubeHaptics.shared.perform(.filterChange)
-                    }
-                }
-            }
-            .navigationTitle("Фильтры поиска")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Отмена") {
-                        iPocketTubeHaptics.shared.perform(.primaryAction)
-                        dismiss()
-                    }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Применить") {
-                        iPocketTubeHaptics.shared.perform(.filterApply)
-                        onApply(draft)
-                        dismiss()
-                    }
-                }
-                ToolbarItem(placement: .bottomBar) {
-                    Button("Сбросить") {
-                        iPocketTubeHaptics.shared.perform(.settingsReset)
-                        draft = .default
-                    }
-                        .disabled(draft.isDefault)
-                }
-            }
-        }
-        .presentationDetents([.medium, .large])
-        .accessibilityIdentifier("search.filterSheet")
-    }
-}
 #endif

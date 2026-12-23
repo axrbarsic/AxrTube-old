@@ -73,19 +73,16 @@ struct YTChannelHeader: View {
         defer { isChanging = false }
         message = nil
         let target = !subscribed
-        if auth.isSignedIn {
-            do {
-                if target { try await api.subscribe(channelId: channel.id) } else { try await api.unsubscribe(channelId: channel.id) }
-                isSubscribed = target
-            } catch {
-                message = "Не удалось изменить подписку"
-            }
-        } else if target {
-            await LocalSubscriptionStore.shared.follow(LocalChannel(id: channel.id, title: channel.title, thumbnailURL: channel.thumbnailURL))
-            isFollowedLocally = true
-        } else {
-            await LocalSubscriptionStore.shared.unfollow(channelId: channel.id)
-            isFollowedLocally = false
+        let signedIn = auth.isSignedIn
+        do {
+            try await ChannelSubscriptionService(api: api).setSubscribed(
+                target,
+                to: LocalChannel(id: channel.id, title: channel.title, thumbnailURL: channel.thumbnailURL),
+                signedIn: signedIn
+            )
+            if signedIn { isSubscribed = target } else { isFollowedLocally = target }
+        } catch {
+            message = "Не удалось изменить подписку"
         }
     }
 }

@@ -1,9 +1,6 @@
 import Foundation
 import os
 import Network
-#if canImport(FoundationNetworking)
-import FoundationNetworking
-#endif
 
 private let tubeLog = Logger(subsystem: appSubsystem, category: "InnerTube")
 

@@ -56,8 +56,8 @@ struct FullScreenPlayerLayerView: UIViewRepresentable {
 /// PiP starts or stops, and implements the restore callback required for a
 /// smooth transition back to full-screen without rebuffering.
 final class PiPDelegate: NSObject, AVPictureInPictureControllerDelegate {
-    private let onActiveChange: (Bool) -> Void
-    private let onDidStart: (() -> Void)?
+    let onActiveChange: (Bool) -> Void
+    let onDidStart: (() -> Void)?
 
     init(onActiveChange: @escaping (Bool) -> Void, onDidStart: (() -> Void)? = nil) {
         self.onActiveChange = onActiveChange

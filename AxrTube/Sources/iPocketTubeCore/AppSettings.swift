@@ -28,11 +28,6 @@ public struct AppSettings: Codable {
     /// Mirrors Android's `PlayerData.controlsHideTimeoutMs`. Default: 4.
     public var controlsHideTimeout: Int
 
-    /// Whether the video should fill the screen (cropping sides) or fit within bounds.
-    public enum VideoGravityMode: String, Codable, CaseIterable, Sendable {
-        case fit  = "fit"   // resizeAspect — letterbox/pillarbox
-        case fill = "fill"  // resizeAspectFill — crops to fill
-    }
     public var videoGravityMode: VideoGravityMode
 
     /// When `true`, the current video replays from the start instead of advancing.
@@ -79,75 +74,15 @@ public struct AppSettings: Codable {
     /// Remove a saved video from the phone once it is watched.
     public var deleteSavedAfterWatching: Bool
 
-    public enum DataSaverMode: String, Codable, CaseIterable, Sendable {
-        case off, cellular, always
-
-        public var displayName: String {
-            switch self {
-            case .off: "Выкл"
-            case .cellular: "На мобильной сети"
-            case .always: "Всегда"
-            }
-        }
-    }
-
-    public enum Appearance: String, Codable, CaseIterable, Sendable {
-        // Keep "system" decodable for older installs and share extensions.
-        case system, dark, light, matrix
-
-        public static let phoneChoices: [Self] = [.light, .dark, .matrix]
-
-        /// An explicit choice is never replaced by a subsequent system change.
-        public func resolvedPhoneAppearance(systemScheme: ColorScheme) -> Self {
-            guard self == .system else { return self }
-            return systemScheme == .dark ? .dark : .light
-        }
-
-        public var colorScheme: ColorScheme? {
-            switch self {
-            case .system: nil
-            case .dark, .matrix: .dark
-            case .light: .light
-            }
-        }
-
-        public var displayName: String {
-            switch self {
-            case .system: "Как на устройстве"
-            case .dark: "Тёмная тема"
-            case .light: "Светлая тема"
-            case .matrix: "Матрица"
-            }
-        }
-    }
     /// Ordered list of section types visible in the sidebar/tab bar.
     /// When empty, all default sections are shown.
     public var enabledSections: [BrowseSection.SectionType]
 
     // MARK: General
 
-    /// Controls whether watch history is recorded locally and fetched from YouTube.
-    /// Mirrors Android's `GeneralData.historyEnabled`.
-    public enum HistoryState: String, Codable, CaseIterable, Sendable {
-        /// Default — history is fetched from YouTube and local positions are saved.
-        case enabled  = "enabled"
-        /// History section shows nothing and local watch positions are not saved.
-        case disabled = "disabled"
-    }
     public var historyState: HistoryState
 
     // MARK: SponsorBlock
-
-    /// Per-segment action that controls how each SponsorBlock category is handled.
-    /// Mirrors Android's per-category action setting in `SponsorBlockData`.
-    public enum SponsorBlockAction: String, Codable, CaseIterable, Sendable {
-        /// Automatically skip the segment without user interaction.
-        case skip      = "skip"
-        /// Show a dismissible toast and let the user manually skip.
-        case showToast = "showToast"
-        /// Take no action — segment plays through normally.
-        case nothing   = "nothing"
-    }
 
     public var sponsorBlockEnabled: Bool
     /// Per-category action. Categories absent from this dict are treated as `.nothing`.
@@ -192,11 +127,6 @@ public struct AppSettings: Codable {
     public var audioOnlyMode: Bool
 
     // MARK: Offline collection
-    public enum OfflineAutoSaveMode: String, Codable, CaseIterable, Sendable {
-        case off
-        case audio
-        case video
-    }
     /// Automatic internal saving starts once playback begins. Disabled by default.
     public var offlineAutoSaveMode: OfflineAutoSaveMode
     /// Hard collection ceiling in MiB. New saves fail clearly instead of silently
@@ -208,11 +138,6 @@ public struct AppSettings: Codable {
     /// choose the smallest natively playable representation to minimize startup
     /// bytes and make progress on very slow links.
     public var lowBandwidthAudioMode: Bool
-
-    // MARK: Codec preference
-    /// When `true`, restricts adaptive video format selection to H.264 (`avc1`) only.
-    /// Mirrors Android's `limitVideoCodec("avc1")` opt-in for devices with VP9/AV1
-    /// decoder issues. Defaults to `false` (all codecs allowed).
 
     // MARK: iCloud sync
     /// When `true`, local user data (subscriptions, RSS feeds, video state, queue) is
@@ -240,128 +165,6 @@ public struct AppSettings: Codable {
 
     /// Canonical ordered list of selectable seek-interval values (seconds) — used by Stepper on iOS and Picker on tvOS.
     public static let availableSeekOptions: [Int] = [5, 10, 15, 20, 30, 45, 60]
-
-    public enum VideoQuality: String, Codable, CaseIterable, Sendable {
-        case auto  = "auto"
-        case q2160 = "2160p"
-        case q1440 = "1440p"
-        case q1080 = "1080p"
-        case q720  = "720p"
-        case q480  = "480p"
-        case q360  = "360p"
-        case q240  = "240p"
-        case q144  = "144p"
-
-        /// The maximum pixel height corresponding to this quality level.
-        /// Returns `nil` for `.auto` (no cap).
-        public var maxHeight: Int? {
-            switch self {
-            case .auto:  return nil
-            case .q144:  return 144
-            case .q240:  return 240
-            case .q360:  return 360
-            case .q480:  return 480
-            case .q720:  return 720
-            case .q1080: return 1080
-            case .q1440: return 1440
-            case .q2160: return 2160
-            }
-        }
-
-        /// Returns the `VideoQuality` matching an exact pixel height, or `nil` if none matches.
-        public static func from(height: Int) -> VideoQuality? {
-            allCases.first { $0.maxHeight == height }
-        }
-    }
-
-    /// Complete user-facing visual themes. Light/dark is an implementation
-    /// detail of each design rather than a second, conflicting preference.
-    public enum ThemeName: String, Codable, CaseIterable, Sendable {
-        case matrix            = "Matrix"
-        case monochrome        = "Monochrome"
-        case timeline          = "Timeline"
-        case colorWashDark     = "ColorWashDark"
-        case colorWashLight    = "ColorWashLight"
-        case spatialDeck       = "SpatialDeck"
-        case livingPoster      = "LivingPoster"
-        case signalMap         = "SignalMap"
-        case prismRooms        = "PrismRooms"
-
-        public var colorScheme: ColorScheme? {
-            switch self {
-            case .matrix, .colorWashDark, .spatialDeck, .livingPoster, .prismRooms:
-                return .dark
-            case .monochrome, .timeline, .colorWashLight, .signalMap:
-                return .light
-            }
-        }
-
-        public var displayName: String {
-            switch self {
-            case .matrix:         return "Матрица"
-            case .monochrome:     return "Монохром"
-            case .timeline:       return "Хронология"
-            case .colorWashDark:  return "Сияние, ночь"
-            case .colorWashLight: return "Сияние, день"
-            case .spatialDeck:    return "Орбита"
-            case .livingPoster:   return "Живой постер"
-            case .signalMap:      return "Сигнал"
-            case .prismRooms:     return "Призма"
-            }
-        }
-
-        public var displaySummary: String {
-            switch self {
-            case .matrix:         return "Чёрный фон и мягко-зелёные монохромные превью"
-            case .monochrome:     return "Светлая типографическая лента с зелёным оттенком"
-            case .timeline:       return "Публикации выстроены по времени"
-            case .colorWashDark:  return "Тёмный фон подхватывает цвета каждого ролика"
-            case .colorWashLight: return "Светлый фон подхватывает цвета каждого ролика"
-            case .spatialDeck:    return "Объёмная лента с холодным неоновым светом"
-            case .livingPoster:   return "Видео превращаются в крупные кинопостеры"
-            case .signalMap:      return "Смелая информационная карта с цветовыми метками"
-            case .prismRooms:     return "Насыщенные стеклянные блоки и спектральный свет"
-            }
-        }
-
-        public var usesMonochromeThumbnails: Bool {
-            self == .matrix || self == .monochrome
-        }
-
-        public var usesTimelineLayout: Bool { self == .timeline }
-
-        public var usesColorWash: Bool {
-            self == .colorWashDark || self == .colorWashLight
-        }
-
-        public var usesSpatialDeckLayout: Bool { self == .spatialDeck }
-        public var usesPosterLayout: Bool { self == .livingPoster }
-        public var usesSignalMapLayout: Bool { self == .signalMap }
-        public var usesPrismLayout: Bool { self == .prismRooms }
-
-        /// Reads both the new themes and the retired System/Light/Dark values.
-        /// This keeps every other persisted setting intact during the replacement.
-        public static func migrated(rawValue: String) -> Self? {
-            if let current = Self(rawValue: rawValue) { return current }
-            switch rawValue {
-            case "Dark":   return .matrix
-            case "Light":  return .colorWashLight
-            case "System": return .matrix
-            default:       return nil
-            }
-        }
-
-        public init(from decoder: Decoder) throws {
-            let container = try decoder.singleValueContainer()
-            let rawValue = try container.decode(String.self)
-            self = Self.migrated(rawValue: rawValue) ?? .matrix
-        }
-
-        public func encode(to encoder: Encoder) throws {
-            var container = encoder.singleValueContainer()
-            try container.encode(rawValue)
-        }
-    }
 
     // MARK: Defaults
 
@@ -441,133 +244,3 @@ public struct AppSettings: Codable {
 //  - New fields get their default value when absent from old JSON (forward compatibility).
 //  - Renamed/type-changed fields fall back to defaults rather than wiping everything.
 //  - settingsVersion = 0 in old JSON signals a pre-migration store for future use.
-
-private extension KeyedDecodingContainer {
-    /// Decodes T if the key exists and the value is the right type; returns `defaultValue`
-    /// for absent keys, null values, or type mismatches — never throws.
-    func safeDecode<T: Decodable>(_ type: T.Type, forKey key: Key, default defaultValue: T) -> T {
-        (try? decodeIfPresent(T.self, forKey: key)) ?? defaultValue
-    }
-}
-
-extension AppSettings {
-    // Explicit CodingKeys keep JSON key names stable even if Swift property names change.
-    enum CodingKeys: String, CodingKey {
-        case settingsVersion
-        case preferredQuality
-        case playbackSpeed
-        case autoplayEnabled
-        case subtitlesLanguage
-        case backgroundPlaybackEnabled
-        case airPlayMixesWithOtherAudio
-        case landscapeAlwaysPlay
-        case pipEnabled
-        case miniPlayerEnabled
-        case seekBackSeconds
-        case seekForwardSeconds
-        case controlsHideTimeout
-        case videoGravityMode
-        case loopEnabled
-        case shuffleEnabled
-        case queueShuffleEnabled
-        case defaultSection
-        case compactThumbnails
-        case compactSearchCards
-        case compactMediaLibraryCards
-        case oscilloscopeEnabled
-        case hideShorts
-        case hideLiveShorts
-        case hideVideoPremieres
-        case perDeviceRecommendationsEnabled
-        case themeName
-        case appearance
-        case prefetchUpNextEnabled
-        case dataSaver
-        case combatMode
-        case watchLaterAutoDownload
-        case deleteSavedAfterWatching
-        case enabledSections
-        case historyState
-        case sponsorBlockEnabled
-        case sponsorBlockActions
-        case sponsorBlockMinSegmentDuration
-        case sponsorBlockExcludedChannels
-        case blockedChannels
-        case preferredAudioLanguage
-        case preferredCaptionLanguage
-        case deArrowEnabled
-        case audioOnlyMode
-        case offlineAutoSaveMode
-        case offlineStorageLimitMB
-        case downloadsWiFiOnly
-        case lowBandwidthAudioMode
-        case iCloudSyncEnabled
-        case experimentalEDRPressGlowEnabled
-        case dynamicIslandMode
-    }
-
-    public init(from decoder: Decoder) throws {
-        let d = AppSettings()   // defaults for any missing/mismatched field
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        settingsVersion              = c.safeDecode(Int.self,               forKey: .settingsVersion,              default: 0)
-        preferredQuality             = c.safeDecode(VideoQuality.self,      forKey: .preferredQuality,             default: d.preferredQuality)
-        playbackSpeed                = c.safeDecode(Double.self,            forKey: .playbackSpeed,                default: d.playbackSpeed)
-        autoplayEnabled              = c.safeDecode(Bool.self,              forKey: .autoplayEnabled,              default: d.autoplayEnabled)
-        subtitlesLanguage            = c.safeDecode(String?.self,           forKey: .subtitlesLanguage,            default: d.subtitlesLanguage)
-        backgroundPlaybackEnabled    = c.safeDecode(Bool.self,              forKey: .backgroundPlaybackEnabled,    default: d.backgroundPlaybackEnabled)
-        airPlayMixesWithOtherAudio   = c.safeDecode(Bool.self,              forKey: .airPlayMixesWithOtherAudio,   default: d.airPlayMixesWithOtherAudio)
-        landscapeAlwaysPlay          = c.safeDecode(Bool.self,              forKey: .landscapeAlwaysPlay,          default: d.landscapeAlwaysPlay)
-        pipEnabled                   = c.safeDecode(Bool.self,              forKey: .pipEnabled,                   default: d.pipEnabled)
-        miniPlayerEnabled            = c.safeDecode(Bool.self,              forKey: .miniPlayerEnabled,            default: d.miniPlayerEnabled)
-        seekBackSeconds              = c.safeDecode(Int.self,               forKey: .seekBackSeconds,              default: d.seekBackSeconds)
-        seekForwardSeconds           = c.safeDecode(Int.self,               forKey: .seekForwardSeconds,           default: d.seekForwardSeconds)
-        controlsHideTimeout          = c.safeDecode(Int.self,               forKey: .controlsHideTimeout,         default: d.controlsHideTimeout)
-        videoGravityMode             = c.safeDecode(VideoGravityMode.self,  forKey: .videoGravityMode,             default: d.videoGravityMode)
-        loopEnabled                  = c.safeDecode(Bool.self,              forKey: .loopEnabled,                  default: d.loopEnabled)
-        shuffleEnabled               = c.safeDecode(Bool.self,              forKey: .shuffleEnabled,               default: d.shuffleEnabled)
-        queueShuffleEnabled          = c.safeDecode(Bool.self,              forKey: .queueShuffleEnabled,          default: d.queueShuffleEnabled)
-        defaultSection               = c.safeDecode(String.self,            forKey: .defaultSection,               default: d.defaultSection)
-        compactThumbnails            = c.safeDecode(Bool.self,              forKey: .compactThumbnails,            default: d.compactThumbnails)
-        compactSearchCards           = c.safeDecode(Bool.self,              forKey: .compactSearchCards,           default: d.compactSearchCards)
-        compactMediaLibraryCards     = c.safeDecode(Bool.self,              forKey: .compactMediaLibraryCards,     default: d.compactMediaLibraryCards)
-        oscilloscopeEnabled = c.safeDecode(Bool.self, forKey: .oscilloscopeEnabled, default: false)
-        hideShorts                   = c.safeDecode(Bool.self,              forKey: .hideShorts,                   default: d.hideShorts)
-        hideLiveShorts               = c.safeDecode(Bool.self,              forKey: .hideLiveShorts,               default: d.hideLiveShorts)
-        hideVideoPremieres           = c.safeDecode(Bool.self,              forKey: .hideVideoPremieres,           default: d.hideVideoPremieres)
-        perDeviceRecommendationsEnabled = c.safeDecode(Bool.self,           forKey: .perDeviceRecommendationsEnabled, default: d.perDeviceRecommendationsEnabled)
-        themeName                    = c.safeDecode(ThemeName.self,         forKey: .themeName,                    default: d.themeName)
-        appearance                   = c.safeDecode(Appearance.self,        forKey: .appearance,                   default: d.appearance)
-        prefetchUpNextEnabled        = c.safeDecode(Bool.self, forKey: .prefetchUpNextEnabled, default: d.prefetchUpNextEnabled)
-        // iOS: the old «Только аудио» toggle only hid the picture; it becomes
-        // the real audio-only mode («Экономия трафика: Всегда»).
-        let legacyAudioOnly = c.safeDecode(Bool.self, forKey: .audioOnlyMode, default: d.audioOnlyMode)
-        #if os(iOS)
-        let migrateAudioOnly = legacyAudioOnly && !c.contains(.dataSaver)
-        #else
-        let migrateAudioOnly = false
-        #endif
-        dataSaver = migrateAudioOnly ? .always
-            : c.safeDecode(DataSaverMode.self, forKey: .dataSaver, default: d.dataSaver)
-        combatMode = c.safeDecode(Bool.self, forKey: .combatMode, default: false)
-        enabledSections              = c.safeDecode([BrowseSection.SectionType].self, forKey: .enabledSections,   default: d.enabledSections)
-        historyState                 = c.safeDecode(HistoryState.self,      forKey: .historyState,                 default: d.historyState)
-        sponsorBlockEnabled          = c.safeDecode(Bool.self,              forKey: .sponsorBlockEnabled,          default: d.sponsorBlockEnabled)
-        sponsorBlockActions          = c.safeDecode([SponsorSegment.Category: SponsorBlockAction].self, forKey: .sponsorBlockActions, default: d.sponsorBlockActions)
-        sponsorBlockMinSegmentDuration = c.safeDecode(Double.self,          forKey: .sponsorBlockMinSegmentDuration, default: d.sponsorBlockMinSegmentDuration)
-        sponsorBlockExcludedChannels = c.safeDecode([String: String].self,  forKey: .sponsorBlockExcludedChannels, default: d.sponsorBlockExcludedChannels)
-        blockedChannels              = c.safeDecode([String: String].self,  forKey: .blockedChannels,              default: d.blockedChannels)
-        preferredAudioLanguage       = c.safeDecode(String?.self,           forKey: .preferredAudioLanguage,       default: d.preferredAudioLanguage)
-        preferredCaptionLanguage     = c.safeDecode(String?.self,           forKey: .preferredCaptionLanguage,     default: d.preferredCaptionLanguage)
-        deArrowEnabled               = c.safeDecode(Bool.self,              forKey: .deArrowEnabled,               default: d.deArrowEnabled)
-        audioOnlyMode                = migrateAudioOnly ? false : legacyAudioOnly
-        watchLaterAutoDownload       = c.safeDecode(Bool.self, forKey: .watchLaterAutoDownload, default: d.watchLaterAutoDownload)
-        deleteSavedAfterWatching     = c.safeDecode(Bool.self, forKey: .deleteSavedAfterWatching, default: d.deleteSavedAfterWatching)
-        offlineAutoSaveMode          = c.safeDecode(OfflineAutoSaveMode.self, forKey: .offlineAutoSaveMode,       default: d.offlineAutoSaveMode)
-        offlineStorageLimitMB        = c.safeDecode(Int.self,               forKey: .offlineStorageLimitMB,        default: d.offlineStorageLimitMB)
-        downloadsWiFiOnly            = c.safeDecode(Bool.self,              forKey: .downloadsWiFiOnly,            default: d.downloadsWiFiOnly)
-        lowBandwidthAudioMode         = c.safeDecode(Bool.self,              forKey: .lowBandwidthAudioMode,         default: d.lowBandwidthAudioMode)
-        iCloudSyncEnabled            = c.safeDecode(Bool.self,              forKey: .iCloudSyncEnabled,            default: d.iCloudSyncEnabled)
-        experimentalEDRPressGlowEnabled = c.safeDecode(Bool.self,           forKey: .experimentalEDRPressGlowEnabled, default: d.experimentalEDRPressGlowEnabled)
-        dynamicIslandMode             = c.safeDecode(PlaybackLiveActivityMode.self, forKey: .dynamicIslandMode, default: d.dynamicIslandMode)
-    }
-}

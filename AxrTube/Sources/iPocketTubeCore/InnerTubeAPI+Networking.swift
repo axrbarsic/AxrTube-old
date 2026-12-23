@@ -1,9 +1,6 @@
 import Foundation
 import CryptoKit
 import os
-#if canImport(FoundationNetworking)
-import FoundationNetworking
-#endif
 
 private let tubeLog = Logger(subsystem: appSubsystem, category: "InnerTube")
 

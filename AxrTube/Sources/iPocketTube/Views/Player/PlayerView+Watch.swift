@@ -136,15 +136,7 @@ extension PlayerView {
                     vm.toastMessage = "Удалено из сохранённого"
                 },
                 saveToWatchLater: {
-                    let api = vm.api
-                    Task {
-                        do {
-                            try await api.addToWatchLater(videoId: current.id)
-                            vm.toastMessage = "Сохранено в «Смотреть позже»"
-                        } catch {
-                            vm.toastMessage = "Не удалось сохранить видео"
-                        }
-                    }
+                    Task { await vm.addToWatchLater(current) }
                 },
                 transcript: { showTranscript = true },
                 description: { showDescriptionSheet = true },

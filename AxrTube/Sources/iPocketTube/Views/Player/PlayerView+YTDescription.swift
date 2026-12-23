@@ -65,7 +65,7 @@ extension PlayerView {
         .frame(maxWidth: .infinity)
     }
 
-    private var chapters: some View {
+    var chapters: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("Главы").font(.system(size: 16, weight: .bold))
             ScrollView(.horizontal, showsIndicators: false) {

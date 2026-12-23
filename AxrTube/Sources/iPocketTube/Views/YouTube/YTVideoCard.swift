@@ -188,11 +188,7 @@ struct YTCardAvatar: View {
         .buttonStyle(.plain)
         .accessibilityLabel(video.channelTitle)
         .task(id: video.channelId) {
-            guard PlaybackPolicy.current.allows(.artwork), video.channelAvatarURL == nil, let id = video.channelId, !id.isEmpty, !id.hasPrefix("@") else { return }
-            let api = api
-            url = await ChannelAvatarCache.shared.avatar(for: id) {
-                try? await api.fetchChannelThumbnailURL(channelId: id)
-            }
+            url = await ChannelAvatarCache.shared.avatar(for: video, api: api)
         }
     }
 }

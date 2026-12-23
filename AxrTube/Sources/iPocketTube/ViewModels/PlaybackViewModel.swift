@@ -64,48 +64,6 @@ public final class PlaybackViewModel {
 
     // MARK: - Forwarding computed properties (views unchanged)
 
-    public internal(set) var availableFormats: [VideoFormat] {
-        get { qualityManager.availableFormats }
-        set { qualityManager.availableFormats = newValue }
-    }
-    public internal(set) var selectedFormat: VideoFormat? {
-        get { qualityManager.selectedFormat }
-        set { qualityManager.selectedFormat = newValue }
-    }
-
-    /// The quality label last chosen by the user — persists even after CDN failure
-    /// clears `selectedFormat`. Use this for UI labels that should show user intent.
-    public var pendingQualityLabel: String {
-        qualityManager.pendingQualityLabel
-    }
-    public internal(set) var sponsorSegments: [SponsorSegment] {
-        get { sponsorBlockManager.sponsorSegments }
-        set { sponsorBlockManager.sponsorSegments = newValue }
-    }
-    public internal(set) var currentToastSegment: SponsorSegment? {
-        get { sponsorBlockManager.currentToastSegment }
-        set { sponsorBlockManager.currentToastSegment = newValue }
-    }
-    public internal(set) var availableCaptions: [CaptionTrack] {
-        get { captionsManager.availableCaptions }
-        set { captionsManager.availableCaptions = newValue }
-    }
-    public internal(set) var selectedCaption: CaptionTrack? {
-        get { captionsManager.selectedCaption }
-        set { captionsManager.selectedCaption = newValue }
-    }
-    public internal(set) var currentCaptionCue: CaptionCue? {
-        get { captionsManager.currentCaptionCue }
-        set { captionsManager.currentCaptionCue = newValue }
-    }
-    public internal(set) var availableAudioTracks: [AudioTrack] {
-        get { audioManager.availableAudioTracks }
-        set { audioManager.availableAudioTracks = newValue }
-    }
-    public internal(set) var selectedAudioTrack: AudioTrack? {
-        get { audioManager.selectedAudioTrack }
-        set { audioManager.selectedAudioTrack = newValue }
-    }
     /// Short message displayed by `ToastModifier` in the player; cleared automatically after 2 s.
     public var toastMessage: String? = nil
     public internal(set) var relatedVideos: [Video] = []
@@ -124,9 +82,6 @@ public final class PlaybackViewModel {
     public var isLandscape: Bool = false
     let likeDislike: LikeDislikeController
     let comments: CommentsController
-    public var likeStatus: LikeStatus { likeDislike.likeStatus }
-    public func like() { likeDislike.like(videoId: currentVideo?.id) }
-    public func dislike() { likeDislike.dislike(videoId: currentVideo?.id) }
     public internal(set) var statsForNerdsVisible: Bool = false
     public internal(set) var statsSnapshot: StatsForNerdsSnapshot = .empty
     /// End-screen cards to overlay during the final seconds of the video.
@@ -144,7 +99,6 @@ public final class PlaybackViewModel {
     /// Used by `toggleAudioOnlyLive` to decide whether to reload HLS on turn-off.
     var audioOnlyItemActive: Bool = false
 
-    // MARK: - Captions (forwarded to CaptionsManager)
     // MARK: - Audio tracks (forwarded to AudioTrackManager)
 
     /// True while the user is dragging the progress slider.
@@ -157,33 +111,6 @@ public final class PlaybackViewModel {
     public internal(set) var wasPlayingBeforeSuspend: Bool = false
     /// Position tracked during a scrub drag; committed to AVPlayer on release.
     public internal(set) var scrubTime: TimeInterval = 0
-
-    /// The chapter whose start time is closest-but-not-greater-than `currentTime`.
-    /// Nil when no chapters are available or the video hasn't started.
-    public var currentChapter: Chapter? {
-        guard !chapters.isEmpty else { return nil }
-        return chapters.last(where: { $0.startTime <= currentTime })
-    }
-
-    /// True when there is a chapter ahead of the current playhead position.
-    public var hasNextChapter: Bool {
-        chapters.contains { $0.startTime > currentTime }
-    }
-
-    /// True when the playhead can be moved backward to a chapter boundary —
-    /// either to the start of the current chapter (if >3 s in) or to the previous one.
-    public var hasPreviousChapter: Bool {
-        guard let current = currentChapter else { return false }
-        if currentTime - current.startTime > 3 { return true }
-        return chapters.contains { $0.startTime < current.startTime }
-    }
-
-    /// True when at least one VIDEO end card is within its display window at the current playhead.
-    /// Used by `PlayerView` to suppress swipe-overlay tap-to-toggle-controls so taps land on cards.
-    public var hasVisibleEndCards: Bool {
-        let ms = Int(currentTime * 1000)
-        return endCards.contains { $0.style == .video && $0.videoId != nil && ms >= $0.startMs && ms <= $0.endMs }
-    }
 
     // MARK: - History
 
@@ -222,15 +149,6 @@ public final class PlaybackViewModel {
     var timeToPlayMs: Int = 0
     /// Elapsed ms from `load()` to the quality-ramp task firing (~readyToPlay + 800 ms). 0 = not yet measured.
     var timeToHighQualityMs: Int = 0
-    /// Cache hit/miss summary set at load time (e.g. "pi:HIT").
-    var cacheStatusSummary: String = ""
-    /// Set after a Cannot-Decode failure on the Auto HLS master — forwarded to qualityManager.
-    var hasAppliedH264Cap: Bool {
-        get { qualityManager.hasAppliedH264Cap }
-        set { qualityManager.hasAppliedH264Cap = newValue }
-    }
-    /// True while a SponsorBlock auto-skip seek is in-flight — forwarded to sponsorBlockManager.
-    var isSkippingSegment: Bool { sponsorBlockManager.isSkippingSegment }
     var itemObserverTask: Task<Void, Never>?
     @ObservationIgnored nonisolated(unsafe) var itemLifecycleTask: Task<Void, Never>?
     @ObservationIgnored nonisolated(unsafe) var playbackProgressTask: Task<Void, Never>?
@@ -291,57 +209,17 @@ public final class PlaybackViewModel {
     /// Keeps the stream amplitude source alive (the registry holds it weakly).
     @ObservationIgnored var streamAudioScope: StreamAudioScope?
     #endif
-    var qualityTask: Task<Void, Never>? {
-        get { qualityManager.qualityTask }
-        set { qualityManager.qualityTask = newValue }
-    }
     @ObservationIgnored let route: RouteController
     @ObservationIgnored nonisolated(unsafe) var airPlayResumePositionTask: Task<Void, Never>?
     @ObservationIgnored var airPlayVODTimeline = AirPlayVODTimeline()
-    /// True from when a quality-change replaceCurrentItem fires until readyToPlay is
-    /// handled. The time observer skips currentTime updates during this window so the
-    /// UI position is preserved and any user seek during transition is not lost.
-    var isQualityChangePending: Bool = false
-    var hlsVariantURLs: [Int: URL] {
-        get { qualityManager.hlsVariantURLs }
-        set { qualityManager.hlsVariantURLs = newValue }
-    }
     var controlsTimer: Task<Void, Never>?
     let sleepTimer = SleepTimerController()
-    /// Remaining minutes on the sleep timer (nil = off). Observable so PlayerView can show it.
-    public var sleepTimerMinutes: Int? { sleepTimer.sleepTimerMinutes }
-    public func setSleepTimer(minutes: Int?) {
-        sleepTimer.setSleepTimer(minutes: minutes) { [weak self] in
-            self?.pausePlayback(reason: "sleep timer")
-        }
-    }
-    /// Available sleep timer durations in minutes.
-    public static let sleepTimerOptions: [Int] = [15, 30, 45, 60]
     /// Position to seek to once the AVPlayerItem is ready.
     var savedPositionToRestore: TimeInterval? = nil
     /// Manages watch-history state: position saving, playback-started ping,
     /// and watchtime segment reporting. See WatchtimeTracker.
     var tracker: WatchtimeTracker
 
-    // AVMediaSelectionGroup (forwarded to AudioTrackManager)
-    @ObservationIgnored nonisolated var audioSelectionGroup: AVMediaSelectionGroup? {
-        get { audioManager.audioSelectionGroup }
-        set { audioManager.audioSelectionGroup = newValue }
-    }
-    @ObservationIgnored var audioOptionsByID: [String: AVMediaSelectionOption] {
-        get { audioManager.audioOptionsByID }
-        set { audioManager.audioOptionsByID = newValue }
-    }
-
-    // Caption cues (forwarded to CaptionsManager)
-    var captionCues: [CaptionCue] {
-        get { captionsManager.captionCues }
-        set { captionsManager.captionCues = newValue }
-    }
-    @ObservationIgnored var captionFetchTask: Task<Void, Never>? {
-        get { captionsManager.captionFetchTask }
-        set { captionsManager.captionFetchTask = newValue }
-    }
     /// Pending transport target, independent of the last periodic AVPlayer sample.
     @ObservationIgnored var pendingSeekTarget: TimeInterval?
     @ObservationIgnored var seekSequence: UInt = 0
@@ -489,6 +367,14 @@ public final class PlaybackViewModel {
         airPlayResumePositionTask?.cancel()
     }
 
+    /// Cache hit/miss summary set at load time (e.g. "pi:HIT").
+    var cacheStatusSummary: String = ""
+
+    /// True from when a quality-change replaceCurrentItem fires until readyToPlay is
+    /// handled. The time observer skips currentTime updates during this window so the
+    /// UI position is preserved and any user seek during transition is not lost.
+    var isQualityChangePending: Bool = false
+
     // MARK: - Load video
 
     /// The ID of the video currently loaded (or being loaded). Exposed so PlayerView
@@ -496,168 +382,4 @@ public final class PlaybackViewModel {
     /// temporarily covers the player) and skip unnecessary reloads.
     public var currentVideoId: String? { currentVideo?.id }
 
-    public func updateSettings(_ newSettings: AppSettings) {
-        let switching = settings.policy != newSettings.policy
-        let streamModeChanged = settings.audioOnlyMode != newSettings.audioOnlyMode
-            || settings.dataSaver != newSettings.dataSaver
-        settings = newSettings
-        // Звук на AirPlay отдаёт сам iPhone: приёмнику кэш телефона недоступен.
-        let external = newSettings.policy.allowsVideo
-        if player.allowsExternalPlayback != external { player.allowsExternalPlayback = external }
-        if switching {
-            combatRecovery.reset()
-            combatHeadTask?.cancel()
-            upNextPrefetchedFor = nil
-            if let video = currentVideo, parkedVideoId == nil, !videoEnded,
-               player.currentItem != nil || isLoading || error != nil {
-                let position = pendingSeekTarget ?? modeResumePosition ?? savedPositionToRestore ?? currentTime
-                selectVideo(video, recordHistory: false, switchingAt: position)
-                applyAudioOnlyDecision()
-                return
-            }
-            if parkedVideoId != nil {
-                endStreamCacheSession()
-                engine.install(nil)
-                parkedVideoId = nil
-            }
-        }
-        applyAudioOnlyDecision(userRequestedMode: streamModeChanged)
-    }
-
-    #if canImport(UIKit)
-    private func setupAudioScopeObserver() {
-        audioScopeItemObservation = player.observe(\.currentItem, options: [.new]) { [weak self] player, _ in
-            let item = player.currentItem
-            Task { @MainActor [weak self, weak item] in
-                guard let self, self.player.currentItem === item else { return }
-                // Reject stale nil/item events before cancelling the new capture.
-                self.audioScopeInstallationTask?.cancel()
-                guard let item, self.player.currentItem === item,
-                      let videoID = self.currentVideo?.id else { return }
-                self.audioScopeInstallationTask = Task { @MainActor [weak self, weak item] in
-                    guard let self, let item else { return }
-                    do {
-                        let attachment = try await RealtimeAudioScopeCapture.makeAttachment(
-                            on: item,
-                            videoID: videoID
-                        )
-                        guard !Task.isCancelled,
-                              self.player.currentItem === item,
-                              self.currentVideo?.id == videoID else { return }
-                        item.audioMix = attachment.mix
-                        RealtimeAudioScopeRegistry.shared.activate(attachment.context)
-                    } catch {
-                        // HLS has no audio tap: decode the cached segments instead.
-                        if (item.asset as? AVURLAsset)?.url.host == "127.0.0.1", self.settings.policy.allowsVideo {
-                            let scope = StreamAudioScope(videoID: videoID, player: self.player)
-                            scope.start()
-                            self.streamAudioScope = scope
-                            RealtimeAudioScopeRegistry.shared.activate(scope)
-                            playerLog.notice("[audio-scope] stream envelope for \(videoID)")
-                        } else {
-                            playerLog.notice("[audio-scope] signal unavailable for \(videoID): \(error.localizedDescription)")
-                        }
-                    }
-                }
-            }
-        }
-    }
-    #endif
 }
-
-// MARK: - Delegate conformances
-
-extension PlaybackViewModel: SponsorBlockDelegate {
-    public func snapCurrentTime(to seconds: Double) { currentTime = seconds }
-}
-
-extension PlaybackViewModel: QualityContext {
-    var streamsAudioOnlyNow: Bool { currentVideo.map(wantsAudioOnly) ?? false }
-    /// Источник, который можно собрать заново в другом качестве или режиме.
-    var reloadableSource: ResolvedStream? {
-        if let playingSource { return playingSource.kind == .muxed ? nil : playingSource }
-        return playerInfo.flatMap(ResolvedStream.init(startup:))
-    }
-}
-
-extension PlaybackViewModel: QualityEventHandler {
-    func loadAudioTracks(from item: AVPlayerItem) {
-        audioManager.loadAudioTracks(from: item)
-    }
-
-    func qualityItemDidBecomeReady(_ item: AVPlayerItem, seekTo time: TimeInterval) {
-        guard player.currentItem === item else { return }
-        isQualityChangePending = false
-        engine.finishPreparing()
-        let userTarget = pendingSeekTarget
-        let seekTarget = userTarget ?? savedPositionToRestore ?? time
-        observeItemLifecycle(item)
-        // The transition captured the original position before swapping items.
-        // A low time tick from the replacement is not a new user command.
-        if userTarget != nil || !usesAirPlayRoute || seekTarget > 0 {
-            seek(to: seekTarget, restoring: userTarget == nil)
-        }
-        requestPlaybackStart(expectedItem: item, reason: "quality ready")
-        loadAudioTracks(from: item)
-        applyAudioOnlyDecision()
-    }
-
-    func qualityItemDidFail(error: Error?, quality: AppSettings.VideoQuality, hasAppliedH264Cap: Bool) async {
-        guard !Task.isCancelled, settings.policy.allowsVideo else { return }
-        isQualityChangePending = false
-        let nsErr = (error as? NSError) ?? NSError(domain: "", code: 0)
-        let action = qualityRecoveryAction(
-            for: nsErr,
-            quality: quality,
-            hasAppliedH264Cap: hasAppliedH264Cap
-        )
-        switch action {
-        case .retry403Recovery:
-            if let video = currentVideo {
-                playerLog.notice("Quality-switch 403 — looking for another source")
-                startSourceSearch(video: video, error: error)
-            }
-        case .revertToAuto:
-            playerLog.notice("Quality-switch failed — reverting selectedFormat to Auto")
-            qualityManager.selectedFormat = nil
-            toastMessage = "Quality unavailable — reverting to Auto"
-            await qualityManager.reloadHLSItem(seekTo: currentTime, quality: .auto)
-        case .retryWithH264Cap:
-            guard playingSource?.kind != .files else {
-                if let video = currentVideo { startSourceSearch(video: video, error: error) }
-                return
-            }
-            playerLog.notice("Auto HLS Cannot Decode — retrying with H.264 bitrate cap")
-            qualityManager.hasAppliedH264Cap = true
-            toastMessage = "Adjusting quality for this device…"
-            await qualityManager.reloadHLSItemH264Capped(seekTo: currentTime)
-        case .fail(let e):
-            pendingSeekTarget = nil
-            engine.fail(e ?? PlaybackTransportError.failedWhilePlaying)
-        }
-    }
-
-    // MARK: - Wrong-video detection (fix236)
-
-    /// Fires once per `load()` cycle when `isPlaying` transitions to `true`.
-    /// Compares `currentVideo.id` against `intendedVideoId` set at `load()` time.
-    /// On mismatch: records a `iPocketTube.WrongVideo` non-fatal to Crashlytics and
-    /// shows the user a toast so they know a report was filed automatically.
-    func checkWrongVideoOnFirstPlay() {
-        guard pendingWrongVideoCheck else { return }
-        pendingWrongVideoCheck = false
-        guard let intended = intendedVideoId,
-              let active = currentVideo,
-              active.id != intended else { return }
-        playerLog.error("[WrongVideo] MISMATCH at readyToPlay — intended=\(intended) active=\(active.id)")
-        CrashlyticsLogger.sendWrongVideoReport(
-            intendedId: intended,
-            intendedTitle: intendedVideoTitle ?? intended,
-            activeId: active.id,
-            activeTitle: active.title
-        )
-        toastMessage = "⚠️ Wrong video loaded — report sent"
-    }
-}
-
-extension PlaybackViewModel: AudioTrackDelegate {}

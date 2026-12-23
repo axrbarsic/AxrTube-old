@@ -46,20 +46,14 @@ final class YTWatchOwnerModel {
         let request = generation
         defer { if generation == request { isChanging = false } }
         let target = !isSubscribed
-        if signedIn {
-            do {
-                if target { try await api.subscribe(channelId: channelID) } else { try await api.unsubscribe(channelId: channelID) }
-            } catch {
-                return generation == request ? "Не удалось изменить подписку" : nil
-            }
-        } else if target {
-            await LocalSubscriptionStore.shared.follow(LocalChannel(
-                id: channelID,
-                title: info.channelTitle ?? "",
-                thumbnailURL: info.avatarURL
-            ))
-        } else {
-            await LocalSubscriptionStore.shared.unfollow(channelId: channelID)
+        do {
+            try await ChannelSubscriptionService(api: api).setSubscribed(
+                target,
+                to: LocalChannel(id: channelID, title: info.channelTitle ?? "", thumbnailURL: info.avatarURL),
+                signedIn: signedIn
+            )
+        } catch {
+            return generation == request ? "Не удалось изменить подписку" : nil
         }
         guard generation == request else { return nil }
         isSubscribed = target

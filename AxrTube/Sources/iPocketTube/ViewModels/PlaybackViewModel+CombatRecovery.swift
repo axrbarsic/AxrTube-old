@@ -24,7 +24,7 @@ final class CombatRecoveryState {
     fileprivate(set) var attempts = 0
     fileprivate var lastFailure = Date.distantPast
     #if canImport(UIKit)
-    private var background: UIBackgroundTaskIdentifier = .invalid
+    var background: UIBackgroundTaskIdentifier = .invalid
     #endif
 
     func cancel() {

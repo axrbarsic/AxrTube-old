@@ -283,7 +283,7 @@ final class PlaybackQualityManager {
             playerLog.notice("HLS manifest fetch failed — showing all quality options")
             return [:]
         }
-        let variants = parseHLSMasterManifest(text, baseURL: url.deletingLastPathComponent())
+        let variants = hlsVariants(in: text, address: url)
         playerLog.notice("HLS manifest parsed: heights=\(variants.keys.sorted().reversed())")
         return variants
     }

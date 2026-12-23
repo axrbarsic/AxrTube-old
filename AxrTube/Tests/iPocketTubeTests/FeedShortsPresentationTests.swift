@@ -44,11 +44,6 @@ struct FeedShortsPresentationTests {
         #expect(shown.map(\.id) == ["ordinary", "short"])
     }
 
-    @Test("iPhone catalog is exactly one column")
-    func singleColumnContract() {
-        #expect(FeedCatalogPolicy.iOSColumnCount == 1)
-    }
-
     @Test("Visible catalogue compacts invalid and duplicate identities without empty slots")
     func visibleCatalogueHasStableUniqueIDs() {
         let first = video("stable", duration: 60, isShort: false)
@@ -87,25 +82,6 @@ struct FeedShortsPresentationTests {
             for: .standard,
             compactCards: true
         ) == .regular)
-    }
-
-    @Test("Every Media Library video route follows the same toggle in both directions")
-    func mediaLibraryRouteParity() {
-        #expect(Set(MediaLibraryVideoRoute.allCases.map(\.rawValue)) == Set([
-            "subscriptions", "history", "playlists", "playlistContents", "rssFeed", "channelUploads",
-        ]))
-
-        for route in MediaLibraryVideoRoute.allCases {
-            #expect(route.catalogContext == .mediaLibrary)
-            #expect(VideoCardLayoutPolicy.variant(
-                for: route.catalogContext,
-                compactCards: true
-            ) == .compact)
-            #expect(VideoCardLayoutPolicy.variant(
-                for: route.catalogContext,
-                compactCards: false
-            ) == .regular)
-        }
     }
 
     @Test("Active Downloads Now Playing card is always regular")

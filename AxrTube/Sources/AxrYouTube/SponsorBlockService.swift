@@ -1,84 +1,43 @@
 import Foundation
 
-// MARK: - SponsorBlockService
-//
-// Queries the SponsorBlock API (https://sponsor.ajay.app) to retrieve
-// ad-skip segments for a given video, mirroring the Android
-// SponsorBlockController functionality.
-
+/// Рекламные вставки внутри роликов, размеченные зрителями на sponsor.ajay.app.
 public actor SponsorBlockService {
-
     private let session: TrafficSession
-    private let baseURL = "https://sponsor.ajay.app/api"
 
     public init() {
-        let config = URLSessionConfiguration.default
-        self.session = TrafficSession(configuration: config)
+        self.init(session: TrafficSession(configuration: .default))
     }
 
-    /// Fetches sponsor segments for `videoId`.  Returns an empty array if the
-    /// video has no segments or the request fails.
-    public func fetchSegments(videoId: String, categories: Set<SponsorSegment.Category>) async -> [SponsorSegment] {
-        guard !categories.isEmpty else { return [] }
-        let cats = categories.map { "\"\($0.rawValue)\"" }.joined(separator: ",")
-        let urlStr = "\(baseURL)/skipSegments?videoID=\(videoId)&categories=[\(cats)]"
-        guard let url = URL(string: urlStr.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? urlStr)
-        else { return [] }
+    package init(session: TrafficSession) {
+        self.session = session
+    }
 
-        do {
-            let (data, _) = try await session.data(from: url, .segments)
-            let raw = try JSONSerialization.jsonObject(with: data) as? [[String: Any]] ?? []
-            return raw.compactMap { parse($0) }
-        } catch {
-            return []
+    /// Пусто, если вставок нет. `nil`, если сервис не ответил: тогда надо спросить ещё раз.
+    public func fetchSegments(videoId: String, categories: Set<SponsorSegment.Category>) async -> [SponsorSegment]? {
+        guard !categories.isEmpty, let url = Self.address(videoId, categories) else { return [] }
+        guard let (data, response) = try? await session.data(from: url, .segments),
+              [200, 404].contains((response as? HTTPURLResponse)?.statusCode) else { return nil }
+        // 404 — обычный ответ «для этого ролика отметок нет».
+        return Self.segments(data)
+    }
+
+    static func address(_ videoId: String, _ categories: Set<SponsorSegment.Category>) -> URL? {
+        let list = categories.map { "\"\($0.rawValue)\"" }.sorted().joined(separator: ",")
+        var parts = URLComponents(string: "https://sponsor.ajay.app/api/skipSegments")
+        parts?.queryItems = [URLQueryItem(name: "videoID", value: videoId), URLQueryItem(name: "categories", value: "[\(list)]")]
+        return parts?.url
+    }
+
+    static func segments(_ answer: Data) -> [SponsorSegment] {
+        struct Mark: Decodable {
+            let segment: [Double]?
+            let category: String?
         }
-    }
-
-    private func parse(_ dict: [String: Any]) -> SponsorSegment? {
-        guard
-            let segment = dict["segment"] as? [Double],
-            segment.count == 2,
-            let categoryStr = dict["category"] as? String,
-            let category = SponsorSegment.Category(rawValue: categoryStr)
-        else { return nil }
-        return SponsorSegment(start: segment[0], end: segment[1], category: category)
-    }
-}
-
-// MARK: - DeArrowService
-//
-// Queries the DeArrow API to retrieve community-provided titles and
-// thumbnails, mirroring the Android DeArrowController functionality.
-
-public actor DeArrowService {
-
-    private let session: TrafficSession
-    private let baseURL = "https://sponsor.ajay.app/api/branding"
-
-    public init() {
-        let config = URLSessionConfiguration.default
-        self.session = TrafficSession(configuration: config)
-    }
-
-    public struct BrandingInfo: Sendable, Codable {
-        public let title: String?
-        public let thumbnailTimestamp: Double?
-    }
-
-    public func fetchBranding(videoId: String) async -> BrandingInfo {
-        guard let url = URL(string: "\(baseURL)?videoID=\(videoId)") else {
-            return BrandingInfo(title: nil, thumbnailTimestamp: nil)
-        }
-        do {
-            let (data, _) = try await session.data(from: url, .enrichment)
-            let json = try JSONSerialization.jsonObject(with: data) as? [String: Any] ?? [:]
-            let titles = json["titles"] as? [[String: Any]]
-            let title = titles?.first(where: { ($0["votes"] as? Int ?? 0) >= 0 })?["title"] as? String
-            let thumbs = json["thumbnails"] as? [[String: Any]]
-            let ts = thumbs?.first(where: { ($0["votes"] as? Int ?? 0) >= 0 })?["timestamp"] as? Double
-            return BrandingInfo(title: title, thumbnailTimestamp: ts)
-        } catch {
-            return BrandingInfo(title: nil, thumbnailTimestamp: nil)
+        let marks = (try? JSONDecoder().decode([Mark].self, from: answer)) ?? []
+        return marks.compactMap { mark in
+            guard let bounds = mark.segment, bounds.count == 2,
+                  let kind = mark.category.flatMap(SponsorSegment.Category.init) else { return nil }
+            return SponsorSegment(start: bounds[0], end: bounds[1], category: kind)
         }
     }
 }

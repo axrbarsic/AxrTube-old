@@ -110,7 +110,7 @@ extension PlaybackViewModel {
         phase2Task = session.run { [weak self] in
             guard let self else { return }
             let segments = try await session.wait {
-                await self.sponsorBlock.fetchSegments(videoId: video.id, categories: self.settings.activeSponsorCategories)
+                await self.sponsorBlock.fetchSegments(videoId: video.id, categories: self.settings.activeSponsorCategories) ?? []
             }
             sponsorSegments = segments.filter { $0.end - $0.start >= settings.sponsorBlockMinSegmentDuration }
         }

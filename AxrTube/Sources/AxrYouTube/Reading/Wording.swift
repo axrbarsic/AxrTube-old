@@ -27,25 +27,11 @@ package enum Wording {
 
     /// «12:34» или «1:02:03» в секундах.
     package static func duration(_ text: String) -> TimeInterval? {
-        let parts = text.split(separator: ":").compactMap { Int($0) }
-        guard (2...3).contains(parts.count) else { return nil }
-        return TimeInterval(parts.reduce(0) { $0 * 60 + $1 })
+        let units = text.split(separator: ":").compactMap { Int($0) }
+        return 2...3 ~= units.count ? TimeInterval(units.reduce(0) { $0 * 60 + $1 }) : nil
     }
 
     // MARK: Давность
-
-    private static let units: [Substring: TimeInterval] = [
-        "second": 1, "minute": 60, "hour": 3_600, "day": 86_400,
-        "week": 604_800, "month": 2_592_000, "year": 31_536_000,
-    ]
-
-    /// Приблизительная дата из «Streamed 3 weeks ago».
-    package static func approximateDate(_ text: String) -> Date? {
-        let pattern = /(\d+)\s+(second|minute|hour|day|week|month|year)s?\s+ago/
-        guard let match = text.lowercased().firstMatch(of: pattern),
-              let count = Double(match.1), let unit = units[match.2] else { return nil }
-        return Date(timeIntervalSinceNow: -count * unit)
-    }
 
     private static let ageMarks = [
         "today", "yesterday", " ago", "streamed ", "premiered ", "started ",

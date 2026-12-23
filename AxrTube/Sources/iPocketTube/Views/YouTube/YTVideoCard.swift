@@ -44,12 +44,7 @@ struct YTVideoCard: View {
             saved = await VideoStateStore.shared.state(for: video.id)
             guard !store.settings.combatMode else { return }
             // Warm stream data while the card is on screen so the tap starts instantly.
-            await VideoPreloadCache.shared.prefetch(
-                videoId: video.id,
-                sponsorCategories: store.settings.activeSponsorCategories,
-                authToken: authService.accessToken,
-                priority: .visible
-            )
+            await VideoPreloadCache.shared.prefetch(video.id, categories: store.settings.activeSponsorCategories)
         }
         .accessibilityIdentifier("video.card.\(video.id)")
     }
@@ -143,8 +138,7 @@ struct YTVideoCard: View {
     private var watched: WatchedProgress? { WatchedProgress(local: saved, video: video) }
 
     private var displayTitle: String {
-        if store.settings.deArrowEnabled, let title = video.deArrowTitle, !title.isEmpty { return title }
-        return video.title
+        video.title
     }
 
     private var metaLine: String {

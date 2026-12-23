@@ -12,7 +12,7 @@ extension PlaybackViewModel {
     /// All property assignments happen on @MainActor because PlaybackViewModel is @MainActor.
     func loadAsyncPhase2(
         video: Video,
-        cached: CachedVideoData,
+        cached: PreparedVideo,
         info: PlayerInfo,
         cachedTrackingURLs: PlaybackTrackingURLs?,
         authTrackingTask: Task<PlaybackTrackingURLs?, Never>?,
@@ -30,19 +30,19 @@ extension PlaybackViewModel {
                 let videoId = video.id
                 let cats = settings.activeSponsorCategories
                 let minDur = settings.sponsorBlockMinSegmentDuration
-                if cached.staleFields.contains(.sponsorSegments) {
+                if cached.segments != nil {
                     // Stale data was already applied in Phase 1 — revalidate silently.
                     Task(priority: .background) { [weak self] in
                         guard let self else { return }
-                        let segments = await self.sponsorBlock.fetchSegments(videoId: videoId, categories: cats)
-                        await VideoPreloadCache.shared.store(sponsorSegments: segments, for: videoId)
+                        guard let segments = await self.sponsorBlock.fetchSegments(videoId: videoId, categories: cats) else { return }
+                        await VideoPreloadCache.shared.save(segments, for: videoId)
                     }
                 } else {
                     // Full miss — fetch now and apply.
                     var segments = try await session.wait {
                         let found = await self.sponsorBlock.fetchSegments(videoId: videoId, categories: cats)
-                        await VideoPreloadCache.shared.store(sponsorSegments: found, for: videoId)
-                        return found
+                        if let found { await VideoPreloadCache.shared.save(found, for: videoId) }
+                        return found ?? []
                     }
                     if minDur > 0 { segments = segments.filter { ($0.end - $0.start) >= minDur } }
                     sponsorSegments = segments
@@ -73,22 +73,23 @@ extension PlaybackViewModel {
         // Stale cache hit: stale data was already returned by consume() — revalidate silently in background.
         // Full miss: live blocking fetch so relatedVideos is populated before the panel opens.
         let nextInfo: NextInfo?
-        if let cachedNext = cached.nextInfo, !cached.staleFields.contains(.nextInfo) {
+        if let saved = cached.next, !saved.isStale {
+            let cachedNext = saved.value
             playerLog.notice("cache HIT: nextInfo chapters=\(cachedNext.chapters.count) (skipping network)")
             nextInfo = cachedNext
-        } else if let staleNext = cached.nextInfo, cached.staleFields.contains(.nextInfo) {
+        } else if let staleNext = cached.next?.value {
             playerLog.notice("SWR: nextInfo stale chapters=\(staleNext.chapters.count) — using cached, revalidating in background")
             nextInfo = staleNext
             let videoId = video.id
             Task(priority: .background) { [api = self.api] in
                 if let fresh = try? await api.fetchNextInfo(videoId: videoId) {
-                    await VideoPreloadCache.shared.store(nextInfo: fresh, for: videoId)
+                    await VideoPreloadCache.shared.save(fresh, for: videoId)
                 }
             }
         } else {
             nextInfo = try await session.wait {
                 let fresh = try? await self.api.fetchNextInfo(videoId: video.id)
-                if let fresh { await VideoPreloadCache.shared.store(nextInfo: fresh, for: video.id) }
+                if let fresh { await VideoPreloadCache.shared.save(fresh, for: video.id) }
                 return fresh
             }
         }
@@ -133,28 +134,28 @@ extension PlaybackViewModel {
 
 
         // --- End cards ---
-        if let cachedCards = cached.endCards, !cached.staleFields.contains(.endCards) {
+        if let saved = cached.endCards, !saved.isStale {
             playerLog.notice("cache HIT: endCards (skipping network)")
-            endCards = cachedCards
-        } else if let staleCards = cached.endCards, cached.staleFields.contains(.endCards) {
+            endCards = saved.value
+        } else if let staleCards = cached.endCards?.value {
             playerLog.notice("SWR: endCards stale — using cached, revalidating in background")
             endCards = staleCards
             let videoId = video.id
             Task(priority: .background) { [api = self.api] in
                 if let fresh = try? await api.fetchEndCards(videoId: videoId) {
-                    await VideoPreloadCache.shared.store(endCards: fresh, for: videoId)
+                    await VideoPreloadCache.shared.save(fresh, for: videoId)
                 }
             }
         } else if !info.endCards.isEmpty {
             endCards = info.endCards
             playerLog.notice("endCards: \(info.endCards.count) from primary response")
-            try await session.wait { await VideoPreloadCache.shared.store(endCards: info.endCards, for: video.id) }
+            try await session.wait { await VideoPreloadCache.shared.save(info.endCards, for: video.id) }
         } else {
             do {
                 let webCards = try await session.wait { try await self.api.fetchEndCards(videoId: video.id) }
                 endCards = webCards
                 playerLog.notice("endCards: \(webCards.count) from web client fallback")
-                try await session.wait { await VideoPreloadCache.shared.store(endCards: webCards, for: video.id) }
+                try await session.wait { await VideoPreloadCache.shared.save(webCards, for: video.id) }
             } catch {
                 try session.check()
                 playerLog.error("endCards fetch failed: \(error.localizedDescription)")
@@ -178,9 +179,7 @@ extension PlaybackViewModel {
             let fresh = try await session.wait { await authTrackingTask?.value ?? info.trackingURLs }
             resolvedTrackingURLs = fresh
             let accepted = try await session.wait {
-                await VideoPreloadCache.shared.store(
-                    trackingURLs: fresh, nextInfo: nil, for: video.id, authGeneration: authGeneration
-                )
+                await VideoPreloadCache.shared.save(tracking: fresh, for: video.id, generation: authGeneration)
             }
             guard accepted else {
                 tracker.setTrackingURLs(nil)
@@ -194,20 +193,12 @@ extension PlaybackViewModel {
         tracker.setTrackingURLs(resolvedTrackingURLs)
         playerLog.notice("activeTrackingURLs resolved: \(resolvedTrackingURLs != nil ? "account-bound" : "none")")
 
-        // BUG-015 fix: read currentAuthToken per-prefetch-call so a token refresh mid-loop
-        // uses the fresh token rather than a stale snapshot captured before the loop starts.
         let neighbourIds = Array(relatedVideos.prefix(3).map(\.id))
         let sponsorCats = settings.activeSponsorCategories
         playerLog.notice("[prefetch] scheduling \(neighbourIds.count) neighbours")
-        Task(priority: .background) { [weak self] in
+        Task(priority: .background) {
             for videoId in neighbourIds {
-                let token = await MainActor.run { self?.currentAuthToken }
-                await VideoPreloadCache.shared.prefetch(
-                    videoId: videoId,
-                    sponsorCategories: sponsorCats,
-                    authToken: token,
-                    priority: .speculative
-                )
+                await VideoPreloadCache.shared.prefetch(videoId, categories: sponsorCats, priority: .neighbour)
             }
         }
 

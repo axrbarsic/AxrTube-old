@@ -14,7 +14,6 @@ import Testing
 @Suite("WebVTT Parser")
 struct WebVTTParserTests {
 
-    private let parser = WebVTTParser()
 
     // MARK: - Basic parsing
 
@@ -26,7 +25,7 @@ struct WebVTTParserTests {
         00:00:01.000 --> 00:00:03.000
         Hello World
         """
-        let cues = parser.parseVTT(vtt)
+        let cues = WebVTT.cues(in: vtt)
         #expect(cues.count == 1)
         #expect(cues[0].text == "Hello World")
         #expect(cues[0].startTime == 1.0)
@@ -47,7 +46,7 @@ struct WebVTTParserTests {
         00:00:05.000 --> 00:00:06.000
         Third
         """
-        let cues = parser.parseVTT(vtt)
+        let cues = WebVTT.cues(in: vtt)
         #expect(cues.count == 3)
         #expect(cues[0].text == "First")
         #expect(cues[1].text == "Second")
@@ -56,7 +55,7 @@ struct WebVTTParserTests {
 
     @Test("Empty WEBVTT string produces no cues")
     func emptyVTTReturnsNoCues() {
-        let cues = parser.parseVTT("WEBVTT\n\n")
+        let cues = WebVTT.cues(in: "WEBVTT\n\n")
         #expect(cues.isEmpty)
     }
 
@@ -80,7 +79,7 @@ struct WebVTTParserTests {
         00:00:01.000 --> 00:00:03.000
         <c>Hello</c> <b>World</b>
         """
-        let cues = parser.parseVTT(vtt)
+        let cues = WebVTT.cues(in: vtt)
         #expect(cues.count == 1)
         #expect(cues[0].text == "Hello World")
     }
@@ -93,7 +92,7 @@ struct WebVTTParserTests {
         00:00:01.000 --> 00:00:04.000
         <00:00:01.500>Word <00:00:02.000>by <00:00:02.200>word
         """
-        let cues = parser.parseVTT(vtt)
+        let cues = WebVTT.cues(in: vtt)
         #expect(cues.count == 1)
         #expect(cues[0].text == "Word by word")
         #expect(abs((cues[0].activationTime ?? 0) - 2.0) < 0.0001)
@@ -111,7 +110,7 @@ struct WebVTTParserTests {
         Kimi<00:00:00.400><c> K3</c><00:00:00.600><c> just</c><00:00:00.700><c> is</c>
         """
 
-        let cues = parser.parseVTT(vtt)
+        let cues = WebVTT.cues(in: vtt)
 
         #expect(cues.count == 1)
         #expect(cues[0].startTime == 0)
@@ -138,7 +137,7 @@ struct WebVTTParserTests {
         really<00:00:02.480><c> a</c><00:00:03.360><c> historic</c><00:00:03.919><c> launch</c>
         """
 
-        let cues = parser.parseVTT(vtt)
+        let cues = WebVTT.cues(in: vtt)
 
         #expect(cues.count == 5)
         #expect(cues.map(\.text) == ["Kimi K3", "just", "is", "really a", "historic launch"])
@@ -170,7 +169,7 @@ struct WebVTTParserTests {
             blocks.append("")
         }
 
-        let cues = parser.parseVTT(blocks.joined(separator: "\n"))
+        let cues = WebVTT.cues(in: blocks.joined(separator: "\n"))
 
         #expect(cues.count > 20)
         #expect((cues.last?.endTime ?? 0) >= 239)
@@ -196,7 +195,7 @@ struct WebVTTParserTests {
         00:00:01.000 --> 00:00:03.000
         A &amp; B &lt;C&gt;
         """
-        let cues = parser.parseVTT(vtt)
+        let cues = WebVTT.cues(in: vtt)
         #expect(cues.count == 1)
         #expect(cues[0].text == "A & B <C>")
     }
@@ -204,7 +203,7 @@ struct WebVTTParserTests {
     @Test("&quot; is decoded to double-quote")
     func quotEntityDecoded() {
         let vtt = "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\n&quot;quoted&quot;\n"
-        let cues = parser.parseVTT(vtt)
+        let cues = WebVTT.cues(in: vtt)
         #expect(cues.first?.text == "\"quoted\"")
     }
 
@@ -219,7 +218,7 @@ struct WebVTTParserTests {
         00:00:01.000 --> 00:00:03.000
         With identifier
         """
-        let cues = parser.parseVTT(vtt)
+        let cues = WebVTT.cues(in: vtt)
         #expect(cues.count == 1)
         #expect(cues[0].text == "With identifier")
     }
@@ -235,7 +234,7 @@ struct WebVTTParserTests {
         Line one
         Line two
         """
-        let cues = parser.parseVTT(vtt)
+        let cues = WebVTT.cues(in: vtt)
         #expect(cues.count == 1)
         #expect(cues[0].text.contains("Line one"))
         #expect(cues[0].text.contains("Line two"))
@@ -251,7 +250,7 @@ struct WebVTTParserTests {
         00:00:01.000 --> 00:00:03.000 align:start size:95%
         With settings
         """
-        let cues = parser.parseVTT(vtt)
+        let cues = WebVTT.cues(in: vtt)
         #expect(cues.count == 1)
         #expect(cues[0].text == "With settings")
     }
@@ -266,7 +265,7 @@ struct WebVTTParserTests {
         01:02:03.000 --> 01:02:05.000
         Hour format
         """
-        let cues = parser.parseVTT(vtt)
+        let cues = WebVTT.cues(in: vtt)
         #expect(cues.count == 1)
         #expect(cues[0].startTime == 3723.0)
         #expect(cues[0].endTime == 3725.0)
@@ -287,7 +286,7 @@ struct WebVTTParserTests {
         00:00:03.000 --> 00:00:04.000
         Second
         """
-        let cues = parser.parseVTT(vtt)
+        let cues = WebVTT.cues(in: vtt)
         #expect(cues.count == 3)
         #expect(cues[0].startTime < cues[1].startTime)
         #expect(cues[1].startTime < cues[2].startTime)

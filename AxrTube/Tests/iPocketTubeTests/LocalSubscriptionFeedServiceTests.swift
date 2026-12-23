@@ -163,8 +163,8 @@ struct LocalSubscriptionFeedServiceTests {
         let uploadsXML = rssXML(channelId: channelId, videoIds: ["vid1", "vid2"])
         let shortsXML  = rssXML(channelId: channelId, videoIds: ["vid2"])
 
-        let uploadsURL = YouTubeRSS.feedURL(for: channelId).absoluteString
-        let shortsURL  = YouTubeRSS.shortsFeedURL(for: channelId).absoluteString
+        let uploadsURL = ChannelFeed.address(channelId).absoluteString
+        let shortsURL  = ChannelFeed.address(channelId, .shorts).absoluteString
 
         let service = makeService(with: [uploadsURL: uploadsXML, shortsURL: shortsXML])
         let videos = await service.fetchFeed(store: store, cache: cache, api: api)
@@ -184,7 +184,7 @@ struct LocalSubscriptionFeedServiceTests {
         await store.follow(makeChannel(id: channelId))
 
         let uploadsXML = rssXML(channelId: channelId, videoIds: ["vid1", "vid2"])
-        let uploadsURL = YouTubeRSS.feedURL(for: channelId).absoluteString
+        let uploadsURL = ChannelFeed.address(channelId).absoluteString
 
         // Shorts URL returns failure; uploads URL returns data normally.
         let service = makeService(with: [uploadsURL: uploadsXML])
@@ -225,9 +225,9 @@ struct LocalSubscriptionFeedServiceTests {
         #expect(await cache.videos(for: bad) == nil)
         api.errorToThrow = URLError(.notConnectedToInternet)
         let service = makeService(with: [
-            YouTubeRSS.feedURL(for: good).absoluteString: rssXML(channelId: good, videoIds: ["new"]),
-            YouTubeRSS.feedURL(for: bad).absoluteString: Data("<html><body>error</body></html>".utf8),
-            YouTubeRSS.feedURL(for: empty).absoluteString: rssXML(channelId: empty, videoIds: []),
+            ChannelFeed.address(good).absoluteString: rssXML(channelId: good, videoIds: ["new"]),
+            ChannelFeed.address(bad).absoluteString: Data("<html><body>error</body></html>".utf8),
+            ChannelFeed.address(empty).absoluteString: rssXML(channelId: empty, videoIds: []),
         ])
         let snapshot = try await service.load(store: store, cache: cache, api: api, forceRefresh: false)
         #expect(Set(snapshot.videos.map(\.id)) == ["new", bad, offline])
@@ -235,20 +235,9 @@ struct LocalSubscriptionFeedServiceTests {
         #expect(await cache.videos(for: bad) == nil, "failure did not extend the TTL")
         #expect(await cache.videos(for: empty)?.isEmpty == true)
         #expect(!api.calls.contains { $0.method == "fetchChannelVideos" && $0.args.first == empty })
-        let healthy = makeService(with: [YouTubeRSS.feedURL(for: bad).absoluteString: rssXML(channelId: bad, videoIds: ["back"])])
+        let healthy = makeService(with: [ChannelFeed.address(bad).absoluteString: rssXML(channelId: bad, videoIds: ["back"])])
         let recovered = try await healthy.load(store: store, cache: cache, api: api, forceRefresh: false)
         #expect(recovered.videos.contains { $0.id == "back" })
-    }
-
-    @Test("Incomplete and non-feed XML cannot replace a complete Atom snapshot")
-    func rejectsMalformedPrimary() throws {
-        for xml in ["<feed xmlns=\"http://www.w3.org/2005/Atom\"><entry></feed>",
-                    "<feed xmlns=\"http://www.w3.org/2005/Atom\"><entry/></feed>", "<html/>", "<feed/>", "<feed/><"] {
-            #expect(throws: LocalSubscriptionFeedIssue.invalidFeed) {
-                try parseCompleteYouTubeRSS(Data(xml.utf8), channelId: "UC")
-            }
-        }
-        #expect(try parseCompleteYouTubeRSS(rssXML(channelId: "UC", videoIds: []), channelId: "UC").videos.isEmpty)
     }
 
     @Test("Cancellation is propagated, never treated as an empty/fallback result")

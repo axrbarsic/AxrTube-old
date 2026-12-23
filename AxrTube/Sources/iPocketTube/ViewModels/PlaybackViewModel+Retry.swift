@@ -28,7 +28,7 @@ extension PlaybackViewModel {
         loadTask?.cancel()
         engine.prepare()
         loadTask = session.run { [weak self] in
-            try await session.wait { await VideoPreloadCache.shared.invalidatePlayerInfo(for: video.id) }
+            try await session.wait { await VideoPreloadCache.shared.forgetPlayer(video.id) }
             try await self?.loadAsync(video: video, session: session)
         }
     }

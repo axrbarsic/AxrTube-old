@@ -74,7 +74,6 @@ extension AppSettings: Codable {
         Field("sponsorBlockActions", \.sponsorBlockActions),
         Field("sponsorBlockMinSegmentDuration", \.sponsorBlockMinSegmentDuration),
         Field("sponsorBlockExcludedChannels", \.sponsorBlockExcludedChannels),
-        Field("deArrowEnabled", \.deArrowEnabled),
     ] }
 
     public init(from decoder: Decoder) throws {

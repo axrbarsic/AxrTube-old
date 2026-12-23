@@ -68,7 +68,7 @@ public struct LocalSubscriptionFeedService: Sendable {
                             try Task.checkCancellation()
                             let stored = await cache.commit(result.videos, channel: channel.id, attempt: id)
                             return ChannelResult(index: i, videos: result.videos,
-                                                 name: stored ? result.channelName : nil)
+                                                 name: stored ? result.title : nil)
                         } catch {
                             let previous = await cache.finishWithoutWrite(channel.id, attempt: id)
                             try Self.propagateCancellation(error)
@@ -109,17 +109,17 @@ public struct LocalSubscriptionFeedService: Sendable {
     }
 
     private func fetchChannel(_ channel: String, rssOnly: Bool, forceRefresh: Bool,
-                              api: any InnerTubeAPIProtocol) async throws -> RSSParseResult {
+                              api: any InnerTubeAPIProtocol) async throws -> ChannelFeed {
         do {
-            async let shorts = fetchRSS(YouTubeRSS.shortsFeedURL(for: channel), channel, forceRefresh)
-            let uploads: RSSParseResult
+            async let shorts = fetchRSS(ChannelFeed.address(channel, .shorts), channel, forceRefresh)
+            let uploads: ChannelFeed
             do {
-                uploads = try await fetchRSS(YouTubeRSS.feedURL(for: channel), channel, forceRefresh)
+                uploads = try await fetchRSS(ChannelFeed.address(channel), channel, forceRefresh)
             } catch {
                 try Self.propagateCancellation(error)
                 let firstError = error as? LocalSubscriptionFeedIssue
                 do {
-                    uploads = try await fetchRSS(YouTubeRSS.fallbackFeedURL(for: channel), channel, forceRefresh)
+                    uploads = try await fetchRSS(ChannelFeed.address(channel, .channel), channel, forceRefresh)
                 } catch {
                     try Self.propagateCancellation(error)
                     if firstError == .invalidFeed { throw LocalSubscriptionFeedIssue.invalidFeed }
@@ -131,7 +131,7 @@ public struct LocalSubscriptionFeedService: Sendable {
             let shortIDs = Set((try? await shorts)?.videos.map(\.id) ?? [])
             try Task.checkCancellation()
             guard !shortIDs.isEmpty else { return uploads }
-            return RSSParseResult(channelName: uploads.channelName, videos: uploads.videos.map { video in
+            return ChannelFeed(title: uploads.title, videos: uploads.videos.map { video in
                 var copy = video
                 if shortIDs.contains(copy.id) { copy.isShort = true }
                 return copy
@@ -146,7 +146,7 @@ public struct LocalSubscriptionFeedService: Sendable {
                 // The fallback's generic renderer cannot differentiate a real empty
                 // channel from an unrecognized page. Only a valid Atom feed proves empty.
                 guard !group.videos.isEmpty else { throw rssIssue }
-                return RSSParseResult(channelName: nil, videos: group.videos)
+                return ChannelFeed(title: nil, videos: group.videos)
             } catch {
                 try Self.propagateCancellation(error)
                 throw rssIssue
@@ -154,12 +154,12 @@ public struct LocalSubscriptionFeedService: Sendable {
         }
     }
 
-    private func fetchRSS(_ url: URL, _ id: String, _ force: Bool) async throws -> RSSParseResult {
+    private func fetchRSS(_ url: URL, _ id: String, _ force: Bool) async throws -> ChannelFeed {
         try Task.checkCancellation()
         let request = URLRequest(url: url, cachePolicy: force ? .reloadIgnoringLocalCacheData : .useProtocolCachePolicy,
                                  timeoutInterval: 12)
         let data = try await transport(request)
         try Task.checkCancellation()
-        return try parseCompleteYouTubeRSS(data, channelId: id)
+        return try ChannelFeed.whole(data, channel: id)
     }
 }

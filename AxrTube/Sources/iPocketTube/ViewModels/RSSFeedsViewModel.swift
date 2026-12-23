@@ -66,7 +66,7 @@ public final class RSSFeedsViewModel {
                     guard let (data, response) = try? await sessionCopy.data(from: feedURL, .catalog),
                           let http = response as? HTTPURLResponse,
                           (200..<300).contains(http.statusCode) else { return [] }
-                    return parseYouTubeRSS(data, channelId: channelId).videos
+                    return ChannelFeed(reading: data, channel: channelId).videos
                 }
             }
             for await feedVideos in group {

@@ -7,7 +7,7 @@ extension AuthService {
 
     func refreshAccessToken(
         refreshToken: String,
-        creds: YouTubeClientCredentials,
+        creds: ClientCredentials,
         generation: UInt64? = nil
     ) async throws {
         let expectedGeneration = generation ?? authSessionGeneration

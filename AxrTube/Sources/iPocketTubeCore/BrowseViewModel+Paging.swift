@@ -15,7 +15,7 @@ extension BrowseViewModel {
         do {
             switch section.type {
             case .home:
-                let newRows = try await retryWithBackoff(label: "BrowseVM[\(section.title)]") {
+                let newRows = try await retrying("BrowseVM[\(section.title)]") {
                     try await api.fetchHomeRows(continuationToken: token)
                 }
                 if Task.isCancelled {
@@ -38,7 +38,7 @@ extension BrowseViewModel {
             case .recommended:
                 if recommendedUsesSearchFallback {
                     browseLog.notice("fetchNextPage: Recommended using search fallback path")
-                    let group = try await retryWithBackoff(label: "BrowseVM[\(section.title)]") {
+                    let group = try await retrying("BrowseVM[\(section.title)]") {
                         try await api.search(query: "popular", continuationToken: token, filter: .default)
                     }
                     if Task.isCancelled {
@@ -48,7 +48,7 @@ extension BrowseViewModel {
                         mergeIntoFirstGroup(group)
                     }
                 } else {
-                    let group = try await retryWithBackoff(label: "BrowseVM[\(section.title)]") {
+                    let group = try await retrying("BrowseVM[\(section.title)]") {
                         try await api.fetchHome(continuationToken: token)
                     }
                     if Task.isCancelled {
@@ -59,7 +59,7 @@ extension BrowseViewModel {
                     }
                 }
             case .subscriptions:
-                var group = try await retryWithBackoff(label: "BrowseVM[\(section.title)]") {
+                var group = try await retrying("BrowseVM[\(section.title)]") {
                     try await api.fetchSubscriptions(continuationToken: token)
                 }
                 if Task.isCancelled {
@@ -78,7 +78,7 @@ extension BrowseViewModel {
                     mergeIntoFirstGroup(group)
                 }
             case .history:
-                let group = try await retryWithBackoff(label: "BrowseVM[\(section.title)]") {
+                let group = try await retrying("BrowseVM[\(section.title)]") {
                     try await api.fetchHistory(continuationToken: token)
                 }
                 if Task.isCancelled {
@@ -99,7 +99,7 @@ extension BrowseViewModel {
             case .channels:
                 break  // channel list doesn't paginate via videoGroups
             case .shorts:
-                let group = try await retryWithBackoff(label: "BrowseVM[\(section.title)]") {
+                let group = try await retrying("BrowseVM[\(section.title)]") {
                     try await api.fetchShortsMore(continuationToken: token)
                 }
                 if Task.isCancelled {
@@ -125,7 +125,7 @@ extension BrowseViewModel {
                     }
                 }
             case .music:
-                let group = try await retryWithBackoff(label: "BrowseVM[\(section.title)]") {
+                let group = try await retrying("BrowseVM[\(section.title)]") {
                     try await api.fetchMusic()
                 }
                 if Task.isCancelled {
@@ -135,7 +135,7 @@ extension BrowseViewModel {
                     mergeIntoFirstGroup(group)
                 }
             case .gaming:
-                let group = try await retryWithBackoff(label: "BrowseVM[\(section.title)]") {
+                let group = try await retrying("BrowseVM[\(section.title)]") {
                     try await api.fetchGaming()
                 }
                 if Task.isCancelled {
@@ -145,7 +145,7 @@ extension BrowseViewModel {
                     mergeIntoFirstGroup(group)
                 }
             case .news:
-                let group = try await retryWithBackoff(label: "BrowseVM[\(section.title)]") {
+                let group = try await retrying("BrowseVM[\(section.title)]") {
                     try await api.fetchNews()
                 }
                 if Task.isCancelled {
@@ -155,7 +155,7 @@ extension BrowseViewModel {
                     mergeIntoFirstGroup(group)
                 }
             case .live:
-                let group = try await retryWithBackoff(label: "BrowseVM[\(section.title)]") {
+                let group = try await retrying("BrowseVM[\(section.title)]") {
                     try await api.fetchLive()
                 }
                 if Task.isCancelled {
@@ -165,7 +165,7 @@ extension BrowseViewModel {
                     mergeIntoFirstGroup(group)
                 }
             case .sports:
-                let group = try await retryWithBackoff(label: "BrowseVM[\(section.title)]") {
+                let group = try await retrying("BrowseVM[\(section.title)]") {
                     try await api.fetchSports()
                 }
                 if Task.isCancelled {

@@ -55,7 +55,7 @@ public final class CaptionsManager {
 
     public init(
         cueLoader: @escaping CueLoader = { url in
-            try await WebVTTParser().fetchCues(from: url)
+            try await WebVTT.load(url)
         },
         russianTranscriptLoader: RussianTranscriptLoader? = nil,
         russianTranscriptPriorityUpdater: RussianTranscriptPriorityUpdater? = nil,

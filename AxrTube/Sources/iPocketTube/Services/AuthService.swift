@@ -11,7 +11,7 @@ let authLog = CrashlyticsLogger(category: "Auth")
 //
 // Mirrors exactly how the Android iPocketTube app authenticates:
 //  1. Fetch client_id / client_secret by scraping YouTube's own base.js
-//     (see YouTubeClientCredentialsFetcher in iPocketTubeCore).
+//     (see ClientCredentialsSource).
 //  2. POST to https://oauth2.googleapis.com/device/code → get user_code +
 //     verification_url (youtube.com/activate).
 //  3. Show the user_code on-screen so the user can enter it at
@@ -69,7 +69,7 @@ public final class AuthService {
     var authSessionGeneration: UInt64 = 0
     private var authSnapshotVersion: UInt64 = 0
 
-    var credentialsFetcher = YouTubeClientCredentialsFetcher()
+    var credentialsFetcher = ClientCredentialsSource()
     // `openid` scope: required so that the token exchange response includes an id_token whose
     // `sub` claim is the numeric Gaia ID. Google's current Multilogin endpoint uses
     // `Authorization: MultiBearer {token}:{gaiaId}` and requires the numeric Gaia ID.
@@ -86,7 +86,7 @@ public final class AuthService {
     // poll loop can be restarted without re-requesting a device code.
     private var currentDeviceCode: String?
     private var currentInterval: TimeInterval = 5
-    private var currentCreds: YouTubeClientCredentials?
+    private var currentCreds: ClientCredentials?
     private var isSigningIn: Bool = false
 
     public let tokenManager: TokenManager
@@ -148,7 +148,7 @@ public final class AuthService {
         authLog.notice("OAuth client credentials resolved")
 
         do {
-            let deviceResponse = try await retryWithBackoff { [self] in
+            let deviceResponse = try await retrying("вход") { [self] in
                 try await requestDeviceCode(creds: creds)
             }
             guard isCurrentAuthGeneration(generation), !Task.isCancelled else { return }
@@ -307,7 +307,7 @@ public final class AuthService {
             guard let self else { throw CancellationError() }
             let creds = await self.credentialsFetcher.credentials()
             try Task.checkCancellation()
-            try await self.retryWithBackoff(maxAttempts: 2) {
+            try await retrying("обновление входа", attempts: 2) {
                 try await self.refreshAccessToken(refreshToken: refresh, creds: creds, generation: generation)
             }
         }

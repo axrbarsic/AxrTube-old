@@ -4,8 +4,6 @@ import Foundation
 /// populated only from explicit InnerTube/YouTube Shorts markers; duration is
 /// deliberately not consulted here, so a short regular upload remains visible.
 public enum FeedCatalogPolicy {
-    public static let iOSColumnCount = 1
-
     public static func visibleVideos(
         _ videos: [Video],
         showShorts: Bool
@@ -79,20 +77,6 @@ public enum VideoCardCatalogContext: Sendable, Equatable {
     case standard
 }
 
-/// Every production video-card route owned by the Media Library. Keeping this
-/// list in core makes parity testable without coupling tests to SwiftUI view
-/// internals. All routes resolve through the shared compact-card preference.
-public enum MediaLibraryVideoRoute: String, CaseIterable, Sendable {
-    case subscriptions
-    case history
-    case playlists
-    case playlistContents
-    case rssFeed
-    case channelUploads
-
-    public var catalogContext: VideoCardCatalogContext { .mediaLibrary }
-}
-
 public enum VideoCardLayoutVariant: Sendable, Equatable {
     case regular
     case compact
@@ -115,39 +99,5 @@ public enum VideoCardLayoutPolicy {
         case .standard:
             .regular
         }
-    }
-}
-
-public enum VideoCardIntent: Sendable, Equatable {
-    case surfaceTap
-    case playback
-    case download
-}
-
-public enum VideoCardPresentation: Sendable, Equatable {
-    case none
-    case inlinePlayer
-    case player
-}
-
-public enum VideoCardCapability: Sendable, Equatable, Hashable {
-    case transcript
-    case menuActions
-}
-
-/// Keeps an explicit download action separate from a card's primary playback
-/// action. Download progress is never allowed to become a presentation trigger.
-public enum VideoCardInteractionPolicy {
-    public static func presentation(for intent: VideoCardIntent) -> VideoCardPresentation {
-        switch intent {
-        case .surfaceTap: .none
-        // YouTube opens the watch page; there is no inline feed playback.
-        case .playback: .player
-        case .download: .none
-        }
-    }
-
-    public static func capabilities(whileDownloading: Bool) -> Set<VideoCardCapability> {
-        [.transcript, .menuActions]
     }
 }

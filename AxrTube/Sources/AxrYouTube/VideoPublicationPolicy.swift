@@ -57,15 +57,9 @@ public enum YouTubePublicationRelativeParser {
         if value == "today" || value == "сегодня" { return 0 }
         if value == "yesterday" || value == "вчера" { return 24 * 60 * 60 }
 
-        let pattern = #"(\d+)\s+([\p{L}]+)"#
-        guard let regex = try? NSRegularExpression(pattern: pattern),
-              let match = regex.firstMatch(in: value, range: NSRange(value.startIndex..., in: value)),
-              let numberRange = Range(match.range(at: 1), in: value),
-              let unitRange = Range(match.range(at: 2), in: value),
-              let amount = Double(value[numberRange])
-        else { return nil }
+        guard let match = value.firstMatch(of: /(\d+)\s+(\p{L}+)/), let amount = Double(match.1) else { return nil }
 
-        let unit = String(value[unitRange])
+        let unit = String(match.2)
         let unitSeconds: TimeInterval
         switch unit {
         case "second", "seconds", "секунда", "секунды", "секунд", "секунду":
@@ -226,14 +220,6 @@ public enum VideoPublicationSortPolicy {
             }
         }
         return sorted(merged, for: route)
-    }
-}
-
-/// Playlist catalogue rows reuse the card geometry but describe a collection,
-/// not a YouTube video. They must not claim a missing video publication date.
-public enum VideoPublicationPresentationPolicy {
-    public static func showsPublicationDate(for video: Video) -> Bool {
-        video.playlistId == nil || video.playlistId != video.id
     }
 }
 

@@ -10,42 +10,11 @@ import Testing
 @Suite("Versioned auth transactions")
 @MainActor
 struct AuthSessionGenerationTests {
-    final class MemorySecureStore: @unchecked Sendable {
-        enum Failure: Error { case delete }
-
-        private let lock = NSLock()
-        private var values: [String: String] = [:]
-        var failDelete = false
-
-        func get(service: String, key: String) -> String? {
-            lock.withLock { values["\(service)|\(key)"] }
-        }
-
-        func set(service: String, key: String, value: String?) {
-            lock.withLock { values["\(service)|\(key)"] = value }
-        }
-
-        func delete(service: String, key: String) throws {
-            try lock.withLock {
-                if failDelete { throw Failure.delete }
-                values.removeValue(forKey: "\(service)|\(key)")
-            }
-        }
-
-        func tokenStore() -> TokenManager.SecureStore {
-            TokenManager.SecureStore(
-                get: { [self] in get(service: $0, key: $1) },
-                set: { [self] in set(service: $0, key: $1, value: $2) },
-                delete: { [self] in try delete(service: $0, key: $1) }
-            )
-        }
-    }
-
     private func makeService(
-        store: MemorySecureStore = MemorySecureStore(),
+        store: MemorySecrets = MemorySecrets(),
         serviceName: String = UUID().uuidString
-    ) -> (AuthService, TokenManager, MemorySecureStore) {
-        let manager = TokenManager(keychainService: serviceName, secureStore: store.tokenStore())
+    ) -> (AuthService, TokenManager, MemorySecrets) {
+        let manager = TokenManager(keychainService: serviceName, store: store.store)
         return (AuthService(tokenManager: manager), manager, store)
     }
 
@@ -127,7 +96,7 @@ struct AuthSessionGenerationTests {
         try? FileManager.default.createDirectory(at: tempDirectory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: tempDirectory) }
 
-        let cache = VideoPreloadCache(disk: VideoDiskCache(cacheDir: tempDirectory))
+        let cache = VideoPreloadCache(disk: VideoDiskCache(folder: tempDirectory))
         await cache.applyAuthSnapshot(.init(
             generation: 1,
             phase: .signedIn,
@@ -138,29 +107,19 @@ struct AuthSessionGenerationTests {
             playbackURL: URL(string: "https://example.invalid/playback")!,
             watchtimeURL: URL(string: "https://example.invalid/watchtime")!
         )
-        #expect(await cache.store(
-            trackingURLs: urls,
-            nextInfo: nil,
-            for: "video",
-            authGeneration: 1
-        ))
+        #expect(await cache.save(tracking: urls, for: "video", generation: 1))
 
         await cache.applyAuthSnapshot(.signedOut(generation: 2))
-        #expect(!(await cache.store(
-            trackingURLs: urls,
-            nextInfo: nil,
-            for: "video",
-            authGeneration: 1
-        )))
-        let cached = await cache.consume(videoId: "video")
-        #expect(cached.trackingURLs == nil)
+        #expect(!(await cache.save(tracking: urls, for: "video", generation: 1)))
+        let cached = await cache.prepared("video")
+        #expect(cached.tracking == nil)
     }
 
     @Test("A delayed Keychain save cannot survive a newer clear")
     func delayedSecureStoreSaveCannotSurviveClear() async throws {
-        let store = MemorySecureStore()
+        let store = MemorySecrets()
         let service = UUID().uuidString
-        let manager = TokenManager(keychainService: service, secureStore: store.tokenStore())
+        let manager = TokenManager(keychainService: service, store: store.store)
         #expect(try await manager.setToken(
             access: "old",
             refresh: "refresh",
@@ -179,7 +138,7 @@ struct AuthSessionGenerationTests {
             avatarURL: nil,
             generation: 1
         )))
-        let relaunched = TokenManager(keychainService: service, secureStore: store.tokenStore())
+        let relaunched = TokenManager(keychainService: service, store: store.store)
         #expect(relaunched.initialSnapshot.accessToken == nil)
         #expect(relaunched.initialSnapshot.refreshToken == nil)
     }
@@ -203,7 +162,7 @@ struct AuthSessionGenerationTests {
 
     @Test("Cold start after sign out remains signed out")
     func coldStartAfterSignOut() async {
-        let store = MemorySecureStore()
+        let store = MemorySecrets()
         let serviceName = UUID().uuidString
         let (auth, _, _) = makeService(store: store, serviceName: serviceName)
         let generation = auth.authSessionGeneration
@@ -217,7 +176,7 @@ struct AuthSessionGenerationTests {
 
         let relaunchedManager = TokenManager(
             keychainService: serviceName,
-            secureStore: store.tokenStore()
+            store: store.store
         )
         let relaunched = AuthService(tokenManager: relaunchedManager)
         #expect(!relaunched.isSignedIn)
@@ -226,7 +185,7 @@ struct AuthSessionGenerationTests {
 
     @Test("Device sign in followed by refresh stays persisted")
     func normalSignInAndRefresh() async {
-        let store = MemorySecureStore()
+        let store = MemorySecrets()
         let serviceName = UUID().uuidString
         let (auth, _, _) = makeService(store: store, serviceName: serviceName)
         let generation = auth.authSessionGeneration
@@ -244,7 +203,7 @@ struct AuthSessionGenerationTests {
 
         let relaunched = TokenManager(
             keychainService: serviceName,
-            secureStore: store.tokenStore()
+            store: store.store
         )
         #expect(relaunched.initialSnapshot.accessToken == "refreshed-access")
         #expect(relaunched.initialSnapshot.refreshToken == "refresh")
@@ -252,7 +211,7 @@ struct AuthSessionGenerationTests {
 
     @Test("Secure-store clear failure is reported and not published as signed out")
     func secureStoreClearFailureIsTruthful() async {
-        let store = MemorySecureStore()
+        let store = MemorySecrets()
         let (auth, _, _) = makeService(store: store)
         let generation = auth.authSessionGeneration
         #expect(await auth.commitDeviceCredentials(
@@ -261,7 +220,7 @@ struct AuthSessionGenerationTests {
             expiry: Date().addingTimeInterval(3_600),
             generation: generation
         ))
-        store.failDelete = true
+        store.refuseToDelete()
 
         #expect(!(await auth.signOut()))
         #expect(auth.authSnapshot.phase == .secureStoreClearFailed)

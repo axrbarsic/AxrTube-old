@@ -52,8 +52,7 @@ extension PlaybackViewModel {
         if position > 0 { savedPositionToRestore = position }
         engine.prepare()
         cancelPlaybackProgressWatch()
-        await VideoPreloadCache.shared.invalidatePlayerInfo(for: video.id)
-        HLSManifestCache.shared.invalidate(for: video.id)
+        await VideoPreloadCache.shared.forgetPlayer(video.id)
         do {
             while sourceAttempts.canSearch {
                 sourceAttempts.beginSearch()

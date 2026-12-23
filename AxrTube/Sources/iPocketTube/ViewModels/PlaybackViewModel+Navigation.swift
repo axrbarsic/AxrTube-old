@@ -18,28 +18,17 @@ extension PlaybackViewModel {
         guard settings.policy.allows(.preload) else { return }
         let queue = currentQueue
         let sponsorCats = settings.activeSponsorCategories
-        let token = currentAuthToken
         Task(priority: .userInitiated) { [weak self] in
             guard let next = await queue.videoAt(index: index) else { return }
             playerLog.notice("[prefetch] next-queue video index=\(index) id=\(next.id)")
-            await VideoPreloadCache.shared.prefetch(
-                videoId: next.id,
-                sponsorCategories: sponsorCats,
-                authToken: token,
-                priority: .immediate
-            )
+            await VideoPreloadCache.shared.prefetch(next.id, categories: sponsorCats, priority: .nextInQueue)
             // Also prefetch the one after — avoids a cold start if the user
             // taps "next" quickly before the first prefetch completes.
             guard let _ = self else { return }
             let afterNext = await queue.videoAt(index: index + 1)
             if let afterNext {
                 playerLog.notice("[prefetch] next+1 queue video index=\(index + 1) id=\(afterNext.id)")
-                await VideoPreloadCache.shared.prefetch(
-                    videoId: afterNext.id,
-                    sponsorCategories: sponsorCats,
-                    authToken: token,
-                    priority: .visible   // beats home-feed card prefetches so it finishes before the user taps twice
-                )
+                await VideoPreloadCache.shared.prefetch(afterNext.id, categories: sponsorCats, priority: .visible)
             }
         }
     }

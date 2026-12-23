@@ -146,7 +146,6 @@ struct AppSettingsMigrationTests {
             "sponsorBlockActions": {},
             "sponsorBlockMinSegmentDuration": 2.5,
             "sponsorBlockExcludedChannels": {},
-            "deArrowEnabled": true,
             "audioOnlyMode": true,
             "preferH264": true,
             "iCloudSyncEnabled": true
@@ -172,7 +171,6 @@ struct AppSettingsMigrationTests {
         #expect(settings.historyState == .disabled)
         #expect(settings.sponsorBlockEnabled == false)
         #expect(settings.sponsorBlockMinSegmentDuration == 2.5)
-        #expect(settings.deArrowEnabled == true)
         #expect(settings.audioOnlyMode == true)
 
         // Missing field must decode to 0 (the pre-migration sentinel)
@@ -212,7 +210,6 @@ struct AppSettingsMigrationTests {
             "sponsorBlockActions": {},
             "sponsorBlockMinSegmentDuration": 0,
             "sponsorBlockExcludedChannels": {},
-            "deArrowEnabled": false,
             "audioOnlyMode": false,
             "preferH264": false,
             "iCloudSyncEnabled": false,
@@ -253,7 +250,6 @@ struct AppSettingsMigrationTests {
         original.themeName = .colorWashDark
         original.historyState = .disabled
         original.sponsorBlockEnabled = false
-        original.deArrowEnabled = true
         original.compactSearchCards = false
         original.compactMediaLibraryCards = true
         original.lowBandwidthAudioMode = true
@@ -275,7 +271,6 @@ struct AppSettingsMigrationTests {
         #expect(decoded.themeName == original.themeName)
         #expect(decoded.historyState == original.historyState)
         #expect(decoded.sponsorBlockEnabled == original.sponsorBlockEnabled)
-        #expect(decoded.deArrowEnabled == original.deArrowEnabled)
         #expect(decoded.compactSearchCards == original.compactSearchCards)
         #expect(decoded.compactMediaLibraryCards == original.compactMediaLibraryCards)
         #expect(decoded.lowBandwidthAudioMode == original.lowBandwidthAudioMode)

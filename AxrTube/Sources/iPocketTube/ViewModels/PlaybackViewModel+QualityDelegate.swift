@@ -46,23 +46,18 @@ extension PlaybackViewModel: QualityEventHandler {
         guard !Task.isCancelled, settings.policy.allowsVideo else { return }
         isQualityChangePending = false
         let nsErr = (error as? NSError) ?? NSError(domain: "", code: 0)
-        let action = qualityRecoveryAction(
-            for: nsErr,
-            quality: quality,
-            hasAppliedH264Cap: hasAppliedH264Cap
-        )
-        switch action {
-        case .retry403Recovery:
+        switch QualityRecovery(after: nsErr, quality: quality, alreadyLimited: hasAppliedH264Cap) {
+        case .anotherSource:
             if let video = currentVideo {
                 playerLog.notice("Quality-switch 403 — looking for another source")
                 startSourceSearch(video: video, error: error)
             }
-        case .revertToAuto:
+        case .automaticQuality:
             playerLog.notice("Quality-switch failed — reverting selectedFormat to Auto")
             qualityManager.selectedFormat = nil
             toastMessage = "Quality unavailable — reverting to Auto"
             await qualityManager.reloadHLSItem(seekTo: currentTime, quality: .auto)
-        case .retryWithH264Cap:
+        case .limitedBitrate:
             guard playingSource?.kind != .files else {
                 if let video = currentVideo { startSourceSearch(video: video, error: error) }
                 return
@@ -71,9 +66,9 @@ extension PlaybackViewModel: QualityEventHandler {
             qualityManager.hasAppliedH264Cap = true
             toastMessage = "Adjusting quality for this device…"
             await qualityManager.reloadHLSItemH264Capped(seekTo: currentTime)
-        case .fail(let e):
+        case .giveUp:
             pendingSeekTarget = nil
-            engine.fail(e ?? PlaybackTransportError.failedWhilePlaying)
+            engine.fail(error ?? PlaybackTransportError.failedWhilePlaying)
         }
     }
 

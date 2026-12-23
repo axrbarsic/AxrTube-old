@@ -30,7 +30,7 @@ struct StoredFormatTests {
      "enabledSections":["shorts","history"],"historyState":"disabled","sponsorBlockEnabled":false,
      "sponsorBlockActions":["music_offtopic","skip"],"sponsorBlockMinSegmentDuration":2.5,
      "sponsorBlockExcludedChannels":{"UC1":"Один"},"blockedChannels":{"UC2":"Два"},
-     "preferredAudioLanguage":"ru","preferredCaptionLanguage":"en","deArrowEnabled":true,"audioOnlyMode":true,
+     "preferredAudioLanguage":"ru","preferredCaptionLanguage":"en","audioOnlyMode":true,
      "offlineAutoSaveMode":"audio","offlineStorageLimitMB":2048,"downloadsWiFiOnly":true,
      "lowBandwidthAudioMode":true,"experimentalEDRPressGlowEnabled":false,"dynamicIslandMode":"off"}
     """
@@ -61,8 +61,8 @@ struct StoredFormatTests {
          "thumbnailURL":"https://i.ytimg.com/a.jpg","duration":61.5,"viewCount":12,"publishedAt":700000000,
          "publishedTimeText":"2 дня назад","publicationDateStatus":"unavailable","isLive":true,"isUpcoming":true,
          "isShort":true,"hasPortraitThumbnail":true,"watchProgress":0.5,"playlistId":"PL","playlistIndex":3,
-         "badges":["4K"],"notInterestedToken":"a","dontLikeToken":"b","hideChannelToken":"c","deArrowTitle":"d",
-         "deArrowThumbnailTimestamp":1.5,"channelAvatarURL":"https://yt3.ggpht.com/a"}
+         "badges":["4K"],"notInterestedToken":"a","dontLikeToken":"b","hideChannelToken":"c",
+         "channelAvatarURL":"https://yt3.ggpht.com/a"}
         """)
         var local = Video(id: "a", title: "", channelTitle: "")
         local.localFileURL = URL(fileURLWithPath: "/tmp/a.mp4")

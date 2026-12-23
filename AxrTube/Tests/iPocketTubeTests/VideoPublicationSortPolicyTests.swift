@@ -150,15 +150,6 @@ struct VideoPublicationSortPolicyTests {
         #expect(result.map(\.publishedTimeText) == input.map(\.publishedTimeText))
     }
 
-    @Test("Playlist summaries do not claim a video publication date")
-    func playlistSummaryPresentation() {
-        let summary = Video(id: "PL123", title: "Playlist", channelTitle: "", playlistId: "PL123")
-        let item = Video(id: "video", title: "Video", channelTitle: "", playlistId: "PL123")
-
-        #expect(!VideoPublicationPresentationPolicy.showsPublicationDate(for: summary))
-        #expect(VideoPublicationPresentationPolicy.showsPublicationDate(for: item))
-    }
-
     @Test("Enrichment succeeds once, deduplicates IDs, and reuses TTL cache")
     func enrichmentSuccessDedupAndCache() async {
         let counter = PublicationResolverCounter(result: Date(timeIntervalSince1970: 400))

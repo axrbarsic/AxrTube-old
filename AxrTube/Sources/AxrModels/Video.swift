@@ -44,10 +44,6 @@ public struct Video: Identifiable, Hashable, Codable, Sendable {
     public var dontLikeToken: String?
     public var hideChannelToken: String?
 
-    // Замены от DeArrow
-    public var deArrowTitle: String?
-    public var deArrowThumbnailTimestamp: Double?
-
     // Файл на этом устройстве. Живёт, пока открыт ролик, и не записывается.
     public var localFileURL: URL?
     public var localMediaKind: OfflineMediaKind?
@@ -58,7 +54,6 @@ public struct Video: Identifiable, Hashable, Codable, Sendable {
         case isLive, isUpcoming, isShort, hasPortraitThumbnail
         case watchProgress, playlistId, playlistIndex
         case notInterestedToken, dontLikeToken, hideChannelToken
-        case deArrowTitle, deArrowThumbnailTimestamp
     }
 
     public init(

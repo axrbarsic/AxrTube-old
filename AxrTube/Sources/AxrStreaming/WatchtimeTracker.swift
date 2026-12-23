@@ -1,147 +1,70 @@
 import Foundation
 import os
 
-private let trackerLog = Logger(subsystem: appSubsystem, category: "WatchtimeTracker")
+private let log = Logger(subsystem: appSubsystem, category: "Watchtime")
 
-// MARK: - WatchtimeTracker
-//
-// Owns all watch-history state for a single video session:
-// position saving (VideoStateStore), playback-started ping, and
-// watchtime segment reporting (InnerTubeAPI).
-//
-// Mirrors Android's VideoStateController + WatchHistory reporting.
-//
-// Lifecycle per video:
-//   transition(to:cpn:flushPosition:flushDuration:)
-//     → called from load() to flush the previous session and begin a new one.
-//       Returns a @Sendable async closure; fire it in a detached Task.
-//
-//   setTrackingURLs(_:)
-//     → called once authenticated tracking URLs resolve in loadAsync.
-//
-//   checkpoint(position:duration:)
-//     → called from suspend(), stop().
-//       The segment start is recorded lazily on the first call,
-//       which also fires reportPlaybackStarted.
-
+/// Запоминает место остановки и сообщает YouTube, какой отрезок ролика просмотрен.
+/// Благодаря этому ролик попадает в историю аккаунта с полоской прогресса.
 @MainActor
 public final class WatchtimeTracker {
-
-    // MARK: - Private state
+    private struct Visit {
+        var video = ""
+        /// Случайный номер просмотра: по нему YouTube связывает отметки между собой.
+        var session = ""
+        var addresses: PlaybackTrackingURLs?
+        /// Начало ещё не отправленного отрезка. `nil`, пока не отправлена первая отметка.
+        var from: TimeInterval?
+    }
 
     private let api: InnerTubeAPI
+    private let states: VideoStateStore
+    private var visit = Visit()
 
-    private var videoId: String = ""
-    private var cpn: String = ""
-    private var trackingURLs: PlaybackTrackingURLs?
-    /// Nil until the first checkpoint() — the lazy segment start.
-    /// First checkpoint sets this and fires reportPlaybackStarted.
-    private var segmentStart: TimeInterval?
-
-    // MARK: - Init
-
-    public init(api: InnerTubeAPI) {
-        self.api = api
+    public init(api: InnerTubeAPI, states: VideoStateStore = .shared) {
+        (self.api, self.states) = (api, states)
     }
 
-    // MARK: - Transition (load → new video)
-
-    /// Atomically captures the current session for async flushing and resets state
-    /// for the new video. Call from `load()`:
-    ///
-    /// ```swift
-    /// let flush = tracker.transition(to: video.id, cpn: ..., flushPosition: pos, flushDuration: dur)
-    /// Task { await flush() }
-    /// ```
-    ///
-    /// The returned closure owns its own copy of the old session state, so calling
-    /// `begin()` / `setTrackingURLs()` for the new video immediately after is safe.
-    @discardableResult
-    public func transition(
-        to newVideoId: String,
-        cpn newCPN: String,
-        flushPosition: TimeInterval,
-        flushDuration: TimeInterval
-    ) -> @Sendable () async -> Void {
-        // Capture old session synchronously.
-        let oldVideoId    = videoId
-        let oldCPN        = cpn
-        let oldURLs       = trackingURLs
-        let oldSegStart   = segmentStart
-        let api           = self.api
-
-        // Reset to new session synchronously — no race with the returned closure.
-        videoId      = newVideoId
-        cpn          = newCPN
-        trackingURLs = nil
-        segmentStart = nil
-
-        trackerLog.notice("transition: \(oldVideoId, privacy: .public) → \(newVideoId, privacy: .public) cpn=\(newCPN.prefix(8), privacy: .public)…")
-
+    /// Начать учёт нового ролика. Возвращает работу, которая досылает отметку о прежнем.
+    /// Если `position` не задана, прежний ролик не отмечается.
+    public func begin(_ video: String, session: String, leavingAt position: TimeInterval? = nil,
+                      of duration: TimeInterval = 0) -> @Sendable () async -> Void {
+        let (old, api, states) = (visit, api, states)
+        visit = Visit(video: video, session: session)
+        guard let position, duration > 0, !old.video.isEmpty else { return {} }
         return {
-            guard !oldVideoId.isEmpty, flushDuration > 0 else { return }
-            if oldSegStart == nil {
-                // Playback started but checkpoint was never reached — fire ping now.
-                await api.reportPlaybackStarted(videoId: oldVideoId, cpn: oldCPN, trackingURLs: oldURLs)
+            if old.from == nil {
+                await api.reportPlaybackStarted(videoId: old.video, cpn: old.session, trackingURLs: old.addresses)
             }
-            // Use 0 when no prior checkpoint set a segment start so that the reported
-            // interval is [0, flushPosition] rather than [flushPosition, flushPosition].
-            // YouTube ignores zero-length watchtime segments (st == et), which would
-            // prevent cmt from being recorded and leave the watch-progress bar stale.
-            let segStart = oldSegStart ?? 0
-            trackerLog.notice("transition flush: videoId=\(oldVideoId, privacy: .public) st=\(Int(segStart))s et=\(Int(flushPosition))s")
-            await VideoStateStore.shared.save(videoId: oldVideoId, position: flushPosition, duration: flushDuration)
-            await api.reportWatchtime(videoId: oldVideoId, cpn: oldCPN, trackingURLs: oldURLs,
-                                      segmentStart: segStart, segmentEnd: flushPosition)
+            await states.save(videoId: old.video, position: position, duration: duration)
+            await Self.report(old, from: old.from ?? 0, to: position, api: api)
         }
     }
 
-    // MARK: - Tracking URLs
-
-    /// Store authenticated tracking URLs once they resolve in `loadAsync`.
-    /// Safe to call any time between `transition` and the first `checkpoint`.
-    public func setTrackingURLs(_ urls: PlaybackTrackingURLs?) {
-        trackingURLs = urls
-        trackerLog.notice("setTrackingURLs: \(urls != nil ? "account-bound" : "nil", privacy: .public)")
+    /// Адреса отметок приходят позже самого ролика.
+    public func setTrackingURLs(_ addresses: PlaybackTrackingURLs?) {
+        visit.addresses = addresses
     }
 
-    // MARK: - Checkpoint (suspend / stop)
-
-    /// Records the current watch position and reports the watched interval.
-    ///
-    /// The first call is the lazy playback-start: it fires `reportPlaybackStarted`
-    /// and records the segment start. Subsequent calls save the position and
-    /// report the interval [segmentStart, position].
+    /// Пауза, сворачивание или закрытие плеера.
     public func checkpoint(position: TimeInterval, duration: TimeInterval) async {
-        guard !videoId.isEmpty, duration > 0 else { return }
-
-        let vid       = videoId
-        let localCPN  = cpn
-        let localURLs = trackingURLs
-
-        if segmentStart == nil {
-            // Use 0 as the segment start so the reported interval is [0, position]
-            // rather than [position, position]. YouTube ignores zero-length watchtime
-            // segments (st == et), which would prevent cmt from being recorded and
-            // leave the watch-progress bar stuck at a stale value.
-            segmentStart = 0
-            trackerLog.notice("checkpoint (first): videoId=\(vid, privacy: .public) pos=\(Int(position))s — firing playbackStarted")
-            await api.reportPlaybackStarted(videoId: vid, cpn: localCPN, trackingURLs: localURLs)
+        let current = visit
+        guard !current.video.isEmpty, duration > 0 else { return }
+        // Отрезок считается от нуля: отрезок нулевой длины YouTube отбрасывает вместе с местом остановки.
+        let from = current.from ?? 0
+        // Сдвигаем до отправки: пока она идёт, может начаться другой ролик.
+        visit.from = position
+        if current.from == nil {
+            await api.reportPlaybackStarted(videoId: current.video, cpn: current.session, trackingURLs: current.addresses)
         }
+        await states.save(videoId: current.video, position: position, duration: duration)
+        await Self.report(current, from: from, to: position, api: api)
+    }
 
-        let segStart = segmentStart ?? 0
-        trackerLog.notice("checkpoint: videoId=\(vid, privacy: .public) st=\(Int(segStart))s et=\(Int(position))s dur=\(Int(duration))s")
-        await VideoStateStore.shared.save(videoId: vid, position: position, duration: duration)
-        guard position >= segStart else {
-            // A backward seek makes [segStart, position] an invalid interval
-            // (st > et), which YouTube drops. Skip the report and rebase the
-            // segment so the next forward interval is correct.
-            trackerLog.notice("checkpoint: backward seek to \(Int(position))s — rebasing segment start")
-            segmentStart = position
-            return
-        }
-        await api.reportWatchtime(videoId: vid, cpn: localCPN, trackingURLs: localURLs,
-                                   segmentStart: segStart, segmentEnd: position)
-        segmentStart = position
+    private nonisolated static func report(_ visit: Visit, from: TimeInterval, to: TimeInterval, api: InnerTubeAPI) async {
+        // После перемотки назад отрезок вышел бы вывернутым.
+        guard to >= from else { return }
+        log.notice("\(visit.video, privacy: .public): просмотрено \(Int(from))–\(Int(to)) с")
+        await api.reportWatchtime(videoId: visit.video, cpn: visit.session, trackingURLs: visit.addresses,
+                                  segmentStart: from, segmentEnd: to)
     }
 }

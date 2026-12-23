@@ -240,19 +240,16 @@ public final class PlaybackViewModel {
     @ObservationIgnored var library = PinnedStreamLibrary.shared
     let api: InnerTubeAPI
     let sponsorBlock: SponsorBlockService
-    let deArrow: DeArrowService
     public var settings: AppSettings
     /// Shorts loop the current item regardless of the regular loop setting.
     public var loopsCurrentItem = false
     var hasAuthToken: Bool = false
-    var currentAuthToken: String? = nil
     var authSnapshotGeneration: UInt64?
     var authPropagationTask: Task<Void, Never>?
 
     public convenience init(
         api: InnerTubeAPI = InnerTubeAPI(),
         sponsorBlock: SponsorBlockService = SponsorBlockService(),
-        deArrow: DeArrowService = DeArrowService(),
         settings: AppSettings = AppSettings(),
         currentQueue: CurrentQueueStore = .shared
     ) {
@@ -261,14 +258,13 @@ public final class PlaybackViewModel {
         #else
         let audio = DesktopAudioSystem()
         #endif
-        self.init(api: api, sponsorBlock: sponsorBlock, deArrow: deArrow,
+        self.init(api: api, sponsorBlock: sponsorBlock,
                   settings: settings, currentQueue: currentQueue, audio: audio)
     }
 
     init(
         api: InnerTubeAPI = InnerTubeAPI(),
         sponsorBlock: SponsorBlockService = SponsorBlockService(),
-        deArrow: DeArrowService = DeArrowService(),
         settings: AppSettings = AppSettings(),
         currentQueue: CurrentQueueStore = .shared,
         audio: any AudioSystem
@@ -280,7 +276,6 @@ public final class PlaybackViewModel {
         self.api = api
         self.tracker = WatchtimeTracker(api: api)
         self.sponsorBlock = sponsorBlock
-        self.deArrow = deArrow
         self.settings = settings
 
         // Create managers before any other setup (they hold no back-references yet).

@@ -13,7 +13,7 @@ extension AuthService {
         let interval: Int
     }
 
-    func requestDeviceCode(creds: YouTubeClientCredentials) async throws -> DeviceCodeResponse {
+    func requestDeviceCode(creds: ClientCredentials) async throws -> DeviceCodeResponse {
         var req = URLRequest(url: Self.deviceCodeURL)
         req.httpMethod = "POST"
         req.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
@@ -48,7 +48,7 @@ extension AuthService {
     func pollForToken(
         deviceCode: String,
         interval: TimeInterval,
-        creds: YouTubeClientCredentials,
+        creds: ClientCredentials,
         pollImmediately: Bool = false,
         generation: UInt64
     ) async {
@@ -102,7 +102,7 @@ extension AuthService {
 
     func exchangeDeviceCode(
         deviceCode: String,
-        creds: YouTubeClientCredentials,
+        creds: ClientCredentials,
         generation: UInt64
     ) async throws {
         guard isCurrentAuthGeneration(generation) else { throw CancellationError() }

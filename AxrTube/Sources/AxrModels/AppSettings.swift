@@ -70,7 +70,6 @@ public struct AppSettings: Sendable {
     /// Более короткие отрезки не трогаем.
     public var sponsorBlockMinSegmentDuration = 0.0
     public var sponsorBlockExcludedChannels: [String: String] = [:]
-    public var deArrowEnabled = false
 
     /// Растёт, когда старые настройки надо один раз исправить.
     public var settingsVersion = 6

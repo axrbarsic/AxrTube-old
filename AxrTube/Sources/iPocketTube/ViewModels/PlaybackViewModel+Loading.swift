@@ -91,12 +91,10 @@ extension PlaybackViewModel {
         if settings.historyState == .enabled, duration > 0 {
             let pos = self.currentTime
             let dur = self.duration
-            let flush = tracker.transition(to: video.id, cpn: InnerTubeAPI.generateCPN(),
-                                           flushPosition: pos, flushDuration: dur)
+            let flush = tracker.begin(video.id, session: InnerTubeAPI.generateCPN(), leavingAt: pos, of: dur)
             Task { await flush() }
         } else {
-            tracker.transition(to: video.id, cpn: InnerTubeAPI.generateCPN(),
-                               flushPosition: 0, flushDuration: 0)
+            _ = tracker.begin(video.id, session: InnerTubeAPI.generateCPN())
         }
 
         // Stop and clear the current item immediately so the previous frame
@@ -258,31 +256,23 @@ extension PlaybackViewModel {
             // --- Cache-first load ---
             // Check VideoPreloadCache for all data types. Fresh hits skip the network
             // call entirely; partial hits fill only the missing pieces in parallel.
-            let cached = try await session.wait { await VideoPreloadCache.shared.consume(videoId: video.id) }
+            let cached = try await session.wait { await VideoPreloadCache.shared.prepared(video.id) }
             // Log the full cache verdict as a single breadcrumb so wrong-video / prefetch-race
             // scenarios are immediately visible in Firebase reports.
-            let cacheVerdict = "playerInfo=\(cached.playerInfo != nil) nextInfo=\(cached.nextInfo != nil) sponsor=\(cached.sponsorSegments != nil) endCards=\(cached.endCards != nil) tracking=\(cached.trackingURLs != nil) complete=\(cached.isComplete)"
-            if cached.playerInfo != nil {
+            let cacheVerdict = cached.summary
+            if cached.player != nil {
                 playerLog.notice("PREFETCH_HIT: \(video.id) — \(cacheVerdict)")
             } else {
                 playerLog.notice("PREFETCH_MISS: \(video.id) — \(cacheVerdict)")
             }
-            self.cacheStatusSummary = "pi:\(cached.playerInfo != nil ? "HIT" : "MISS")"
-
-            // Apply cached DeArrow overrides (community title / thumbnail timestamp).
-            // Done immediately after consume() so VideoCardView can show the override
-            // as soon as the player screen appears, before Phase 2 completes.
-            if settings.deArrowEnabled, let deArrow = cached.deArrowBranding {
-                currentVideo?.deArrowTitle = deArrow.title
-                currentVideo?.deArrowThumbnailTimestamp = deArrow.thumbnailTimestamp
-            }
+            self.cacheStatusSummary = "pi:\(cached.player != nil ? "HIT" : "MISS")"
 
             // --- Player info (stream URLs + metadata) ---
             // Kick off an authenticated TV-client player request in parallel with the
             // primary iOS player fetch when the cache doesn't already have tracking URLs.
             // cached.trackingURLs is PlaybackTrackingURLs?? — .some(nil) means the prefetch
             // ran before auth was ready; treat that as a miss so we still get live URLs.
-            let cachedTrackingURLs: PlaybackTrackingURLs? = cached.trackingURLs.flatMap { $0 }
+            let cachedTrackingURLs: PlaybackTrackingURLs? = cached.tracking
             let trackingAuthGeneration = authSnapshotGeneration
             let authTrackingTask: Task<PlaybackTrackingURLs?, Never>?
             if cachedTrackingURLs != nil {
@@ -296,10 +286,10 @@ extension PlaybackViewModel {
 
             // --- Источник ---
             // Заранее полученный ответ без HLS бесполезен: быстрее спросить заново.
-            var known = cached.playerInfo
+            var known = cached.player
             if known?.hlsURL == nil {
                 known = try await session.wait {
-                    await VideoPreloadCache.shared.inFlightPlayerFetch(videoId: video.id)?.value
+                    await VideoPreloadCache.shared.pendingPlayer(video.id)?.value
                 }
             }
             var request = sourceRequest(for: video)
@@ -310,7 +300,7 @@ extension PlaybackViewModel {
             let source = try await session.wait { try await self.sourceResolver.resolve(request) }
             let info = source.info
             if source.key.client == .startup {
-                try await session.wait { await VideoPreloadCache.shared.store(playerInfo: info, for: video.id) }
+                try await session.wait { await VideoPreloadCache.shared.save(info, for: video.id) }
             }
             adoptSource(source, session: session)
             autoApplyCaptionPreference(tracks: info.captionTracks)
@@ -327,9 +317,10 @@ extension PlaybackViewModel {
             playerLog.notice("[sponsorBlock] enabled=\(settings.sponsorBlockEnabled) channelExcluded=\(channelIsExcluded) categories=\(settings.activeSponsorCategories.count)")
             var sponsorCached = false
             if settings.sponsorBlockEnabled, !channelIsExcluded {
-                if let cachedSegments = cached.sponsorSegments {
+                if let saved = cached.segments {
+                    let cachedSegments = saved.value
                     // Cache hit (fresh or stale) — apply immediately.
-                    let isStaleSponsor = cached.staleFields.contains(.sponsorSegments)
+                    let isStaleSponsor = saved.isStale
                     let minDur = settings.sponsorBlockMinSegmentDuration
                     let filtered = minDur > 0
                         ? cachedSegments.filter { ($0.end - $0.start) >= minDur }

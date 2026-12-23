@@ -136,7 +136,7 @@ public final class PlaylistViewModel {
         guard !Task.isCancelled, fetchGeneration == generation else { return }
         playlistLog.notice("fetchPlaylistVideos id=\(playlistID) page=\(token == nil ? "first" : "continuation")")
         do {
-            let group = try await retryWithBackoff(label: "PlaylistVM") {
+            let group = try await retrying("PlaylistVM") {
                 try await api.fetchPlaylistVideos(playlistId: playlistID, continuationToken: token)
             }
             guard !Task.isCancelled, fetchGeneration == generation else { return }

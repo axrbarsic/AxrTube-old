@@ -39,6 +39,12 @@ struct TileDetails: Equatable, Sendable {
                 let label = item["lineItemRenderer", "text"]
                 guard let shown = label.text else { continue }
                 let full = label["accessibility", "accessibilityData", "label"].string ?? shown
+                // «5 views • 2 days ago» одной надписью.
+                let halves = shown.split(separator: "•").map { $0.trimmingCharacters(in: .whitespaces) }
+                if halves.count == 2, Wording.isViewCount(halves[0]), Wording.isAge(halves[1]) {
+                    (views, published) = (views ?? Wording.number(halves[0]), published ?? halves[1])
+                    continue
+                }
                 if shown.lowercased().contains("members only") {
                     isMembersOnly = true
                 } else if Wording.isAge(full), !Wording.isViewCount(full) {
@@ -65,6 +71,8 @@ struct LockupDetails {
             for (column, part) in line["metadataParts"].list.enumerated() {
                 guard let shown = part["text"].text else { continue }
                 let full = part["accessibilityLabel"].string ?? shown
+                // У курсов в поиске сюда попадает всё описание целиком.
+                guard shown.count < 80 else { continue }
                 let isViews = Wording.isViewCount(full)
                 if row == 0, column == 0, !isViews, !Wording.isAge(full) {
                     channel = shown

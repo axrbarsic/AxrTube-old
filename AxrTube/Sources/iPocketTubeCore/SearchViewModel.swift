@@ -200,7 +200,7 @@ public final class SearchViewModel {
             if generation == searchGeneration { isLoading = false }
         }
         do {
-            let group = try await retryWithBackoff(label: "SearchVM") {
+            let group = try await retrying("SearchVM") {
                 try await api.search(query: query, continuationToken: continuationToken, filter: filter)
             }
             guard isCurrentSearch(generation, query: query) else { return }
@@ -343,7 +343,7 @@ public final class ChannelViewModel {
         loadTask = Task {
             defer { if generation == expectedGeneration { isLoading = false } }
             do {
-                let group = try await retryWithBackoff(label: "ChannelVM") {
+                let group = try await retrying("ChannelVM") {
                     try await api.fetchChannelVideos(channelId: id, continuationToken: token)
                 }
                 guard !Task.isCancelled, generation == expectedGeneration else { return }

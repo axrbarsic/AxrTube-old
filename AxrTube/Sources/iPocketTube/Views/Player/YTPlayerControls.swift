@@ -66,7 +66,7 @@ struct YTPlayerControls: View {
             }
             Spacer()
             autoplayToggle
-            AirPlayRoutePickerView()
+            AirPlayButton()
                 .frame(width: 40, height: 40)
                 .accessibilityIdentifier("player.airPlayButton")
             if isPiPAvailable {

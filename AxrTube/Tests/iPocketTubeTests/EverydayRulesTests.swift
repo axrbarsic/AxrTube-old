@@ -60,3 +60,17 @@ struct EverydayRulesTests {
         #expect(InnerTubeAPI.patience == 30)
     }
 }
+
+@Suite("Ссылки в тексте")
+struct TimeLinkTests {
+    @Test func addressesAndTimesBecomeLinks() {
+        let text = TimeLink.text("С 1:23 см. https://example.com/a")
+        #expect(text.runs.compactMap(\.link).map(\.absoluteString) == ["ipockettube://seek/83", "https://example.com/a"])
+        #expect(TimeLink.text("просто 42").runs.allSatisfy { $0.link == nil })
+    }
+
+    @Test func onlyOwnLinksSeek() throws {
+        #expect(TimeLink.seconds(in: try #require(TimeLink.url(83))) == 83)
+        #expect(TimeLink.seconds(in: try #require(URL(string: "https://seek/83"))) == nil)
+    }
+}

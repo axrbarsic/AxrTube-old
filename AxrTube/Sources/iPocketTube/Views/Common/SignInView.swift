@@ -97,7 +97,7 @@ public struct SignInView: View {
             VStack(spacing: 28) {
                 Spacer(minLength: 20)
 
-                Image(systemName: AppSymbol.tvMediabox)
+                Image(systemName: "tv.and.mediabox")
                     .font(.system(size: 64))
                     .foregroundStyle(iPocketTubeVisualTokens.redAccent)
 
@@ -162,7 +162,7 @@ public struct SignInView: View {
                     iPocketTubeHaptics.shared.perform(.operationSucceeded)
                     UIPasteboard.general.string = info.userCode
                 } label: {
-                    Label("Скопировать код", systemImage: AppSymbol.copyDoc)
+                    Label("Скопировать код", systemImage: "doc.on.doc")
                 }
                 .buttonStyle(.bordered)
 
@@ -211,7 +211,7 @@ struct QRCodeView: View {
                     .frame(width: geo.size.width, height: geo.size.height)
             }
         } else {
-            Image(systemName: AppSymbol.qrcode)
+            Image(systemName: "qrcode")
                 .resizable()
                 .scaledToFit()
                 .foregroundStyle(.secondary)
@@ -249,7 +249,7 @@ private struct CountdownView: View {
     var body: some View {
         Group {
             if remaining > 0 {
-                Label(timeString, systemImage: AppSymbol.clock)
+                Label(timeString, systemImage: "clock")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             } else {

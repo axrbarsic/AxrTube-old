@@ -1,7 +1,7 @@
 #if os(iOS)
 import SwiftUI
 
-/// Окно «Статистика»: открывается и закрывается касанием двумя пальцами.
+/// Окно «Статистика», включается в настройках плеера.
 struct PlaybackStatsView: View {
     let rows: [PlaybackStat]
 

@@ -17,7 +17,7 @@ public struct PlaylistView: View {
     @Environment(\.innerTubeAPI) private var api
     @Environment(\.dismiss) private var dismiss
     @State private var vm: PlaylistModel
-    @State private var channelDestination: ChannelDestination?
+    @State private var openedChannel: String?
     @Environment(PlayerRouter.self) private var playerRouter
 
     public init(
@@ -62,12 +62,12 @@ public struct PlaylistView: View {
         .task(id: playlistId) {
             vm.open()
         }
-        .navigationDestination(item: $channelDestination) { dest in
-            ChannelView(channelId: dest.channelId, catalogContext: catalogContext)
+        .navigationDestination(item: $openedChannel) { channel in
+            ChannelView(channelId: channel, catalogContext: catalogContext)
         }
         .onReceive(NotificationCenter.default.publisher(for: .openChannel)) { note in
             guard let channelId = note.userInfo?["channelId"] as? String, !channelId.isEmpty else { return }
-            channelDestination = ChannelDestination(channelId: channelId)
+            openedChannel = channelId
         }
     }
 
@@ -155,7 +155,7 @@ public struct PlaylistView: View {
 
     private var emptyState: some View {
         VStack(spacing: 16) {
-            Image(systemName: AppSymbol.stackLayers)
+            Image(systemName: "square.stack")
                 .font(.system(size: 60))
                 .foregroundStyle(.secondary)
             Text("В этом плейлисте нет видео")

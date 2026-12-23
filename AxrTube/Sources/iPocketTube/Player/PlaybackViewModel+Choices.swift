@@ -10,6 +10,18 @@ extension PlaybackViewModel {
         saveSettings?(change)
     }
 
+    // MARK: Качество и скорость
+
+    public func chooseQuality(_ format: VideoFormat?) {
+        remember { $0.preferredQuality = format.flatMap { .from(height: $0.height) } ?? .auto }
+        selectFormat(format)
+    }
+
+    public func chooseSpeed(_ speed: Double) {
+        remember { $0.playbackSpeed = speed }
+        setPlaybackSpeed(speed)
+    }
+
     // MARK: Звук
 
     public var availableAudioTracks: [AudioTrack] { sound.tracks }

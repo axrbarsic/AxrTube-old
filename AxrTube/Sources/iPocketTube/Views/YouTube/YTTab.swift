@@ -36,7 +36,7 @@ struct YTTabRoot: View {
     @Environment(\.innerTubeAPI) private var api
     @State private var showSearch = false
     @State private var showSettings = false
-    @State private var channel: ChannelDestination?
+    @State private var channel: String?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -69,14 +69,14 @@ struct YTTabRoot: View {
         .navigationDestination(isPresented: $showSettings) {
             YTSettingsView()
         }
-        .navigationDestination(item: $channel) { dest in
-            ChannelView(channelId: dest.channelId, catalogContext: .standard)
+        .navigationDestination(item: $channel) { id in
+            ChannelView(channelId: id, catalogContext: .standard)
         }
         .onChange(of: searchRequest) { _, _ in showSearch = true }
         .onReceive(NotificationCenter.default.publisher(for: .openChannel)) { note in
             // Only the visible tab navigates, so a channel never opens twice or off-screen.
             guard isSelected, let id = note.userInfo?["channelId"] as? String, !id.isEmpty else { return }
-            channel = ChannelDestination(channelId: id)
+            channel = id
         }
     }
 

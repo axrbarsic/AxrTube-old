@@ -22,7 +22,7 @@ RULES = [
     (r"\bcombatMode\b", {"AppSettings.swift", "AppSettings+Storage.swift", "PlaybackPolicy.swift", "SettingsStore.swift",
                          "RootView.swift", "YTSettingsView.swift", "YTTopBar.swift", "YTHomeFeedView.swift", "YTVideoCard.swift",
                          "GatedAsyncImage.swift", "ThumbnailFillView.swift", "MiniPlayerView.swift",
-                         "PlayerView+YTSettings.swift", "PlayerView+Watch.swift", "PlayerView+Presentation.swift"},
+                         "PlayerView+Panels.swift", "PlayerView+Watch.swift"},
      "плеер и службы спрашивают PlaybackPolicy, а не настройку режима"),
 ]
 

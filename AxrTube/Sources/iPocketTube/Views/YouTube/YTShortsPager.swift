@@ -96,8 +96,7 @@ private struct YTShortPage: View {
             ThumbnailFillView(primaryURL: video.thumbnailURL, fallbackURLs: video.thumbnailFallbackURLs)
                 .clipped()
             if isActive && playerState.presentation == .inline && playerState.currentVideo?.id == video.id {
-                FullScreenPlayerLayerView(hostView: playerState.picture, videoGravity: .resizeAspect,
-                                          ownsLayer: true)
+                PlayerPictureHost(picture: playerState.picture, isOwner: true)
                     .opacity(vm.isLoading ? 0 : 1)
                     .accessibilityHidden(true)
                 if vm.isLoading { ProgressView().tint(.white).scaleEffect(1.3) }

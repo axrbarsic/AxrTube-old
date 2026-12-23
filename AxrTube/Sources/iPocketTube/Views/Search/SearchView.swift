@@ -11,7 +11,7 @@ public struct SearchView: View {
     @Environment(SearchModel.self) var vm
     @Environment(\.innerTubeAPI) private var api
     @Environment(SettingsStore.self) var store
-    @State private var channelDestination: ChannelDestination?
+    @State private var openedChannel: String?
     @State private var showFilterSheet = false
     @FocusState var isSearchFocused: Bool
     @Environment(PlayerRouter.self) private var playerRouter
@@ -48,8 +48,8 @@ public struct SearchView: View {
         }
         .iPocketTubeScreenSurface()
         .toolbar(.hidden, for: .navigationBar)
-        .navigationDestination(item: $channelDestination) { dest in
-            ChannelView(channelId: dest.channelId, catalogContext: .search)
+        .navigationDestination(item: $openedChannel) { channel in
+            ChannelView(channelId: channel, catalogContext: .search)
         }
         .sheet(isPresented: $showFilterSheet) {
             SearchFilterSheet(current: vm.filter) { newFilter in
@@ -106,7 +106,7 @@ public struct SearchView: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel("Назад")
             }
-            Image(systemName: AppSymbol.search)
+            Image(systemName: "magnifyingglass")
                 .foregroundStyle(.secondary)
             TextField("Введите запрос", text: $vm.query)
                 .focused($isSearchFocused)
@@ -124,7 +124,7 @@ public struct SearchView: View {
                     iPocketTubeHaptics.shared.perform(.searchClear)
                     vm.leave()
                 } label: {
-                    Image(systemName: AppSymbol.xmarkCircle)
+                    Image(systemName: "xmark.circle.fill")
                         .foregroundStyle(.secondary)
                 }
                 .buttonStyle(.plain)

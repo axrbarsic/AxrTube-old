@@ -22,7 +22,7 @@ struct YTSubscriptionsView: View {
     @State private var followed: FollowedChannelsModel
     @State private var filter: SubscriptionFeedFilter = .all
     @State private var showAllChannels = false
-    @State private var channel: ChannelDestination?
+    @State private var channel: String?
     @State private var shorts: ShortsLaunch?
     @State private var isAtTop = true
     @Environment(AuthService.self) private var auth
@@ -61,8 +61,8 @@ struct YTSubscriptionsView: View {
             YTChannelsView(followed).navigationTitle("Все подписки")
                 .toolbar(.visible, for: .navigationBar)
         }
-        .navigationDestination(item: $channel) { dest in
-            ChannelView(channelId: dest.channelId, catalogContext: .mediaLibrary)
+        .navigationDestination(item: $channel) { id in
+            ChannelView(channelId: id, catalogContext: .mediaLibrary)
         }
         .fullScreenCover(item: $shorts) { launch in
             YTShortsPager(videos: launch.videos, startID: launch.startID, onClose: { shorts = nil })
@@ -90,7 +90,7 @@ struct YTSubscriptionsView: View {
                 ScrollView(.horizontal, showsIndicators: false) {
                     LazyHStack(alignment: .top, spacing: 14) {
                         ForEach(channels) { item in
-                            Button { channel = ChannelDestination(channelId: item.id) } label: {
+                            Button { channel = item.id } label: {
                                 VStack(spacing: 6) {
                                     CachedRemoteImage(url: item.thumbnailURL) { image in
                                         Image(uiImage: image).resizable().scaledToFill()

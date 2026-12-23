@@ -11,7 +11,7 @@ struct FilterChip: View {
             Text(label)
                 .font(.caption)
             Button(action: onRemove) {
-                Image(systemName: AppSymbol.xmark)
+                Image(systemName: "xmark")
                     .font(.caption2)
             }
         }

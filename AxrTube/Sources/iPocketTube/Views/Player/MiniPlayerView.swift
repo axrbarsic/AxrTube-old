@@ -44,8 +44,7 @@ struct MiniPlayerView: View {
                                             .padding(3)
                                     }
                             } else {
-                                FullScreenPlayerLayerView(hostView: playerState.picture, videoGravity: .resizeAspect,
-                                                          ownsLayer: playerState.presentation == .miniPlayer)
+                                PlayerPictureHost(picture: playerState.picture, isOwner: playerState.presentation == .miniPlayer)
                             }
                         }
                             .frame(width: 107, height: 60)

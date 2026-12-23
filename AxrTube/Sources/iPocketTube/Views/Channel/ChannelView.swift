@@ -18,7 +18,7 @@ public struct ChannelView: View {
     public let channelId: String
     public let catalogContext: VideoCardCatalogContext
     @State private var vm = ChannelPageModel()
-    @State private var channelDestination: ChannelDestination?
+    @State private var openedChannel: String?
     @State private var filter: ChannelFilter = .all
     @State private var isFollowedLocally = false
     @Environment(SettingsStore.self) private var store
@@ -48,12 +48,12 @@ public struct ChannelView: View {
             guard let id = vm.channel?.id else { return }
             isFollowedLocally = await LocalSubscriptionStore.shared.isFollowing(id)
         }
-        .navigationDestination(item: $channelDestination) { dest in
-            ChannelView(channelId: dest.channelId, catalogContext: catalogContext)
+        .navigationDestination(item: $openedChannel) { channel in
+            ChannelView(channelId: channel, catalogContext: catalogContext)
         }
         .onReceive(NotificationCenter.default.publisher(for: .openChannel)) { note in
             guard let channelId = note.userInfo?["channelId"] as? String, !channelId.isEmpty else { return }
-            channelDestination = ChannelDestination(channelId: channelId)
+            openedChannel = channelId
         }
         .fullScreenCover(item: $shortsLaunch) { launch in
             YTShortsPager(videos: launch.videos, startID: launch.startID, onClose: { shortsLaunch = nil })

@@ -26,7 +26,7 @@ extension SearchView {
                                     iPocketTubeHaptics.shared.perform(.searchHistoryDelete)
                                     vm.forget(entry)
                                 } label: {
-                                    Image(systemName: AppSymbol.xmark)
+                                    Image(systemName: "xmark")
                                         .foregroundStyle(.secondary)
                                         .font(.caption)
                                 }
@@ -61,7 +61,7 @@ extension SearchView {
                         isSearchFocused = false
                     } label: {
                         HStack(spacing: 12) {
-                            Image(systemName: AppSymbol.search)
+                            Image(systemName: "magnifyingglass")
                                 .foregroundStyle(.secondary)
                                 .frame(width: 20)
                             Text(suggestion)
@@ -97,7 +97,7 @@ extension SearchView {
 
     var noResultsView: some View {
         VStack(spacing: 16) {
-            Image(systemName: AppSymbol.questionCircle)
+            Image(systemName: "questionmark.circle")
                 .font(.system(size: 60))
                 .foregroundStyle(.secondary)
             Text("Ничего не найдено: \(vm.activeQuery ?? vm.query)")

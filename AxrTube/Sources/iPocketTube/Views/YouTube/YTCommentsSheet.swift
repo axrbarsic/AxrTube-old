@@ -77,7 +77,7 @@ struct YTCommentsSheet: View {
                     let lastID = model.page.comments.last?.id
                     ForEach(model.page.comments) { comment in
                         VStack(alignment: .leading, spacing: 10) {
-                            CommentRowView(comment: comment)
+                            YTCommentRow(comment: comment)
                             repliesBlock(for: comment)
                         }
                         .onAppear {
@@ -103,7 +103,7 @@ struct YTCommentsSheet: View {
         let token = loaded == nil ? model.page.replyTokens[id] : loaded?.nextToken
         if loaded != nil || token != nil {
             VStack(alignment: .leading, spacing: 14) {
-                ForEach(loaded?.comments ?? []) { CommentRowView(comment: $0) }
+                ForEach(loaded?.comments ?? []) { YTCommentRow(comment: $0) }
                 if let token {
                     Button {
                         Task { await model.loadReplies(id, token: token) }

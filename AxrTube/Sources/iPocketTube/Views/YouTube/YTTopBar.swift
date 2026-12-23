@@ -22,7 +22,7 @@ struct YTTopBar: View {
             .accessibilityLabel("Боевой режим")
             .accessibilityValue(store.settings.combatMode ? "Включён" : "Выключен")
             .accessibilityIdentifier("topbar.combat")
-            AirPlayRoutePickerView(tint: UIColor(YTColor.primaryText))
+            AirPlayButton(tint: UIColor(YTColor.primaryText))
                 .frame(width: 44, height: 44)
                 .accessibilityLabel("Трансляция")
             iconButton("magnifyingglass", label: "Поиск", id: "topbar.search", action: onSearch)

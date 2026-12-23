@@ -10,13 +10,13 @@ import iPocketTubeCore
 extension PlayerView {
 
     var ytDescriptionPanel: some View {
-        let current = watchVideo
+        let current = currentVideo
         let description = current.description ?? ""
         return VStack(spacing: 0) {
             HStack {
                 Text("Описание").font(.system(size: 18, weight: .bold))
                 Spacer()
-                Button { showDescriptionSheet = false } label: {
+                Button(action: closePanel) {
                     Image(systemName: "xmark").font(.system(size: 17)).frame(width: 40, height: 40)
                 }
                 .accessibilityLabel("Закрыть")
@@ -29,7 +29,7 @@ extension PlayerView {
                     Text(current.title).font(.system(size: 18, weight: .bold))
                     stats(for: current)
                     if !description.isEmpty {
-                        Text(descriptionAttributedString(description))
+                        Text(TimeLink.text(description))
                             .font(.system(size: 14))
                             .tint(YTColor.accent)
                             .textSelection(.enabled)
@@ -51,7 +51,7 @@ extension PlayerView {
 
     private func stats(for video: Video) -> some View {
         HStack(spacing: 0) {
-            stat(ownerModel.info.likeCountText ?? "—", "Отметки «Нравится»")
+            stat(owner.info.likeCountText ?? "—", "Отметки «Нравится»")
             stat(video.viewCount.map { YouTubeMetaFormatter.views($0).replacingOccurrences(of: " просмотров", with: "") } ?? "—", "Просмотры")
             stat(VideoPublicationFormatter.string(for: video).isEmpty ? "—" : VideoPublicationFormatter.string(for: video), "Дата")
         }
@@ -99,8 +99,7 @@ extension PlayerView {
                 .font(.system(size: 13))
                 .foregroundStyle(YTColor.secondaryText)
             Button {
-                showDescriptionSheet = false
-                showTranscript = true
+                open(.transcript)
             } label: {
                 Text("Показать текст видео")
                     .font(.system(size: 14, weight: .semibold))
@@ -115,12 +114,10 @@ extension PlayerView {
 
     private func channelEntry(for video: Video) -> some View {
         Button {
-            guard let id = ownerModel.info.channelId ?? video.channelId, !id.isEmpty else { return }
-            NotificationCenter.default.post(name: .openChannel, object: nil, userInfo: ["channelId": id])
-            playerState.minimize()
+            openChannel()
         } label: {
             HStack(spacing: 12) {
-                CachedRemoteImage(url: ownerModel.info.avatarURL) { image in
+                CachedRemoteImage(url: owner.info.avatarURL) { image in
                     Image(uiImage: image).resizable().scaledToFill()
                 } placeholder: {
                         YTChannelAvatar(title: video.channelTitle, size: 44)
@@ -128,8 +125,8 @@ extension PlayerView {
                 .frame(width: 44, height: 44)
                 .clipShape(Circle())
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(ownerModel.info.channelTitle ?? video.channelTitle).font(.system(size: 15, weight: .semibold))
-                    if let subs = ownerModel.info.subscriberText {
+                    Text(owner.info.channelTitle ?? video.channelTitle).font(.system(size: 15, weight: .semibold))
+                    if let subs = owner.info.subscriberText {
                         Text(subs).font(.system(size: 12)).foregroundStyle(YTColor.secondaryText)
                     }
                 }

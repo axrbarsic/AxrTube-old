@@ -57,7 +57,7 @@ struct MainTabView: View {
             await playerState.vm.russianTranscriptTranslation.prepareTranslation(using: session)
         }
         .landscapePlayerCover(request: fullScreenRequest, dismissStore: playerState) { request in
-            PlayerView(video: request.video, api: api, presentationRequestID: request.id)
+            PlayerView(video: request.video, requestID: request.id)
         }
         // UI-testing only: invisible button that re-opens the deeplink video in the
         // same session after stop() so testSecondOpenAfterStopPlays can verify the fix.

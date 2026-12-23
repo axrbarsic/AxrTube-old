@@ -214,7 +214,7 @@ struct YTSponsorBlockSettingsView: View {
                         } label: {
                             HStack(spacing: 8) {
                                 Circle().fill(category.color).frame(width: 10, height: 10)
-                                Text(Self.title(category))
+                                Text(category.title)
                             }
                         }
                     }
@@ -233,21 +233,6 @@ struct YTSponsorBlockSettingsView: View {
         .navigationTitle("SponsorBlock")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.visible, for: .navigationBar)
-    }
-
-    static func title(_ category: SponsorSegment.Category) -> String {
-        switch category {
-        case .sponsor: "Спонсор"
-        case .selfPromo: "Самореклама"
-        case .interaction: "Просьба подписаться"
-        case .intro: "Заставка"
-        case .outro: "Концовка"
-        case .preview: "Анонс"
-        case .filler: "Отступление"
-        case .musicOfftopic: "Не музыка"
-        case .poiHighlight: "Главный момент"
-        default: category.displayName
-        }
     }
 }
 #endif

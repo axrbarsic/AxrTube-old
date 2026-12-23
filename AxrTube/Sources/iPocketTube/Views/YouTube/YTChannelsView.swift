@@ -7,7 +7,7 @@ struct YTChannelsView: View {
     @Environment(AuthService.self) private var auth
     @State private var model: FollowedChannelsModel
     @State private var pins = PinnedChannelStore.shared
-    @State private var channel: ChannelDestination?
+    @State private var channel: String?
 
     init(_ model: FollowedChannelsModel) { _model = State(initialValue: model) }
 
@@ -48,8 +48,8 @@ struct YTChannelsView: View {
         .background(YTColor.background)
         .refreshable { await model.refresh() }
         .task(id: auth.authSnapshot) { await model.open(as: auth.authSnapshot) }
-        .navigationDestination(item: $channel) { destination in
-            ChannelView(channelId: destination.channelId, catalogContext: .mediaLibrary)
+        .navigationDestination(item: $channel) { id in
+            ChannelView(channelId: id, catalogContext: .mediaLibrary)
         }
         .accessibilityIdentifier("subscriptions.channels")
     }
@@ -60,7 +60,7 @@ struct YTChannelsView: View {
             ForEach(items) { item in
                 HStack(spacing: 8) {
                     Button {
-                        channel = ChannelDestination(channelId: item.id)
+                        channel = item.id
                     } label: {
                         Text(item.title.isEmpty ? "Канал" : item.title)
                             .multilineTextAlignment(.leading)

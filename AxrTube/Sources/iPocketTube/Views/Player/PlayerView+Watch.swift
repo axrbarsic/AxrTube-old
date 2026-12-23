@@ -9,13 +9,13 @@ import iPocketTubeCore
 // Landscape (device rotated): the player alone fills the screen.
 extension PlayerView {
 
-    var watchLayout: some View {
+    var watchPage: some View {
         GeometryReader { geo in
             let isFullScreen = geo.size.width > geo.size.height
             VStack(spacing: 0) {
                 // Keep the representable and its AVPlayerLayer mounted during
                 // rotation; only the viewport size and chrome should change.
-                playerContentView(showsOverlays: false, isFullScreen: isFullScreen)
+                stage(isFullScreen: isFullScreen)
                     .frame(height: isFullScreen ? geo.size.height : (geo.size.width * 9 / 16).rounded())
                     .clipped()
                     .overlay(alignment: .bottom) {
@@ -24,7 +24,7 @@ extension PlayerView {
                         }
                     }
                     .overlay(alignment: .bottom) {
-                        if !isFullScreen && vm.isAudioOnlyMode && vm.requestedAudioOnlyMode && !vm.controlsVisible && watchVideo.localMediaKind != .audio {
+                        if !isFullScreen && vm.isAudioOnlyMode && vm.requestedAudioOnlyMode && !vm.controlsVisible && currentVideo.localMediaKind != .audio {
                             Button {
                                 if store.settings.combatMode { store.settings.combatMode = false }
                                 else { vm.setVideoWanted(true) }
@@ -44,35 +44,28 @@ extension PlayerView {
                 if !isFullScreen {
                     ZStack {
                         watchDetails
-                        if showDescriptionSheet {
+                        if panel == .description {
                             ytDescriptionPanel
                                 .transition(.move(edge: .bottom))
                         }
-                        if showCommentsSheet {
-                            YTCommentsSheet(videoID: watchVideo.id, onClose: { showCommentsSheet = false })
+                        if panel == .comments {
+                            YTCommentsSheet(videoID: currentVideo.id, onClose: closePanel)
                                 .transition(.move(edge: .bottom))
                         }
                     }
-                    .animation(reduceMotion ? nil : .easeOut(duration: 0.22), value: showCommentsSheet)
-                    .animation(reduceMotion ? nil : .easeOut(duration: 0.22), value: showDescriptionSheet)
+                    .animation(reduceMotion ? nil : .easeOut(duration: 0.22), value: panel)
                 }
             }
             .background(YTColor.background)
-            .scaleEffect(1 - min(watchDragOffset / 1600, 0.15), anchor: .top)
-            .offset(y: watchDragOffset)
-            .opacity(1 - min(watchDragOffset / 900, 0.35))
-            .overlay { overlayStack }
+            .scaleEffect(1 - min(dragOffset / 1600, 0.15), anchor: .top)
+            .offset(y: dragOffset)
+            .opacity(1 - min(dragOffset / 900, 0.35))
+            .overlay { panels(isFullScreen: isFullScreen) }
         }
         .background(Color.black.ignoresSafeArea(edges: .top))
-        .task(id: WatchOwnerRequest(videoID: watchVideo.id, auth: authService.authSnapshot, isCombat: store.settings.combatMode)) {
+        .task(id: WatchOwnerRequest(videoID: currentVideo.id, auth: authService.authSnapshot, isCombat: store.settings.combatMode)) {
             let snapshot = authService.authSnapshot
-            await ownerModel.load(video: watchVideo, api: vm.api, auth: snapshot, allowsNetwork: !store.settings.combatMode)
-        }
-        .onChange(of: watchVideo.id) { _, _ in
-            showCommentsSheet = false
-            showUpNext = false
-            showDescriptionSheet = false
-            showTranscript = false
+            await owner.load(video: currentVideo, api: vm.api, auth: snapshot, allowsNetwork: !store.settings.combatMode)
         }
     }
 
@@ -85,7 +78,7 @@ extension PlayerView {
 
     private func saveFromWatch(_ video: Video, audioOnly: Bool) {
         SavedStreamService.shared.save(video, audioOnly: audioOnly) { result in
-            guard watchVideo.id == video.id, let message = result.message else { return }
+            guard currentVideo.id == video.id, let message = result.message else { return }
             vm.toastMessage = message
         }
     }
@@ -93,20 +86,18 @@ extension PlayerView {
     private struct WatchOwnerRequest: Equatable {
         let videoID: String
         let auth: AuthSessionSnapshot
-    var isCombat = false
+        var isCombat = false
     }
 
-    var watchVideo: Video { displayedVideo }
-
     private var watchDetails: some View {
-        let current = watchVideo
+        let current = currentVideo
         let signedIn = authService.isSignedIn
         return YTWatchDetails(
             video: current,
             related: vm.relatedVideos,
             likeStatus: vm.rating.status,
-            owner: ownerModel.info,
-            isSubscribed: ownerModel.isSubscribed,
+            owner: owner.info,
+            isSubscribed: owner.isSubscribed,
             isSignedIn: signedIn,
             saveState: ytSaveState(for: current),
             actions: .init(
@@ -118,11 +109,7 @@ extension PlayerView {
                     iPocketTubeHaptics.shared.perform(.primaryAction)
                     vm.rate(.dislike)
                 },
-                share: {
-                    if let url = URL(string: "https://www.youtube.com/watch?v=\(current.id)") {
-                        presentShareSheet(url: url)
-                    }
-                },
+                share: share,
                 downloadVideo: {
                     saveFromWatch(current, audioOnly: vm.isAudioOnlyMode)
                 },
@@ -136,19 +123,15 @@ extension PlayerView {
                 saveToWatchLater: {
                     Task { await vm.addToWatchLater(current) }
                 },
-                transcript: { showTranscript = true },
-                description: { showDescriptionSheet = true },
-                comments: { showCommentsSheet = true },
-                channel: {
-                    guard let cid = ownerModel.info.channelId ?? current.channelId, !cid.isEmpty else { return }
-                    NotificationCenter.default.post(name: .openChannel, object: nil, userInfo: ["channelId": cid])
-                    playerState.minimize()
-                },
+                transcript: { open(.transcript) },
+                description: { open(.description) },
+                comments: { open(.comments) },
+                channel: openChannel,
                 subscribe: {
                     iPocketTubeHaptics.shared.perform(.primaryAction)
                     let api = vm.api
                     Task {
-                        if let message = await ownerModel.toggleSubscription(api: api, signedIn: signedIn) {
+                        if let message = await owner.toggleSubscription(api: api, signedIn: signedIn) {
                             vm.toastMessage = message
                         }
                     }

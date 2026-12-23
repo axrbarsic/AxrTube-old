@@ -69,7 +69,7 @@ struct YTSettingsView: View {
                 Toggle(isOn: $store.settings.combatMode) {
                     Label("Боевой режим", systemImage: "bolt.shield.fill")
                 }
-                .tint(.orange)
+                .tint(YTColor.accent)
                 .accessibilityIdentifier("settings.combat")
                 Text("Только звук на любой сети. Без видеопотока, фоновых загрузок и предзагрузки следующих роликов. Если отдельного звука нет, ролик не запустится. После выключения вернутся обычные настройки.")
                     .font(.footnote).foregroundStyle(.secondary)

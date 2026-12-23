@@ -32,7 +32,7 @@ extension PlaybackViewModel {
                         RealtimeAudioScopeRegistry.shared.activate(attachment.context)
                     } catch {
                         // HLS has no audio tap: decode the cached segments instead.
-                        if (item.asset as? AVURLAsset)?.url.host == "127.0.0.1", self.settings.policy.allowsVideo {
+                        if (item.asset as? AVURLAsset)?.url.host == "127.0.0.1" {
                             let scope = StreamAudioScope(videoID: videoID, player: self.player)
                             scope.start()
                             self.streamAudioScope = scope

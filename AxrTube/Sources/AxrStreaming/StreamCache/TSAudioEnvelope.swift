@@ -23,10 +23,15 @@ public enum TSAudioEnvelope {
         signal(of: segment)?.rms
     }
 
-    public static func signal(of segment: Data) -> Signal? {
+    /// `duration` нужна только сегментам mp4: частоты звука в них самих нет.
+    public static func signal(of segment: Data, duration: Double? = nil) -> Signal? {
+        if let duration, let aac = FragmentedAAC(segment, duration: duration) {
+            return decode(packets: aac.packets, sampleRate: aac.sampleRate, channelCount: aac.channels)
+        }
         let frames = adtsFrames(in: segment)
         guard let first = frames.first, let header = ADTSHeader(first) else { return nil }
-        return decode(frames: frames, header: header)
+        return decode(packets: frames.map { $0.dropFirst(header.headerLength) },
+                      sampleRate: header.sampleRate, channelCount: header.channels)
     }
 
     // MARK: Container
@@ -147,17 +152,16 @@ public enum TSAudioEnvelope {
         }
     }
 
-    private static func decode(frames: [Data], header: ADTSHeader) -> Signal? {
+    private static func decode(packets: [Data], sampleRate: Double, channelCount: UInt32) -> Signal? {
         var asbd = AudioStreamBasicDescription(
-            mSampleRate: header.sampleRate, mFormatID: kAudioFormatMPEG4AAC, mFormatFlags: 0,
+            mSampleRate: sampleRate, mFormatID: kAudioFormatMPEG4AAC, mFormatFlags: 0,
             mBytesPerPacket: 0, mFramesPerPacket: 1024, mBytesPerFrame: 0,
-            mChannelsPerFrame: header.channels, mBitsPerChannel: 0, mReserved: 0
+            mChannelsPerFrame: channelCount, mBitsPerChannel: 0, mReserved: 0
         )
         guard let input = AVAudioFormat(streamDescription: &asbd),
-              let output = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: header.sampleRate,
-                                         channels: header.channels, interleaved: false),
+              let output = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: sampleRate,
+                                         channels: channelCount, interleaved: false),
               let converter = AVAudioConverter(from: input, to: output) else { return nil }
-        let packets = frames.map { $0.dropFirst(header.headerLength) }
         let maxSize = packets.map(\.count).max() ?? 0
         let compressed = AVAudioCompressedBuffer(format: input, packetCapacity: AVAudioPacketCount(packets.count),
                                                  maximumPacketSize: max(maxSize, 1))
@@ -184,7 +188,7 @@ public enum TSAudioEnvelope {
             return compressed
         }
         guard status != .error, let channels = pcm.floatChannelData, pcm.frameLength > 0 else { return nil }
-        let bin = max(1, Int(header.sampleRate / binsPerSecond))
+        let bin = max(1, Int(sampleRate / binsPerSecond))
         let count = Int(pcm.frameLength)
         var values: [Float] = []
         values.reserveCapacity(count / bin + 1)
@@ -201,12 +205,11 @@ public enum TSAudioEnvelope {
         }
         var wave: [Float] = []
         wave.reserveCapacity(count / waveDecimation + 1)
-        let channelCount = Int(output.channelCount)
         for i in stride(from: 0, to: count, by: waveDecimation) {
             var mono: Float = 0
-            for c in 0..<channelCount { mono += channels[c][i] }
+            for c in 0..<Int(channelCount) { mono += channels[c][i] }
             wave.append(mono / Float(channelCount))
         }
-        return Signal(rms: values, wave: wave, waveRate: header.sampleRate / Double(waveDecimation))
+        return Signal(rms: values, wave: wave, waveRate: sampleRate / Double(waveDecimation))
     }
 }

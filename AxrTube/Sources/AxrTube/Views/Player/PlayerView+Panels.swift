@@ -59,7 +59,7 @@ extension PlayerView {
         let isCombat = store.settings.combatMode
         return PlayerSheet(close: closePanel) {
             toggle("Боевой режим", "bolt.shield.fill", Binding { store.settings.combatMode } set: { store.settings.combatMode = $0 })
-                .tint(.orange)
+                .tint(YTColor.accent)
             if !isCombat { row("slider.horizontal.3", "Качество", vm.qualityLabel ?? "Авто", opens: .quality) }
             if !vm.availableCaptions.isEmpty {
                 row("captions.bubble", "Субтитры", vm.selectedCaption?.name ?? "Выкл.", opens: .captions)

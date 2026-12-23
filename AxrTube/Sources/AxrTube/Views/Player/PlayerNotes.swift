@@ -99,11 +99,11 @@ struct AudioOnlyCover: View {
 
     var body: some View {
         ZStack {
-            Color.black
-            // Пока ролик подключается, место занимает крутилка.
+            // Цифры боевого режима лежат выше, над слоем жестов.
             if isCombat {
-                if !vm.isLoading { YTTrafficPanel(vm: vm) }
+                YTColor.background
             } else {
+                Color.black
                 GatedAsyncImage(url: vm.playerInfo?.video.thumbnailURL ?? vm.currentVideo?.thumbnailURL) { phase in
                     if let picture = phase.image {
                         picture.resizable().axrVideoPreviewAppearance().scaledToFit()
@@ -117,7 +117,8 @@ struct AudioOnlyCover: View {
         }
         .ignoresSafeArea()
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(isCombat ? "Боевой режим: расход трафика" : "Играет только звук")
+        .accessibilityLabel("Играет только звук")
+        .accessibilityHidden(isCombat)
         .accessibilityIdentifier("player.audioOnly")
     }
 }

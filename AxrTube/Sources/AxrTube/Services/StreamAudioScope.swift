@@ -46,7 +46,7 @@ final class StreamAudioScope: AudioScopeSource, @unchecked Sendable {
         for i in wanted.subtracting(ready).sorted() {
             guard let data = await StreamSegmentCache.shared.segment(
                 video: current.video, rendition: current.rendition, index: i
-            ), let signal = TSAudioEnvelope.signal(of: data) else { continue }
+            ), let signal = TSAudioEnvelope.signal(of: data, duration: current.durations.indices.contains(i) ? current.durations[i] : nil) else { continue }
             lock.withLock { $0[i] = signal }
         }
         lock.withLock { cache in cache = cache.filter { abs($0.key - index) <= 4 } }

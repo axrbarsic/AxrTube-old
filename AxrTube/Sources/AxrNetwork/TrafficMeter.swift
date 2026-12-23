@@ -76,6 +76,13 @@ public enum TrafficFormatter {
         return "\(text.replacingOccurrences(of: ".", with: ",")) \(unit)"
     }
 
+    /// Килобайты без округления до мегабайт, пока число легко прочитать.
+    public static func kilobytes(_ value: Int) -> String {
+        guard value < 99_999_500 else { return bytes(Double(value)) }
+        let digits = String(Int((Double(value) / 1_000).rounded()))
+        return digits.count > 3 ? "\(digits.dropLast(3))\u{202F}\(digits.suffix(3)) КБ" : "\(digits) КБ"
+    }
+
     public static func speed(_ value: Double) -> String { bytes(value) + "/с" }
 
     /// Верх шкалы меняется ступенями, чтобы график не дышал от каждого куска.

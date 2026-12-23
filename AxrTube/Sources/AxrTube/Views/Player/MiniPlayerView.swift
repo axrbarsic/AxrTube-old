@@ -47,7 +47,7 @@ struct MiniPlayerView: View {
 
     @ViewBuilder private func picture(of video: Video?) -> some View {
         if vm.settings.combatMode {
-            Image(systemName: "bolt.shield.fill").foregroundStyle(.orange)
+            Image(systemName: "bolt.shield.fill").foregroundStyle(YTColor.accent)
         } else if vm.isAudioOnlyMode {
             ThumbnailFillView(primaryURL: video?.thumbnailURL, fallbackURLs: video?.thumbnailFallbackURLs ?? [])
                 .overlay(alignment: .bottomLeading) {

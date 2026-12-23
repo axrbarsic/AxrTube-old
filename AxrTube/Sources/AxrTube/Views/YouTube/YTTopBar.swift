@@ -16,7 +16,7 @@ struct YTTopBar: View {
             Button { store.settings.combatMode.toggle() } label: {
                 Image(systemName: store.settings.combatMode ? "bolt.shield.fill" : "bolt.shield")
                     .font(.system(size: 22, weight: .medium))
-                    .foregroundStyle(store.settings.combatMode ? Color.orange : YTColor.primaryText)
+                    .foregroundStyle(store.settings.combatMode ? YTColor.accent : YTColor.primaryText)
                     .frame(width: 44, height: 44)
             }
             .accessibilityLabel("Боевой режим")

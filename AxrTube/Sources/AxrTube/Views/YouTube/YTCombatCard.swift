@@ -12,7 +12,7 @@ struct YTCombatCard<Badge: View, Menu: View>: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            Image(systemName: "headphones").foregroundStyle(.orange)
+            Image(systemName: "headphones").foregroundStyle(YTColor.accent)
             VStack(alignment: .leading, spacing: 4) {
                 Text(title).font(.subheadline.weight(.medium)).lineLimit(3)
                 Text(meta).font(.caption).foregroundStyle(YTColor.secondaryText)

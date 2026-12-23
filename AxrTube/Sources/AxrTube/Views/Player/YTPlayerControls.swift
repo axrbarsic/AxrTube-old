@@ -16,6 +16,8 @@ struct YTPlayerControls: View {
     let onTogglePiP: () -> Void
     let onSettings: () -> Void
     let onCaptions: () -> Void
+    /// Без видео под кнопками лежат крупные цифры: их надо затемнить сильнее.
+    var dimming = 0.45
     var landscapeActions: LandscapeActions? = nil
 
     /// Buttons YouTube shows along the bottom of the full-screen player.
@@ -35,7 +37,7 @@ struct YTPlayerControls: View {
 
     var body: some View {
         ZStack {
-            Color.black.opacity(0.45)
+            Color.black.opacity(dimming)
                 .contentShape(Rectangle())
                 .onTapGesture { vm.toggleControls() }
             VStack(spacing: 0) {
@@ -110,11 +112,12 @@ struct YTPlayerControls: View {
     // MARK: Centre
 
     private var centre: some View {
-        HStack(spacing: isLandscape ? 64 : 44) {
+        HStack(spacing: isLandscape ? 40 : 18) {
             iconButton("backward.end.fill", label: "Предыдущее видео", size: 24) { vm.playPrevious() }
                 .disabled(!vm.hasPrevious || vm.isLoading)
                 .opacity(vm.hasPrevious && !vm.isLoading ? 1 : 0.35)
                 .accessibilityIdentifier("player.prevBtn")
+            SkipButton(vm: vm, forward: false)
             Button {
                 AxrHaptics.shared.perform(.playbackTransport)
                 vm.togglePlayPause()
@@ -129,6 +132,7 @@ struct YTPlayerControls: View {
             .opacity(vm.isLoading ? 0 : 1)
             .accessibilityLabel(vm.videoEnded ? "Повторить" : (vm.isPlaying ? "Пауза" : "Воспроизвести"))
             .accessibilityIdentifier("player.playPauseButton")
+            SkipButton(vm: vm, forward: true)
             iconButton("forward.end.fill", label: "Следующее видео", size: 24) { vm.playNext() }
                 .disabled(!vm.hasNext)
                 .opacity(vm.hasNext ? 1 : 0.35)

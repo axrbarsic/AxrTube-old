@@ -6,18 +6,20 @@ import AxrTubeCore
 
 extension PlayerView {
     func stage(isFullScreen: Bool) -> some View {
-        GeometryReader { area in
+        let isCombat = showsCombatDeck
+        return GeometryReader { area in
             ZStack {
                 Color.black
                 PlayerPictureHost(picture: playerState.picture, fills: store.settings.videoGravityMode == .fill,
                                   isOwner: playerState.presentation == .fullScreen)
                     .ignoresSafeArea()
                     .accessibilityHidden(true)
-                if vm.isAudioOnlyMode { AudioOnlyCover(vm: vm, isCombat: !vm.settings.policy.allowsVideo) }
+                if vm.isAudioOnlyMode { AudioOnlyCover(vm: vm, isCombat: isCombat) }
                 PlayerGestures(isEnabled: !vm.isScrubbing && !vm.controlsVisible) { handle($0, isFullScreen: isFullScreen) }
                     .ignoresSafeArea()
                     .accessibilityHidden(true)
-                if vm.isLoading { LoadingNote(text: vm.retryStatusMessage).transition(.opacity) }
+                if isCombat { CombatDeck(vm: vm, onLeave: leaveCombat) }
+                if vm.isLoading, !isCombat { LoadingNote(text: vm.retryStatusMessage).transition(.opacity) }
                 if vm.isHoldingToSpeed { HoldSpeedBadge().transition(.opacity.combined(with: .scale(scale: 0.85))) }
                 if vm.controlsVisible { controls(in: area, isFullScreen: isFullScreen).transition(.opacity) }
                 if let error = vm.error { PlaybackErrorNote(error: error) { vm.retryLoad() } }
@@ -31,10 +33,13 @@ extension PlayerView {
             .animation(.easeOut(duration: 0.15), value: vm.isHoldingToSpeed)
             .animation(.easeInOut(duration: 0.2), value: vm.statsForNerdsVisible)
         }
-        .background(Color.black.ignoresSafeArea())
+        .background((isCombat ? YTColor.background : .black).ignoresSafeArea())
         .toast(message: $seekHint)
         .toast(message: Binding { vm.toastMessage } set: { vm.toastMessage = $0 })
     }
+
+    /// Панель вместо картинки, пока боевой режим не качает видео.
+    var showsCombatDeck: Bool { vm.isAudioOnlyMode && !vm.settings.policy.allowsVideo }
 
     private func handle(_ gesture: PlayerGesture, isFullScreen: Bool) {
         switch gesture {
@@ -75,6 +80,7 @@ extension PlayerView {
             onTogglePiP: { pictureInPicture.toggle() },
             onSettings: { open(.settings) },
             onCaptions: { open(.captions) },
+            dimming: showsCombatDeck ? 0.82 : 0.45,
             landscapeActions: .init(
                 likeStatus: vm.rating.status,
                 likeCount: owner.info.likeCountText,

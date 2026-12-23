@@ -16,7 +16,7 @@ extension PlayerView {
                 // Keep the representable and its AVPlayerLayer mounted during
                 // rotation; only the viewport size and chrome should change.
                 stage(isFullScreen: isFullScreen)
-                    .frame(height: isFullScreen ? geo.size.height : (geo.size.width * 9 / 16).rounded())
+                    .frame(height: isFullScreen ? geo.size.height : (geo.size.width * (showsCombatDeck ? CombatDeck.portraitRatio : 9 / 16)).rounded())
                     .clipped()
                     .overlay(alignment: .bottom) {
                         if !isFullScreen && !vm.controlsVisible {
@@ -24,7 +24,7 @@ extension PlayerView {
                         }
                     }
                     .overlay(alignment: .bottom) {
-                        if !isFullScreen && vm.isAudioOnlyMode && vm.requestedAudioOnlyMode && !vm.controlsVisible && currentVideo.localMediaKind != .audio {
+                        if !isFullScreen && !showsCombatDeck && vm.isAudioOnlyMode && vm.requestedAudioOnlyMode && !vm.controlsVisible && currentVideo.localMediaKind != .audio {
                             Button {
                                 if store.settings.combatMode { store.settings.combatMode = false }
                                 else { vm.setVideoWanted(true) }
@@ -62,12 +62,14 @@ extension PlayerView {
             .opacity(1 - min(dragOffset / 900, 0.35))
             .overlay { panels(isFullScreen: isFullScreen) }
         }
-        .background(Color.black.ignoresSafeArea(edges: .top))
+        .background((showsCombatDeck ? YTColor.background : .black).ignoresSafeArea(edges: .top))
         .task(id: WatchOwnerRequest(videoID: currentVideo.id, auth: authService.authSnapshot, isCombat: store.settings.combatMode)) {
             let snapshot = authService.authSnapshot
             await owner.load(video: currentVideo, api: vm.api, auth: snapshot, allowsNetwork: !store.settings.combatMode)
         }
     }
+
+    func leaveCombat() { store.settings.combatMode = false }
 
     /// Show readiness only after the pinned library verifies this rendition.
     /// A filled playback cache is not itself an offline save.

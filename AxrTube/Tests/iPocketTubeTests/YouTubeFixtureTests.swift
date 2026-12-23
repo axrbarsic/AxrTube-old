@@ -8,21 +8,25 @@ import Testing
 
 @Suite("Записанные ответы YouTube")
 struct YouTubeFixtureTests {
+    private func hasFile(_ kind: String, _ info: PlayerInfo) -> Bool {
+        info.formats.contains { $0.url != nil && $0.mimeType.hasPrefix(kind + "/mp4") && !$0.mimeType.contains(", ") }
+    }
+
     @Test func visionOSGivesHLSAndFiles() async throws {
         let info = try await YouTubeReplay.playerInfo(client: "visionOS")
         #expect(info.hlsURL?.path == "/fixture/plain/master.m3u8")
-        #expect(info.bestAdaptiveAudioURL != nil && info.bestAdaptiveVideoURL != nil)
+        #expect(hasFile("audio", info) && hasFile("video", info))
         #expect(DirectFileHLS.master(formats: info.formats)?.contains("RESOLUTION=1920x1080") == true)
     }
 
     @Test func iOSGivesFilesWithoutHLS() async throws {
         let info = try await YouTubeReplay.playerInfo(client: "iOS")
-        #expect(info.hlsURL == nil && info.bestAdaptiveAudioURL != nil)
+        #expect(info.hlsURL == nil && hasFile("audio", info))
     }
 
     @Test func mobileWebGivesOnlyMuxedFile() async throws {
         let info = try await YouTubeReplay.playerInfo(client: "MWEB")
-        #expect(info.hlsURL == nil && info.bestAdaptiveAudioURL == nil && info.bestMuxedDownloadURL != nil)
+        #expect(info.hlsURL == nil && !hasFile("audio", info) && info.bestMuxedDownloadURL != nil)
     }
 
     @Test(arguments: ["Android", "AndroidVR", "TVEmbedded"])

@@ -19,20 +19,20 @@ struct CombatDisplayTests {
     }
 
     @Test("Просмотры и дата в первой строке, как сейчас отдаёт ТВ-лента канала")
-    func singleLine() async {
+    func singleLine() {
         let icon: [String: Any] = ["lineItemRenderer": ["icon": ["iconType": "PLAY_ARROW_OUTLINED"]]]
-        let result = await InnerTubeAPI().tileDetails(metadata([[
+        let result = TileDetails(JSON(metadata([[
             icon, item("39K", "39 thousand views"), item("   "), item("5h ago", "5 hours ago"),
-        ]]))
-        #expect(result == TileDetails(views: 39_000, published: "5 hours ago"))
+        ]])))
+        #expect(result.views == 39_000 && result.published == "5 hours ago")
     }
 
     @Test("Название канала не принимается за дату и просмотры")
-    func channelName() async {
-        let result = await InnerTubeAPI().tileDetails(metadata([
+    func channelName() {
+        let result = TileDetails(JSON(metadata([
             [item("10 Years Ago 24 views")], [item("1.2M views"), item("3 days ago")],
-        ]))
-        #expect(result == TileDetails(views: 1_200_000, published: "3 days ago"))
+        ])))
+        #expect(result.views == 1_200_000 && result.published == "3 days ago")
     }
 
     @Test("Полоска: позиция с телефона важнее процента YouTube")

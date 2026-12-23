@@ -8,8 +8,13 @@ import Testing
 
 @Suite("Comments paging parser")
 struct CommentsPageParserTests {
-    private func comment(_ id: String) -> iPocketTubeCore.Comment {
-        iPocketTubeCore.Comment(id: id, author: id, authorAvatarURL: nil, text: id, likeCount: "", publishedTime: "", isLiked: false)
+    /// Тексты комментариев приходят отдельно от их порядка.
+    private func page(_ json: [String: Any], comments: [String]) -> CommentsPage {
+        var json = json
+        json["frameworkUpdates"] = ["entityBatchUpdate": ["mutations": comments.map {
+            ["payload": ["commentEntityPayload": ["properties": ["commentId": $0]]]]
+        }]]
+        return CommentsReader.page(JSON(json))
     }
 
     private func thread(_ id: String, replyToken: String? = nil) -> [String: Any] {
@@ -23,8 +28,6 @@ struct CommentsPageParserTests {
         return ["commentThreadRenderer": thread]
     }
 
-    private let text: ([String: Any]) -> String? = { $0["simpleText"] as? String }
-
     @Test func ordersByThreadsAndReadsCursors() {
         let json: [String: Any] = ["onResponseReceivedEndpoints": [[
             "reloadContinuationItemsCommand": ["continuationItems": [
@@ -37,7 +40,7 @@ struct CommentsPageParserTests {
                 ["continuationItemRenderer": ["continuationEndpoint": ["continuationCommand": ["token": "page2"]]]],
             ]],
         ]]]
-        let page = CommentsPageParser.page(from: json, comments: [comment("a"), comment("b")], text: text)
+        let page = page(json, comments: ["a", "b"])
         #expect(page.comments.map(\.id) == ["b", "a"])
         #expect(page.nextToken == "page2")
         #expect(page.sortOptions.map(\.title) == ["Популярные", "Новые"])
@@ -49,7 +52,7 @@ struct CommentsPageParserTests {
         let json: [String: Any] = ["onResponseReceivedEndpoints": [[
             "appendContinuationItemsAction": ["continuationItems": [thread("x", replyToken: "rx")]],
         ]]]
-        let page = CommentsPageParser.page(from: json, comments: [comment("x")], text: text)
+        let page = page(json, comments: ["x"])
         #expect(page.nextToken == nil)
         #expect(page.replyTokens["x"] == "rx")
     }
@@ -61,7 +64,7 @@ struct CommentsPageParserTests {
                 ["continuationItemRenderer": ["button": ["buttonRenderer": ["command": ["continuationCommand": ["token": "more"]]]]]],
             ]],
         ]]]
-        let page = CommentsPageParser.page(from: json, comments: [comment("r1")], text: text)
+        let page = page(json, comments: ["r1"])
         #expect(page.comments.map(\.id) == ["r1"])
         #expect(page.nextToken == "more")
     }
@@ -89,7 +92,7 @@ struct WatchOwnerParserTests {
                 "subscribeButton": ["subscribeButtonRenderer": ["subscribed": true]],
             ]],
         ]]]]]]
-        let info = WatchOwnerParser.parse(json, text: { $0["simpleText"] as? String })
+        let info = WatchPageReader.owner(JSON(json))
         #expect(info.channelTitle == "Канал")
         #expect(info.subscriberText == "1,2 млн подписчиков")
         #expect(info.avatarURL?.absoluteString == "https://yt3.ggpht.com/b")

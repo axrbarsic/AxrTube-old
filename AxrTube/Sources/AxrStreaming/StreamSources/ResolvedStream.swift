@@ -19,17 +19,17 @@ public enum StreamClient: String, CaseIterable, Sendable {
     package func playerInfo(_ api: InnerTubeAPI, video: String) async throws -> PlayerInfo {
         switch self {
         case .startup: try await api.fetchStartupPlayerInfo(videoId: video)
-        case .visionOS: try await api.fetchPlayerInfoVisionOS(videoId: video)
         case .iOS: try await api.fetchPlayerInfo(videoId: video)
-        case .iOSAccount: try await api.fetchPlayerInfoiOSAuthenticated(videoId: video)
-        case .tvAccount: try await api.fetchPlayerInfoAuthenticated(videoId: video)
-        case .tvEmbedded: try await api.fetchPlayerInfoTVEmbedded(videoId: video)
-        case .androidVR: try await api.fetchPlayerInfoAndroidVR(videoId: video)
-        case .android: try await api.fetchPlayerInfoAndroid(videoId: video)
-        case .mobileWeb: try await api.fetchPlayerInfoMWEB(videoId: video)
-        case .webSafari: try await api.fetchPlayerInfoWebSafari(videoId: video)
-        case .webCreator: try await api.fetchPlayerInfoWebCreator(videoId: video)
-        case .webAccount: try await api.fetchPlayerInfoWebAuthenticated(videoId: video)
+        case .iOSAccount: try await api.fetchPlayerInfo(videoId: video, signedIn: true)
+        case .tvAccount: try await api.fetchPlayerInfo(videoId: video, as: .tv, signedIn: true)
+        case .webCreator: try await api.fetchPlayerInfo(videoId: video, as: .studio, signedIn: true)
+        case .webSafari: try await api.fetchPlayerInfo(videoId: video, as: .webSafari, signedIn: true)
+        case .webAccount: try await api.fetchWebAccountPlayerInfo(videoId: video)
+        case .visionOS: try await api.fetchPlayerInfo(videoId: video, as: .visionOS)
+        case .androidVR: try await api.fetchPlayerInfo(videoId: video, as: .androidVR)
+        case .android: try await api.fetchPlayerInfo(videoId: video, as: .android)
+        case .mobileWeb: try await api.fetchPlayerInfo(videoId: video, as: .mobileWeb)
+        case .tvEmbedded: try await api.fetchPlayerInfo(videoId: video, as: .embedded)
         }
     }
 }
@@ -54,7 +54,7 @@ public struct ResolvedStream: Sendable {
     }
 
     public static let webHeaders = [
-        "User-Agent": InnerTubeClients.Web.userAgent,
+        "User-Agent": ClientProfile.web.userAgent,
         "Origin": "https://www.youtube.com", "Referer": "https://www.youtube.com/",
     ]
 
@@ -102,7 +102,7 @@ public struct ResolvedStream: Sendable {
     /// Адрес подписан для конкретного клиента, чужой User-Agent YouTube отклоняет.
     static func agent(for url: URL) -> String {
         let client = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "c" }?.value ?? ""
-        if client.hasPrefix("ANDROID") { return InnerTubeClients.Android.userAgent }
-        return client == "IOS" ? InnerTubeClients.iOS.userAgent : InnerTubeClients.Web.userAgent
+        if client.hasPrefix("ANDROID") { return ClientProfile.android.userAgent }
+        return client == "IOS" ? ClientProfile.iOS.userAgent : ClientProfile.web.userAgent
     }
 }

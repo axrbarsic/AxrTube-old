@@ -44,7 +44,7 @@ extension InnerTubeAPIParsingGapsTests {
             ]
         ]
         let api = InnerTubeAPI()
-        let group = try await api.parseVideoGroupForTesting(mockResponse, title: "Subscriptions")
+        let group = FeedReader.page(JSON(mockResponse), title: "Subscriptions")
         let video = try #require(group.videos.first)
         #expect(video.id == "subsShort123")
         #expect(video.isShort, "videoRenderer with thumbnailOverlayTimeStatusRenderer.style == SHORTS must be tagged isShort = true even without reelWatchEndpoint")
@@ -89,7 +89,7 @@ extension InnerTubeAPIParsingGapsTests {
             ]
         ]
         let api = InnerTubeAPI()
-        let group = try await api.parseVideoGroupForTesting(mockResponse, title: "Feed")
+        let group = FeedReader.page(JSON(mockResponse), title: "Feed")
         let video = try #require(group.videos.first)
         #expect(video.id == "longVideoFalseShort")
         #expect(!video.isShort, "videoRenderer with SHORTS overlay but duration 10:15 (615 s) must NOT be tagged isShort = true")
@@ -133,7 +133,7 @@ extension InnerTubeAPIParsingGapsTests {
             ]
         ]
         let api = InnerTubeAPI()
-        let group = try await api.parseVideoGroupForTesting(mockResponse, title: "Feed")
+        let group = FeedReader.page(JSON(mockResponse), title: "Feed")
         let video = try #require(group.videos.first)
         #expect(video.id == "boundaryShort180")
         #expect(video.isShort, "videoRenderer with SHORTS overlay and duration exactly 3:00 (180 s) must be tagged isShort = true")
@@ -142,7 +142,7 @@ extension InnerTubeAPIParsingGapsTests {
     @Test("Empty JSON response produces an empty VideoGroup")
     func emptyContentsReturnsEmptyGroup() async throws {
         let api = InnerTubeAPI()
-        let group = try await api.parseVideoGroupForTesting([:], title: nil)
+        let group = FeedReader.page(JSON([:]), title: nil)
         #expect(group.videos.isEmpty)
     }
 
@@ -185,7 +185,7 @@ extension InnerTubeAPIParsingGapsTests {
             ]
         ]
         let api = InnerTubeAPI()
-        let group = try await api.parseVideoGroupForTesting(mockResponse, title: "Home")
+        let group = FeedReader.page(JSON(mockResponse), title: "Home")
         #expect(group.videos.count == 3, "All three richItemRenderer items should be parsed")
         let ids = Set(group.videos.map { $0.id })
         #expect(ids.contains("video1_AAAAA"))
@@ -222,7 +222,7 @@ extension InnerTubeAPIParsingGapsTests {
             ]
         ]
         let api = InnerTubeAPI()
-        let group = try await api.parseVideoGroupForTesting(mockResponse, title: "Home")
+        let group = FeedReader.page(JSON(mockResponse), title: "Home")
         let video = try #require(group.videos.first)
         #expect(video.id == "reel1234567")
         #expect(video.isShort, "richItemRenderer wrapping reelItemRenderer must be isShort = true")
@@ -273,7 +273,7 @@ extension InnerTubeAPIParsingGapsTests {
             ]
         ]
         let api = InnerTubeAPI()
-        let group = try await api.parseVideoGroupForTesting(mockResponse, title: "Home")
+        let group = FeedReader.page(JSON(mockResponse), title: "Home")
         #expect(group.nextPageToken == "CONTINUATION_TOKEN_XYZ")
     }
 }

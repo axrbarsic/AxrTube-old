@@ -20,20 +20,20 @@ struct WatchLaterMutationTests {
         await #expect(throws: APIError.self) {
             try await api.fetchWatchLaterPage(expectedAuthGeneration: 3)
         }
-        let token = try await api.watchLaterBearer(expectedAuthGeneration: 4)
+        let token = try await api.bearer(generation: 4)
         #expect(token == "fake-token")
         await api.applyAuthSnapshot(.signedOut(generation: 5))
         await #expect(throws: APIError.self) {
-            try await api.watchLaterBearer(expectedAuthGeneration: 4)
+            try await api.bearer(generation: 4)
         }
     }
 
     @Test("HTTP 200 without an explicit result doesn't acknowledge the command")
     func requiresConfirmation() {
-        #expect(InnerTubeAPI.watchLaterMutationSucceeded(["status": "STATUS_SUCCEEDED"]))
-        #expect(InnerTubeAPI.watchLaterMutationSucceeded(["playlistEditResults": [["playlistEditVideoAddedResultData": [:]]]]))
-        #expect(!InnerTubeAPI.watchLaterMutationSucceeded(["status": "STATUS_FAILED"]))
-        #expect(!InnerTubeAPI.watchLaterMutationSucceeded(["error": [:], "status": "STATUS_SUCCEEDED"]))
-        #expect(!InnerTubeAPI.watchLaterMutationSucceeded(["responseContext": [:]]))
+        #expect(InnerTubeAPI.isConfirmed(JSON(["status": "STATUS_SUCCEEDED"])))
+        #expect(InnerTubeAPI.isConfirmed(JSON(["playlistEditResults": [["playlistEditVideoAddedResultData": [:]]]])))
+        #expect(!InnerTubeAPI.isConfirmed(JSON(["status": "STATUS_FAILED"])))
+        #expect(!InnerTubeAPI.isConfirmed(JSON(["error": [:], "status": "STATUS_SUCCEEDED"])))
+        #expect(!InnerTubeAPI.isConfirmed(JSON(["responseContext": [:]])))
     }
 }

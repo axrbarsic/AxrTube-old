@@ -100,7 +100,7 @@ extension PlaybackViewModel {
             await HLSCachingProxy.shared.prefetchHead(
                 videoID: next.id, masterURL: hls,
                 headers: [
-                    "User-Agent": InnerTubeClients.Web.userAgent,
+                    "User-Agent": ClientProfile.web.userAgent,
                     "Origin": "https://www.youtube.com",
                     "Referer": "https://www.youtube.com/",
                 ],

@@ -238,7 +238,7 @@ extension PlaybackQualityTests {
     /// The iOS client User-Agent must be non-empty; an empty string would cause AVPlayer to
     /// send no User-Agent header, which YouTube CDN may reject with a 403.
     @Test func hlsUserAgent_isNonEmpty() {
-        let ua = InnerTubeClients.iOS.userAgent
+        let ua = ClientProfile.iOS.userAgent
         #expect(!ua.isEmpty, "iOS User-Agent must be non-empty for HLS CDN requests")
     }
 

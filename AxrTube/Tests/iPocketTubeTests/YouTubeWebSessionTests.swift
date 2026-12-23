@@ -46,6 +46,6 @@ struct YouTubeWebSessionTests {
                     "continuationEndpoint": ["continuationCommand": ["token": "TOKEN"]]]]]]],
             ]],
         ]]
-        #expect(CommentsPageParser.firstCommentsContinuation(in: json) == "TOKEN")
+        #expect(WatchPageReader.commentsToken(JSON(json)) == "TOKEN")
     }
 }

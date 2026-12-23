@@ -143,7 +143,7 @@ struct HideShortsFilterTests {
             "items": [["lockupViewModel": lockupVM]]
         ]
         let api = InnerTubeAPI()
-        let group = try await api.parseVideoGroupForTesting(json, title: nil)
+        let group = FeedReader.page(JSON(json), title: nil)
         #expect(group.videos.count == 1, "Short should be parsed from reelWatchEndpoint")
         #expect(group.videos.first?.id == "SHORT_ID_1")
         #expect(group.videos.first?.isShort == true, "Video from reelWatchEndpoint must have isShort == true")
@@ -168,7 +168,7 @@ struct HideShortsFilterTests {
             "items": [["lockupViewModel": lockupVM]]
         ]
         let api = InnerTubeAPI()
-        let group = try await api.parseVideoGroupForTesting(json, title: nil)
+        let group = FeedReader.page(JSON(json), title: nil)
         #expect(group.videos.count == 1, "Regular video should be parsed from watchEndpoint")
         #expect(group.videos.first?.id == "VIDEO_ID_1")
         #expect(group.videos.first?.isShort == false, "Video from watchEndpoint must have isShort == false")
@@ -206,7 +206,7 @@ struct HideShortsFilterTests {
             ]
         ]
         let api = InnerTubeAPI()
-        let group = try await api.parseVideoGroupForTesting(json, title: nil)
+        let group = FeedReader.page(JSON(json), title: nil)
         let visible = apply(hideShorts: true, to: group.videos)
         #expect(visible.count == 1)
         #expect(visible.first?.id == "VIDEO_ID_2", "Only the regular video should survive the filter")
@@ -265,7 +265,7 @@ extension HideShortsFilterTests {
             ]
         ]
         let api = InnerTubeAPI()
-        let group = try await api.parseVideoGroupForTesting(json, title: nil)
+        let group = FeedReader.page(JSON(json), title: nil)
         #expect(group.videos.count == 1)
         #expect(group.videos.first?.id == "SHORT_PV_1")
         #expect(group.videos.first?.isShort == true, "playlistVideoRenderer with reelWatchEndpoint must be isShort")
@@ -282,7 +282,7 @@ extension HideShortsFilterTests {
             ]
         ]
         let api = InnerTubeAPI()
-        let group = try await api.parseVideoGroupForTesting(json, title: nil)
+        let group = FeedReader.page(JSON(json), title: nil)
         #expect(group.videos.count == 1)
         #expect(group.videos.first?.id == "VIDEO_PV_1")
         #expect(group.videos.first?.isShort == false, "playlistVideoRenderer with watchEndpoint must not be isShort")
@@ -299,7 +299,7 @@ extension HideShortsFilterTests {
             ]
         ]
         let api = InnerTubeAPI()
-        let group = try await api.parseVideoGroupForTesting(json, title: nil)
+        let group = FeedReader.page(JSON(json), title: nil)
 
         #expect(group.videos.first?.publishedTimeText == "6 дней назад")
     }
@@ -319,7 +319,7 @@ extension HideShortsFilterTests {
             ]
         ]
         let api = InnerTubeAPI()
-        let group = try await api.parseVideoGroupForTesting(json, title: nil)
+        let group = FeedReader.page(JSON(json), title: nil)
         let visible = apply(hideShorts: true, to: group.videos)
         #expect(visible.count == 1)
         #expect(visible.first?.id == "VIDEO_PV_2", "Only regular video should survive the filter")
@@ -336,7 +336,7 @@ extension HideShortsFilterTests {
             ]
         ]
         let api = InnerTubeAPI()
-        let group = try await api.parseVideoGroupForTesting(json, title: nil)
+        let group = FeedReader.page(JSON(json), title: nil)
         #expect(group.videos.count == 1)
         #expect(group.videos.first?.isShort == true, "Explicit reelWatchEndpoint is authoritative; duration is not a classifier")
     }

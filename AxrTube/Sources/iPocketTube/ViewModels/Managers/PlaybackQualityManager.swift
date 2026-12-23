@@ -267,10 +267,10 @@ final class PlaybackQualityManager {
         // (360p / 720p / 1080p) for browser UAs, but may return a mobile-optimised 360p-only
         // manifest when it detects an iOS YouTube app UA (com.google.ios.youtube/…).
         // This matches the UA that AVPlayer uses in loadAsync for HLS initial load
-        // (InnerTubeClients.Web.userAgent) and avoids the iOS 26+ simulator dynamic-version
+        // (ClientProfile.web.userAgent) and avoids the iOS 26+ simulator dynamic-version
         // issue (Web.userAgent is a static Chrome string, never "iOS 26_5").
         request.setValue(
-            InnerTubeClients.Web.userAgent,
+            ClientProfile.web.userAgent,
             forHTTPHeaderField: "User-Agent"
         )
         // Embed browser context headers so the manifest CDN treats this as a legitimate

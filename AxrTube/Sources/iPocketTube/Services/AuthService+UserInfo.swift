@@ -23,8 +23,8 @@ extension AuthService {
                 "client": [
                     "hl": "en",
                     "gl": "US",
-                    "clientName": InnerTubeClients.TV.name,
-                    "clientVersion": InnerTubeClients.TV.version,
+                    "clientName": ClientProfile.tv.name,
+                    "clientVersion": ClientProfile.tv.version,
                 ]
             ],
             "accountReadMask": [

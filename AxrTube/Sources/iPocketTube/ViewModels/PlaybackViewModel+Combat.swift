@@ -11,7 +11,7 @@ struct CombatResolution: Sendable {
     let info: PlayerInfo
     let tracks: [(track: CombatAudioTrack, isHLS: Bool)]
 
-    static let headers = ["User-Agent": InnerTubeClients.Web.userAgent,
+    static let headers = ["User-Agent": ClientProfile.web.userAgent,
                           "Origin": "https://www.youtube.com", "Referer": "https://www.youtube.com/"]
 
     static func resolve(api: InnerTubeAPI, videoID: String, preferred: String?,

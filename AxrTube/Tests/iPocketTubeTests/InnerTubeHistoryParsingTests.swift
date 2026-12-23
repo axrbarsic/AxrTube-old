@@ -14,7 +14,7 @@ struct HistoryParsingTests {
     @Test func tileRendererClassicPath() async throws {
         let mockResponse = makeTileResponse(videoId: "classic1", useInnertubeWrapper: false, useNavigation: false)
         let api = InnerTubeAPI()
-        let group = try await api.parseVideoGroupForTesting(mockResponse, title: "History")
+        let group = FeedReader.page(JSON(mockResponse), title: "History")
         #expect(group.videos.count == 1, "Classic onSelectCommand.watchEndpoint path should parse")
         let video = try #require(group.videos.first)
         #expect(video.id == "classic1")
@@ -26,7 +26,7 @@ struct HistoryParsingTests {
     @Test func tileRendererInnertubeCommandPath() async throws {
         let mockResponse = makeTileResponse(videoId: "inner1", useInnertubeWrapper: true, useNavigation: false)
         let api = InnerTubeAPI()
-        let group = try await api.parseVideoGroupForTesting(mockResponse, title: "History")
+        let group = FeedReader.page(JSON(mockResponse), title: "History")
         #expect(group.videos.count == 1, "innertubeCommand-wrapped watchEndpoint path should parse")
         let video = try #require(group.videos.first)
         #expect(video.id == "inner1")
@@ -37,7 +37,7 @@ struct HistoryParsingTests {
     @Test func tileRendererNavigationEndpointPath() async throws {
         let mockResponse = makeTileResponse(videoId: "nav1", useInnertubeWrapper: false, useNavigation: true)
         let api = InnerTubeAPI()
-        let group = try await api.parseVideoGroupForTesting(mockResponse, title: "History")
+        let group = FeedReader.page(JSON(mockResponse), title: "History")
         #expect(group.videos.count == 1, "navigationEndpoint.watchEndpoint path should parse")
         let video = try #require(group.videos.first)
         #expect(video.id == "nav1")
@@ -62,7 +62,7 @@ struct HistoryParsingTests {
             ]
         ]
         let api = InnerTubeAPI()
-        let group = try await api.parseVideoGroupForTesting(mockResponse, title: "History")
+        let group = FeedReader.page(JSON(mockResponse), title: "History")
         #expect(group.videos.count == 1)
         let video = try #require(group.videos.first)
         #expect(video.id == "reel1")
@@ -104,7 +104,7 @@ struct HistoryParsingTests {
             ]
         ]
         let api = InnerTubeAPI()
-        let group = try await api.parseVideoGroupForTesting(mockResponse, title: "History")
+        let group = FeedReader.page(JSON(mockResponse), title: "History")
         #expect(group.videos.count == 2, "Both regular tile and Short should appear in history")
         let ids = Set(group.videos.map { $0.id })
         #expect(ids.contains("regular1"))
@@ -149,7 +149,7 @@ struct HistoryParsingTests {
             ]
         ]
         let api = InnerTubeAPI()
-        let group = try await api.parseVideoGroupForTesting(mockResponse, title: "History")
+        let group = FeedReader.page(JSON(mockResponse), title: "History")
         #expect(group.videos.count == 1, "tileRenderer.contentId path should parse")
         let video = try #require(group.videos.first)
         #expect(video.id == "RoLKhzJG3nc")
@@ -197,7 +197,7 @@ struct HomeRowParsingTests {
             ]
         ]
         let api = InnerTubeAPI()
-        let rows = await api.parseVideoGroupRowsForTesting(mockResponse)
+        let rows = FeedReader.shelves(JSON(mockResponse))
         let shortsRow = rows.first { $0.videos.contains { $0.id == "short1" } }
         #expect(shortsRow != nil, "reelShelfRenderer should produce a row with shorts")
         #expect(shortsRow?.videos.first?.isShort == true)
@@ -240,7 +240,7 @@ struct HomeRowParsingTests {
             ]
         ]
         let api = InnerTubeAPI()
-        let rows = await api.parseVideoGroupRowsForTesting(mockResponse)
+        let rows = FeedReader.shelves(JSON(mockResponse))
         let row = rows.first { $0.videos.contains { $0.id == "embeddedShort1" } }
         #expect(row != nil, "richShelfRenderer with embedded reelItemRenderer should produce a row")
         #expect(row?.videos.first?.isShort == true)

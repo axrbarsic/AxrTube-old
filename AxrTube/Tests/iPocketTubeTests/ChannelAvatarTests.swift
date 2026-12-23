@@ -12,18 +12,18 @@ struct ChannelAvatarTests {
         let renderer: [String: Any] = ["channelThumbnailSupportedRenderers": ["channelThumbnailWithLinkRenderer": [
             "thumbnail": ["thumbnails": [["url": "//yt3.ggpht.com/small"], ["url": "//yt3.ggpht.com/big"]]],
         ]]]
-        #expect(ChannelAvatarExtractor.avatarURL(in: renderer)?.absoluteString == "https://yt3.ggpht.com/big")
+        #expect(VideoReader.avatar(JSON(renderer))?.absoluteString == "https://yt3.ggpht.com/big")
     }
 
     @Test func readsLockupAvatarViewModel() {
         let renderer: [String: Any] = ["metadata": ["lockupMetadataViewModel": ["image": ["decoratedAvatarViewModel": [
             "avatar": ["avatarViewModel": ["image": ["sources": [["url": "https://yt3.ggpht.com/a"]]]]],
         ]]]]]
-        #expect(ChannelAvatarExtractor.avatarURL(in: renderer)?.absoluteString == "https://yt3.ggpht.com/a")
+        #expect(VideoReader.avatar(JSON(renderer))?.absoluteString == "https://yt3.ggpht.com/a")
     }
 
     @Test func missingAvatarIsNil() {
-        #expect(ChannelAvatarExtractor.avatarURL(in: ["title": "x"]) == nil)
+        #expect(VideoReader.avatar(JSON(["title": "x"])) == nil)
     }
 
     @Test func cacheFetchesEachChannelOnce() async {
@@ -70,7 +70,7 @@ struct SearchChannelParserTests {
                 ["channelRenderer": ["channelId": "UC1", "title": ["simpleText": "дубль"]]],
             ]]],
         ]]]]]]
-        let channels = SearchChannelParser.channels(in: json, text: { $0["simpleText"] as? String })
+        let channels = ChannelReader.found(JSON(json))
         #expect(channels.map(\.id) == ["UC1"])
         #expect(channels.first?.title == "Канал")
         #expect(channels.first?.thumbnailURL?.absoluteString == "https://yt3.ggpht.com/x")

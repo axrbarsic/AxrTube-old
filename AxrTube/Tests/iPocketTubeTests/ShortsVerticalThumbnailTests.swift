@@ -75,8 +75,8 @@ struct ShortsVerticalThumbnailTests {
             ]
         ]
         let api = InnerTubeAPI()
-        let group = try await api.parseVideoGroupForTesting(
-            makeVideoRendererResponse(renderer), title: "Search"
+        let group = FeedReader.page(JSON(
+            makeVideoRendererResponse(renderer)), title: "Search"
         )
         let video = try #require(group.videos.first)
         #expect(
@@ -106,8 +106,8 @@ struct ShortsVerticalThumbnailTests {
             ]
         ]
         let api = InnerTubeAPI()
-        let group = try await api.parseVideoGroupForTesting(
-            makeVideoRendererResponse(renderer), title: "Search"
+        let group = FeedReader.page(JSON(
+            makeVideoRendererResponse(renderer)), title: "Search"
         )
         let video = try #require(group.videos.first)
         #expect(
@@ -134,8 +134,8 @@ struct ShortsVerticalThumbnailTests {
             ]
         ]
         let api = InnerTubeAPI()
-        let group = try await api.parseVideoGroupForTesting(
-            makeVideoRendererResponse(renderer), title: "Search"
+        let group = FeedReader.page(JSON(
+            makeVideoRendererResponse(renderer)), title: "Search"
         )
         let video = try #require(group.videos.first)
         #expect(
@@ -171,8 +171,8 @@ struct ShortsVerticalThumbnailTests {
             ]
         ]
         let api = InnerTubeAPI()
-        let group = try await api.parseVideoGroupForTesting(
-            makeTileRendererResponse(tile), title: "History"
+        let group = FeedReader.page(JSON(
+            makeTileRendererResponse(tile)), title: "History"
         )
         let video = try #require(group.videos.first)
         #expect(

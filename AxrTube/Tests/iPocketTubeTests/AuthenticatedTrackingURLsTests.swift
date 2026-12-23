@@ -230,8 +230,8 @@ struct AuthenticatedTrackingURLsTests {
         // parameter that YouTube's stats server uses to attribute the view. Without
         // `c=`, pings return 200 but are not credited to the user's history. Adding
         // `c=TVHTML5` makes fallback pings recognisable as legitimate TOS-player pings.
-        let playback = InnerTubeAPI.fallbackPlaybackURLForTesting(videoId: "abc123")
-        let watchtime = InnerTubeAPI.fallbackWatchtimeURLForTesting(videoId: "abc123")
+        let playback = InnerTubeAPI.reportURL("playback", "abc123")
+        let watchtime = InnerTubeAPI.reportURL("watchtime", "abc123")
         let playbackComps = URLComponents(url: playback, resolvingAgainstBaseURL: false)
         let watchtimeComps = URLComponents(url: watchtime, resolvingAgainstBaseURL: false)
         #expect(playbackComps?.queryItems?.contains(where: { $0.name == "c" && $0.value == "TVHTML5" }) == true,

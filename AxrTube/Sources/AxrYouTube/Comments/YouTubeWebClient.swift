@@ -15,7 +15,7 @@ public actor YouTubeWebClient {
     /// Desktop Safari: the website client version below expects a browser.
     package static let userAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.5 Safari/605.1.15"
     static let clientName = "WEB"
-    static let clientVersion = InnerTubeClients.Web.version
+    static let clientVersion = ClientProfile.web.version
 
     package private(set) var session: YouTubeWebSession?
     /// Persists cookie rotations (Keychain lives in the app target).
@@ -102,57 +102,15 @@ public actor YouTubeWebClient {
     /// Checks on a real video that the website treats us as signed in and
     /// offers the comment box. Reads only.
     public func verify(videoId: String = "jNQXAC9IVRw") async throws -> Capability {
-        let next = try await post("next", body: ["videoId": videoId])
-        let loggedOut = (JSONWalk.first("loggedOut", in: next) as? Bool) ?? false
-        guard let token = CommentsPageParser.firstCommentsContinuation(in: next) else {
-            return Capability(signedIn: !loggedOut, canComment: false, accountName: nil)
+        let next = JSON(try await post("next", body: ["videoId": videoId]))
+        let signedIn = next.first("loggedOut")?.bool != true
+        guard let token = WatchPageReader.commentsToken(next) else {
+            return Capability(signedIn: signedIn, canComment: false, accountName: nil)
         }
-        let page = try await post("next", body: ["continuation": token])
-        let canComment = JSONWalk.first("createCommentParams", in: page) != nil
-        let name = (JSONWalk.first("authorText", in: JSONWalk.first("commentSimpleboxRenderer", in: page) ?? [:]) as? [String: Any])
-            .flatMap { $0["simpleText"] as? String }
-        return Capability(signedIn: !loggedOut, canComment: canComment, accountName: name)
-    }
-}
-
-/// Small recursive lookups over InnerTube JSON.
-enum JSONWalk {
-    package static func first(_ key: String, in object: Any, depth: Int = 0) -> Any? {
-        guard depth < 60 else { return nil }
-        if let dict = object as? [String: Any] {
-            if let value = dict[key] { return value }
-            for value in dict.values { if let hit = first(key, in: value, depth: depth + 1) { return hit } }
-        } else if let array = object as? [Any] {
-            for value in array { if let hit = first(key, in: value, depth: depth + 1) { return hit } }
-        }
-        return nil
-    }
-
-    package static func all(_ key: String, in object: Any, depth: Int = 0, into result: inout [Any]) {
-        guard depth < 60 else { return }
-        if let dict = object as? [String: Any] {
-            if let value = dict[key] { result.append(value) }
-            for value in dict.values { all(key, in: value, depth: depth + 1, into: &result) }
-        } else if let array = object as? [Any] {
-            for value in array { all(key, in: value, depth: depth + 1, into: &result) }
-        }
-    }
-}
-
-extension CommentsPageParser {
-    /// Token of the comments section in a /next response (by panel id).
-    static func firstCommentsContinuation(in json: [String: Any]) -> String? {
-        guard let panels = json["engagementPanels"] as? [[String: Any]] else { return nil }
-        for panel in panels {
-            guard let renderer = panel["engagementPanelSectionListRenderer"] as? [String: Any],
-                  (renderer["panelIdentifier"] as? String ?? "").lowercased().contains("comment"),
-                  let content = renderer["content"] else { continue }
-            var commands: [Any] = []
-            JSONWalk.all("continuationCommand", in: content, into: &commands)
-            if let token = commands.compactMap({ ($0 as? [String: Any])?["token"] as? String }).first {
-                return token
-            }
-        }
-        return nil
+        let page = JSON(try await post("next", body: ["continuation": token]))
+        return Capability(
+            signedIn: signedIn, canComment: page.first("createCommentParams") != nil,
+            accountName: page.first("commentSimpleboxRenderer")?.first("authorText")?.text
+        )
     }
 }

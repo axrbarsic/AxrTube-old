@@ -121,7 +121,7 @@ struct MembersOnlyHomeFeedFilterTests {
     func regularVideoIsIncluded() async throws {
         let tile = makeTileRendererDict(videoId: "regularVideo1")
         let response = makeBrowseResponse(tiles: [tile])
-        let group = try await api.parseVideoGroup(from: response, title: "Home")
+        let group = FeedReader.page(JSON(response), title: "Home")
         #expect(group.videos.contains(where: { $0.id == "regularVideo1" }),
                 "A regular tile must be included in the home feed")
     }
@@ -137,7 +137,7 @@ struct MembersOnlyHomeFeedFilterTests {
         ]
         let tile = makeTileRendererDict(videoId: "membersVideo1", extraOverlays: [membershipOverlay])
         let response = makeBrowseResponse(tiles: [tile])
-        let group = try await api.parseVideoGroup(from: response, title: "Home")
+        let group = FeedReader.page(JSON(response), title: "Home")
         #expect(!group.videos.contains(where: { $0.id == "membersVideo1" }),
                 "Signal 1: tile with thumbnailOverlayMembershipBadgeRenderer must be dropped")
     }
@@ -155,7 +155,7 @@ struct MembersOnlyHomeFeedFilterTests {
         ]
         let tile = makeTileRendererDict(videoId: "membersVideo2", badges: [badge])
         let response = makeBrowseResponse(tiles: [tile])
-        let group = try await api.parseVideoGroup(from: response, title: "Home")
+        let group = FeedReader.page(JSON(response), title: "Home")
         #expect(!group.videos.contains(where: { $0.id == "membersVideo2" }),
                 "Signal 2: tile with MEMBERS_ONLY badge icon type must be dropped")
     }
@@ -170,7 +170,7 @@ struct MembersOnlyHomeFeedFilterTests {
         ]
         let tile = makeTileRendererDict(videoId: "membersVideo3", badges: [badge])
         let response = makeBrowseResponse(tiles: [tile])
-        let group = try await api.parseVideoGroup(from: response, title: "Home")
+        let group = FeedReader.page(JSON(response), title: "Home")
         #expect(!group.videos.contains(where: { $0.id == "membersVideo3" }),
                 "Signal 2: icon type starting with MEMBERS must drop the tile")
     }
@@ -185,7 +185,7 @@ struct MembersOnlyHomeFeedFilterTests {
         ]
         let tile = makeTileRendererDict(videoId: "membersVideo4", badges: [badge])
         let response = makeBrowseResponse(tiles: [tile])
-        let group = try await api.parseVideoGroup(from: response, title: "Home")
+        let group = FeedReader.page(JSON(response), title: "Home")
         #expect(!group.videos.contains(where: { $0.id == "membersVideo4" }),
                 "Signal 2: badge label containing 'member' must drop the tile")
     }
@@ -196,7 +196,7 @@ struct MembersOnlyHomeFeedFilterTests {
     func membersOnlyLineTextDropsTile() async throws {
         let tile = makeTileRendererDict(videoId: "membersVideo5", secondaryLineText: "Members only")
         let response = makeBrowseResponse(tiles: [tile])
-        let group = try await api.parseVideoGroup(from: response, title: "Home")
+        let group = FeedReader.page(JSON(response), title: "Home")
         #expect(!group.videos.contains(where: { $0.id == "membersVideo5" }),
                 "Signal 3: 'Members only' text in secondary line must drop the tile")
     }
@@ -205,7 +205,7 @@ struct MembersOnlyHomeFeedFilterTests {
     func membersOnlyLineLowercaseDropsTile() async throws {
         let tile = makeTileRendererDict(videoId: "membersVideo6", secondaryLineText: "members only")
         let response = makeBrowseResponse(tiles: [tile])
-        let group = try await api.parseVideoGroup(from: response, title: "Home")
+        let group = FeedReader.page(JSON(response), title: "Home")
         #expect(!group.videos.contains(where: { $0.id == "membersVideo6" }),
                 "Signal 3: lowercased 'members only' text must drop the tile")
     }
@@ -222,7 +222,7 @@ struct MembersOnlyHomeFeedFilterTests {
         ]
         let tile = makeTileRendererDict(videoId: "verifiedChannel1", badges: [badge])
         let response = makeBrowseResponse(tiles: [tile])
-        let group = try await api.parseVideoGroup(from: response, title: "Home")
+        let group = FeedReader.page(JSON(response), title: "Home")
         #expect(group.videos.contains(where: { $0.id == "verifiedChannel1" }),
                 "Non-member badge (e.g. Verified) must NOT drop the tile")
     }

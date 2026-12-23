@@ -43,7 +43,7 @@ struct InnerTubeAPIParsingGapsTests {
             ]
         ]
         let api = InnerTubeAPI()
-        let group = try await api.parseVideoGroupForTesting(mockResponse, title: "History")
+        let group = FeedReader.page(JSON(mockResponse), title: "History")
         let video = try #require(group.videos.first)
         #expect(video.isShort, "TILE_STYLE_YTLR_SHORTS tile must be tagged isShort = true")
     }
@@ -81,7 +81,7 @@ struct InnerTubeAPIParsingGapsTests {
             ]
         ]
         let api = InnerTubeAPI()
-        let group = try await api.parseVideoGroupForTesting(mockResponse, title: "Subscriptions")
+        let group = FeedReader.page(JSON(mockResponse), title: "Subscriptions")
         let video = try #require(group.videos.first)
         #expect(video.id == "reelShort1234")
         #expect(video.isShort, "tileRenderer with reelWatchEndpoint must be tagged isShort = true")
@@ -122,7 +122,7 @@ struct InnerTubeAPIParsingGapsTests {
             ]
         ]
         let api = InnerTubeAPI()
-        let group = try await api.parseVideoGroupForTesting(mockResponse, title: "Subscriptions")
+        let group = FeedReader.page(JSON(mockResponse), title: "Subscriptions")
         let video = try #require(group.videos.first)
         #expect(video.id == "navInnerShort1")
         #expect(video.isShort, "tileRenderer with navigationEndpoint.innertubeCommand.reelWatchEndpoint must be tagged isShort = true")
@@ -164,7 +164,7 @@ struct InnerTubeAPIParsingGapsTests {
             ]
         ]
         let api = InnerTubeAPI()
-        let group = try await api.parseVideoGroupForTesting(mockResponse, title: "Home")
+        let group = FeedReader.page(JSON(mockResponse), title: "Home")
         let video = try #require(group.videos.first)
         #expect(video.isShort, "videoRenderer with reelWatchEndpoint must be tagged isShort = true")
     }

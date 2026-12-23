@@ -15,7 +15,7 @@ import Testing
 
 // MARK: - Helpers
 
-/// Wraps a videoRenderer dict in the minimal JSON structure expected by parseVideoGroupForTesting.
+/// Wraps a videoRenderer dict in the minimal JSON structure expected by FeedReader.page.
 private func makeVideoRendererResponse(_ renderer: [String: Any]) -> [String: Any] {
     [
         "contents": [
@@ -76,7 +76,7 @@ struct BUG001ExtractNumberKSuffixTests {
             "thumbnail": ["thumbnails": [["url": "https://i.ytimg.com/vi/testid/hqdefault.jpg"]]],
         ])
         let api = InnerTubeAPI()
-        let group = try await api.parseVideoGroupForTesting(response, title: nil)
+        let group = FeedReader.page(JSON(response), title: nil)
         let video = try #require(group.videos.first)
         #expect(video.viewCount == 1500, "1.5K views should parse to 1500")
     }
@@ -91,7 +91,7 @@ struct BUG001ExtractNumberKSuffixTests {
             "thumbnail": ["thumbnails": [["url": "https://i.ytimg.com/vi/testid2/hqdefault.jpg"]]],
         ])
         let api = InnerTubeAPI()
-        let group = try await api.parseVideoGroupForTesting(response, title: nil)
+        let group = FeedReader.page(JSON(response), title: nil)
         let video = try #require(group.videos.first)
         #expect(video.viewCount == 2_300_000, "2.3M views should parse to 2300000")
     }
@@ -106,7 +106,7 @@ struct BUG001ExtractNumberKSuffixTests {
             "thumbnail": ["thumbnails": [["url": "https://i.ytimg.com/vi/testid3/hqdefault.jpg"]]],
         ])
         let api = InnerTubeAPI()
-        let group = try await api.parseVideoGroupForTesting(response, title: nil)
+        let group = FeedReader.page(JSON(response), title: nil)
         let video = try #require(group.videos.first)
         #expect(video.viewCount == 1234)
     }
@@ -140,7 +140,7 @@ struct BUG011ViewCountParserTests {
         ]
         let response = makeTileRendererResponse(tile)
         let api = InnerTubeAPI()
-        let group = try await api.parseVideoGroupForTesting(response, title: nil)
+        let group = FeedReader.page(JSON(response), title: nil)
         let video = group.videos.first
         #expect(video?.viewCount != nil, "tileRenderer should extract viewCount from metadata lines")
         #expect(video?.viewCount == 1200)
@@ -157,7 +157,7 @@ struct BUG011ViewCountParserTests {
         ]
         let response = makeReelItemResponse(reel)
         let api = InnerTubeAPI()
-        let group = try await api.parseVideoGroupForTesting(response, title: nil)
+        let group = FeedReader.page(JSON(response), title: nil)
         let video = group.videos.first
         #expect(video?.viewCount != nil, "reelItemRenderer should extract viewCount from viewCountText")
         #expect(video?.viewCount == 1500)
@@ -181,7 +181,7 @@ struct BUG014ShortViewCountTextTests {
             "thumbnail": ["thumbnails": [["url": "https://i.ytimg.com/vi/vidshort/hqdefault.jpg"]]],
         ])
         let api = InnerTubeAPI()
-        let group = try await api.parseVideoGroupForTesting(response, title: nil)
+        let group = FeedReader.page(JSON(response), title: nil)
         let video = group.videos.first
         #expect(video?.viewCount != nil, "Should fall back to shortViewCountText when viewCountText absent")
         #expect(video?.viewCount == 1200)

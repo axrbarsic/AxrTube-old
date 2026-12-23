@@ -51,7 +51,7 @@ extension InnerTubeAPI {
     public func fetchStartupPlayerInfo(videoId: String) async throws -> PlayerInfo {
         try await StartupPlayerInfoRace.firstPlayable(
             primary: { try await self.fetchPlayerInfo(videoId: videoId) },
-            secondary: { try await self.fetchPlayerInfoVisionOS(videoId: videoId) }
+            secondary: { try await self.fetchPlayerInfo(videoId: videoId, as: .visionOS) }
         )
     }
 }

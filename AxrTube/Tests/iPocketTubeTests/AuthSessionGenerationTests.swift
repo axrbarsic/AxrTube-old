@@ -195,7 +195,7 @@ struct AuthSessionGenerationTests {
             sapisid: "stale-cookie"
         ))
 
-        let snapshot = await api.authSnapshotForTesting()
+        let snapshot = await api.authSnapshot
         #expect(snapshot.generation == 2)
         #expect(snapshot.accessToken == nil)
         #expect(snapshot.sapisid == nil)

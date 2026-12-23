@@ -15,7 +15,7 @@ import Testing
 
 // MARK: - Helpers
 
-/// Wraps a videoRenderer in the minimal sectionListRenderer structure for parseVideoGroupForTesting.
+/// Wraps a videoRenderer in the minimal sectionListRenderer structure for FeedReader.page.
 private func makeVideoRendererAgeResponse(_ renderer: [String: Any]) -> [String: Any] {
     [
         "contents": [
@@ -75,7 +75,7 @@ struct VideoRendererPublishAgeTests {
             publishedTimeText: ["simpleText": "2 years ago"]
         ))
         let api = InnerTubeAPI()
-        let group = try await api.parseVideoGroupForTesting(response, title: nil)
+        let group = FeedReader.page(JSON(response), title: nil)
         let video = try #require(group.videos.first, "Expected at least one video from response")
         #expect(video.publishedAt == nil)
         #expect(video.publishedTimeText == "2 years ago")
@@ -87,7 +87,7 @@ struct VideoRendererPublishAgeTests {
             publishedTimeText: ["runs": [["text": "3 months ago"]]]
         ))
         let api = InnerTubeAPI()
-        let group = try await api.parseVideoGroupForTesting(response, title: nil)
+        let group = FeedReader.page(JSON(response), title: nil)
         let video = try #require(group.videos.first, "Expected at least one video from response")
         #expect(video.publishedAt == nil)
         #expect(video.publishedTimeText == "3 months ago")
@@ -99,7 +99,7 @@ struct VideoRendererPublishAgeTests {
         renderer["dateText"] = ["simpleText": "5 days ago"]
         let response = makeVideoRendererAgeResponse(renderer)
         let api = InnerTubeAPI()
-        let group = try await api.parseVideoGroupForTesting(response, title: nil)
+        let group = FeedReader.page(JSON(response), title: nil)
         let video = try #require(group.videos.first)
 
         #expect(video.publishedTimeText == "5 days ago")
@@ -113,7 +113,7 @@ struct VideoRendererPublishAgeTests {
     func videoRenderer_noPublishedTimeText_publishedAtIsNil() async throws {
         let response = makeVideoRendererAgeResponse(makeRenderer(publishedTimeText: nil))
         let api = InnerTubeAPI()
-        let group = try await api.parseVideoGroupForTesting(response, title: nil)
+        let group = FeedReader.page(JSON(response), title: nil)
         let video = try #require(group.videos.first, "Expected at least one video from response")
         #expect(video.publishedAt == nil,
                 "publishedAt should be nil when publishedTimeText is absent from JSON")
@@ -168,7 +168,7 @@ struct LockupViewModelPublishAgeTests {
         ]
         let response = makeLockupViewModelAgeResponse(makeLockup(metadataRows: rows))
         let api = InnerTubeAPI()
-        let group = try await api.parseVideoGroupForTesting(response, title: nil)
+        let group = FeedReader.page(JSON(response), title: nil)
         let video = try #require(group.videos.first, "Expected at least one video from lockupViewModel response")
         #expect(video.publishedAt == nil)
         #expect(video.publishedTimeText == "2 years ago")
@@ -185,7 +185,7 @@ struct LockupViewModelPublishAgeTests {
         ]
         let response = makeLockupViewModelAgeResponse(makeLockup(metadataRows: rows))
         let api = InnerTubeAPI()
-        let group = try await api.parseVideoGroupForTesting(response, title: nil)
+        let group = FeedReader.page(JSON(response), title: nil)
         let video = try #require(group.videos.first)
 
         #expect(video.publishedTimeText == "3 дня назад")
@@ -205,7 +205,7 @@ struct LockupViewModelPublishAgeTests {
         ]
         let response = makeLockupViewModelAgeResponse(lockup)
         let api = InnerTubeAPI()
-        let group = try await api.parseVideoGroupForTesting(response, title: nil)
+        let group = FeedReader.page(JSON(response), title: nil)
         let video = try #require(group.videos.first)
 
         #expect(video.publishedTimeText == "4 часа назад")
@@ -220,7 +220,7 @@ struct LockupViewModelPublishAgeTests {
         ]
         let response = makeLockupViewModelAgeResponse(makeLockup(metadataRows: rows))
         let api = InnerTubeAPI()
-        let group = try await api.parseVideoGroupForTesting(response, title: nil)
+        let group = FeedReader.page(JSON(response), title: nil)
         let video = try #require(group.videos.first, "Expected at least one video from lockupViewModel response")
         #expect(video.publishedAt == nil,
                 "publishedAt should be nil when no row contains a relative date string")

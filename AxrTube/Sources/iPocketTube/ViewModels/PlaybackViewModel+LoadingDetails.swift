@@ -101,7 +101,7 @@ extension PlaybackViewModel {
             let fallbackQuery = video.title.isEmpty ? nil : video.title
             if let query = fallbackQuery {
                 let searched = try await session.wait { try? await self.api.search(query: query) }
-                relatedVideos = searched?.videos.filter { $0.id != video.id }.prefix(InnerTubeClients.maxVideoResults).map { $0 } ?? []
+                relatedVideos = searched?.videos.filter { $0.id != video.id }.prefix(20).map { $0 } ?? []
                 hasNext = !relatedVideos.isEmpty
             }
         }

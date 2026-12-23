@@ -82,7 +82,7 @@ final class SavedStreamService {
                     guard let info = try? await api.fetchStartupPlayerInfo(videoId: videoID),
                           let hls = info.hlsURL else { return nil }
                     return StreamSource(master: hls, headers: [
-                        "User-Agent": InnerTubeClients.Web.userAgent,
+                        "User-Agent": ClientProfile.web.userAgent,
                         "Origin": "https://www.youtube.com",
                         "Referer": "https://www.youtube.com/",
                     ], fileMaster: DirectFileHLS.master(formats: info.formats))

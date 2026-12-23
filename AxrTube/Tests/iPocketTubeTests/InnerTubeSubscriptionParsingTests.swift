@@ -59,7 +59,7 @@ struct SubscriptionParsingTests {
         ]
 
         let api = InnerTubeAPI()
-        let group = try await api.parseVideoGroupForTesting(mockSubscriptionsResponse, title: "Subscriptions")
+        let group = FeedReader.page(JSON(mockSubscriptionsResponse), title: "Subscriptions")
 
         #expect(group.videos.count == 1, "Should parse one gridVideoRenderer item")
         let video = try #require(group.videos.first)
@@ -106,7 +106,7 @@ struct SubscriptionParsingTests {
         ]
 
         let api = InnerTubeAPI()
-        let group = try await api.parseVideoGroupForTesting(mockHomeResponse, title: "Home")
+        let group = FeedReader.page(JSON(mockHomeResponse), title: "Home")
         #expect(group.videos.count == 1, "richItemRenderer->videoRenderer should still parse")
         let video = try #require(group.videos.first)
         #expect(video.id == "abc123")
@@ -215,7 +215,7 @@ struct SubscriptionParsingTests {
         ]
 
         let api = InnerTubeAPI()
-        let group = try await api.parseVideoGroupForTesting(mockSubscriptionsResponse, title: "Subscriptions")
+        let group = FeedReader.page(JSON(mockSubscriptionsResponse), title: "Subscriptions")
 
         #expect(group.videos.count == 1, "Should reach tileRenderer through the real FEsubscriptions tab wrapper chain")
         let video = try #require(group.videos.first)

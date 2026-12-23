@@ -42,7 +42,7 @@ The test build is designed to restore the position if a local video actually res
 
 ## License and contact
 
-AXR Tube is based on [SmartTubeIOS](https://github.com/milika/SmartTubeIOS). Project code is distributed under the [GNU GPL v3](../LICENSE).
+Project code is distributed under the [GNU GPL v3](../LICENSE). [Notice](../NOTICE).
 
 [Privacy policy](../PRIVACY_POLICY.md) · [Report an issue](https://github.com/axrbarsic/AxrTube/issues)
 

@@ -15,7 +15,7 @@
 7. Создать осмысленный commit, выполнить обычный fast-forward push в `origin/alex-personal`. Не использовать force-push для перезаписи совместной истории.
 8. Перечитать опубликованные README, описание, topics и последний commit из `axrbarsic/AxrTube`. Проверить результат CI. Не считать постановку задания в очередь зелёной проверкой.
 
-Для GitHub CLI всегда указывать `--repo axrbarsic/AxrTube`: upstream используется только для чтения и сравнения, не для публикации изменений AxrTube.
+Для GitHub CLI всегда указывать `--repo axrbarsic/AxrTube`.
 
 ## История и откат
 

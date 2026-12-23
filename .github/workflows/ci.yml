@@ -2,6 +2,7 @@ name: AxrTube CI
 
 on:
   push:
+    branches: ["**"]
   pull_request:
 
 permissions:

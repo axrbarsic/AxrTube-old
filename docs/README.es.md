@@ -42,7 +42,7 @@ La compilación de prueba busca recuperar la posición si un vídeo local realme
 
 ## Licencia y contacto
 
-AXR Tube se basa en [SmartTubeIOS](https://github.com/milika/SmartTubeIOS). El código del proyecto se distribuye bajo la [GNU GPL v3](../LICENSE).
+El código del proyecto se distribuye bajo la [GNU GPL v3](../LICENSE). [Autoría](../NOTICE).
 
 [Política de privacidad](../PRIVACY_POLICY.md) · [Informar de un problema](https://github.com/axrbarsic/AxrTube/issues)
 
